@@ -1,0 +1,160 @@
+# Loadable vanilla Apache Ossie 0.3.0.dev0 fixture for b/591942402: datasets,
+# sql + nonportable_dialects expressions, DBT and GOOGLE mapping blocks across
+# model (deployments and profiles), dataset (extends), relationship
+# (description), and metric (entity anchor) levels.
+version: "0.3.0.dev0"
+name: sales_vanilla
+description: Vanilla 0.3.0 orders model with GOOGLE mapping blocks.
+datasets:
+  - name: orders
+    source: bigquery.googleapis.com/projects/acme/datasets/sales/tables/orders
+    primary_key: [order_id]
+    unique_keys: [[order_code]]
+    fields:
+      - name: order_id
+        datatype: String
+        expression:
+          sql: order_id
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: order_id
+      - name: order_code
+        expression:
+          sql: order_code
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: order_code
+      - name: customer_id
+        expression:
+          sql: customer_id
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: customer_id
+      - name: amount
+        datatype: Decimal
+        expression:
+          sql: amount
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: amount
+            - dialect: SNOWFLAKE
+              expression: amount::NUMBER
+  - name: party
+    source: bigquery.googleapis.com/projects/acme/datasets/sales/tables/party
+    primary_key: [party_id]
+    fields:
+      - name: party_id
+        datatype: String
+        expression:
+          sql: party_id
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: party_id
+  - name: customer
+    source: bigquery.googleapis.com/projects/acme/datasets/sales/tables/customer
+    primary_key: [party_id]
+    fields:
+      - name: party_id
+        expression:
+          sql: party_id
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: party_id
+    nonportable_extensions:
+      - vendor_name: GOOGLE
+        data:
+          extends: [party]
+relationships:
+  - name: orders_to_customer
+    from: orders
+    to: customer
+    from_columns: [customer_id]
+    to_columns: [party_id]
+    nonportable_extensions:
+      - vendor_name: GOOGLE
+        data:
+          description: Who placed the order.
+metrics:
+  - name: total_amount
+    expression:
+      sql: SUM(orders.amount)
+      nonportable_dialects:
+        - dialect: BIGQUERY
+          expression: SUM(orders.amount)
+  - name: row_count
+    expression:
+      sql: COUNT(*)
+      nonportable_dialects:
+        - dialect: BIGQUERY
+          expression: COUNT(*)
+    nonportable_extensions:
+      - vendor_name: GOOGLE
+        data:
+          entity: orders
+nonportable_extensions:
+  - vendor_name: DBT
+    data:
+      owner: analytics
+      tags: [core, 1]
+  - vendor_name: GOOGLE
+    data:
+      deployments:
+        - name: prod
+          target: bigquery.googleapis.com/projects/acme-prod/datasets/sales/propertyGraphs/sales
+          profile: prod
+      profiles:
+        - name: prod
+          entities:
+            - name: orders
+              source: bigquery.googleapis.com/projects/acme-prod/datasets/sales/tables/orders
+              primary_key: [order_id]
+              unique_keys: [[order_code]]
+              fields:
+                - name: order_id
+                  expression:
+                    sql: order_id
+                    nonportable_dialects:
+                      - dialect: BIGQUERY
+                        expression: order_id
+                - name: order_code
+                  expression:
+                    sql: order_code
+                    nonportable_dialects:
+                      - dialect: BIGQUERY
+                        expression: order_code
+                - name: customer_id
+                  expression:
+                    sql: customer_id
+                    nonportable_dialects:
+                      - dialect: BIGQUERY
+                        expression: customer_id
+                - name: amount
+                  expression:
+                    sql: amount
+                    nonportable_dialects:
+                      - dialect: BIGQUERY
+                        expression: amount
+            - name: party
+              source: bigquery.googleapis.com/projects/acme-prod/datasets/sales/tables/party
+              primary_key: [party_id]
+              fields:
+                - name: party_id
+                  expression:
+                    sql: party_id
+                    nonportable_dialects:
+                      - dialect: BIGQUERY
+                        expression: party_id
+            - name: customer
+              source: bigquery.googleapis.com/projects/acme-prod/datasets/sales/tables/customer
+              primary_key: [party_id]
+              fields:
+                - name: party_id
+                  expression:
+                    sql: party_id
+                    nonportable_dialects:
+                      - dialect: BIGQUERY
+                        expression: party_id
+          relationships:
+            - name: orders_to_customer
+              from_columns: [customer_id]
+              to_columns: [party_id]

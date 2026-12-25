@@ -1,0 +1,218 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: kc-connector CI
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "kc-connector/**"
+      - ".github/workflows/kc-connector-ci.yml"
+  push:
+    branches: ["main"]
+    paths:
+      - "kc-connector/**"
+      - ".github/workflows/kc-connector-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kc-connector-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  unit-tests:
+    name: Unit tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install offline unit test dependency
+        run: python -m pip install --upgrade "PyYAML>=6.0"
+
+      - name: Run unit test suite
+        working-directory: kc-connector
+        run: python -m unittest discover -s tests -p '*_test.py'
+
+  lockfile-and-install-smoke:
+    name: Verify uv.lock and pip install (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Check uv.lock is in sync with pyproject.toml
+        working-directory: kc-connector
+        run: uv lock --check
+
+      - name: Install Kerberos development headers (needed to build gssapi for the nifi extra)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libkrb5-dev
+
+      - name: Install with pip in a fresh virtual environment
+        working-directory: kc-connector
+        run: |
+          python -m venv "${RUNNER_TEMP}/kc-venv"
+          "${RUNNER_TEMP}/kc-venv/bin/pip" install --upgrade pip
+          "${RUNNER_TEMP}/kc-venv/bin/pip" install '.[mongodb,abs,aerospike,cockroachdb,cube,db2,delta-lake,dlt,flink,glue,grafana,hex,hive,hive-metastore,iceberg,informix,mariadb,metabase,nifi,redshift,s3,teradata,tidb,timescaledb,vertica,kafka,kinesis,pulsar,superset,tableau]'
+
+      - name: Smoke-test CLI, packaged recipe, license, and extractor plugin
+        run: |
+          "${RUNNER_TEMP}/kc-venv/bin/kc-connector" --version
+          "${RUNNER_TEMP}/kc-venv/bin/kc-connector" run --help > /dev/null
+          "${RUNNER_TEMP}/kc-venv/bin/python" -P - <<'EOF'
+          import importlib.metadata
+          import pathlib
+          import aerospike
+          import datahub
+          from datahub.ingestion.source import source_registry
+          import google.auth
+          import ibm_db
+          import ibm_db_sa
+          import jdk4py
+          import jpype
+          import kc_connector
+          from kc_connector.core import datahub_runner
+          from packaging import version
+          import pymongo
+          import yaml
+
+          datahub_runner.check_version(datahub_runner.installed_version())
+          dnspython_ver = version.Version(importlib.metadata.version("dnspython"))
+          assert dnspython_ver >= version.Version("2.9.2"), (
+              f"Expected dnspython>=2.9.2, got {dnspython_ver}"
+          )
+          for source in ("mongodb", "abs", "aerospike", "cockroachdb", "cube", "db2", "delta-lake", "dlt", "flink", "glue", "grafana", "hex", "hive", "hive-metastore", "iceberg", "informix", "mariadb", "metabase", "nifi", "redshift", "s3", "teradata", "tidb", "timescaledb", "vertica", "kafka", "kinesis", "pulsar", "superset", "tableau"):
+            recipe = pathlib.Path(kc_connector.__path__[0]) / "recipes" / f"{source}.yaml"
+            assert recipe.is_file(), f"Missing packaged recipe: {recipe}"
+            assert "site-packages" in str(recipe), f"Expected non-editable install: {recipe}"
+            assert source_registry.source_registry.get(source) is not None
+          dist = importlib.metadata.distribution("kc-connector")
+          license_files = [p for p in (dist.files or ()) if p.name == "LICENSE"]
+          assert license_files, "LICENSE missing from installed wheel dist-info"
+          print(
+              "Smoke OK:",
+              kc_connector.__version__,
+              datahub_runner.installed_version(),
+              f"dnspython={dnspython_ver}",
+              f"aerospike={importlib.metadata.version('aerospike')}",
+              f"ibm-db={importlib.metadata.version('ibm-db')}",
+              f"ibm-db-sa={importlib.metadata.version('ibm-db-sa')}",
+              f"jdk4py={importlib.metadata.version('jdk4py')}",
+              f"jpype1={importlib.metadata.version('jpype1')}",
+          )
+          EOF
+
+      - name: Verify locked install with uv sync --frozen
+        working-directory: kc-connector
+        env:
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/kc-uv-venv
+        run: |
+          uv sync --frozen --no-dev --extra mongodb --extra abs --extra aerospike --extra cockroachdb --extra cube --extra db2 --extra delta-lake --extra dlt --extra flink --extra glue --extra grafana --extra hex --extra hive --extra hive-metastore --extra iceberg --extra informix --extra mariadb --extra metabase --extra nifi --extra redshift --extra s3 --extra teradata --extra tidb --extra timescaledb --extra vertica --extra kafka --extra kinesis --extra pulsar --extra superset --extra tableau
+          "${RUNNER_TEMP}/kc-uv-venv/bin/kc-connector" --version
+          "${RUNNER_TEMP}/kc-uv-venv/bin/python" -P - <<'EOF'
+          import importlib.metadata
+          from datahub.ingestion.source import source_registry
+          import ibm_db
+          import ibm_db_sa
+          import jdk4py
+          import jpype
+          from kc_connector.core import datahub_runner
+          from packaging import version
+
+          datahub_runner.check_version(datahub_runner.installed_version())
+          dnspython_ver = version.Version(importlib.metadata.version("dnspython"))
+          assert dnspython_ver >= version.Version("2.9.2"), (
+              f"Expected dnspython>=2.9.2, got {dnspython_ver}"
+          )
+          for source in ("mongodb", "abs", "aerospike", "cockroachdb", "cube", "db2", "delta-lake", "dlt", "flink", "glue", "grafana", "hex", "hive", "hive-metastore", "iceberg", "informix", "mariadb", "metabase", "nifi", "redshift", "s3", "teradata", "tidb", "timescaledb", "vertica", "kafka", "kinesis", "pulsar", "superset", "tableau"):
+            assert source_registry.source_registry.get(source) is not None
+          print(
+              "uv sync --frozen OK:",
+              datahub_runner.installed_version(),
+              f"dnspython={dnspython_ver}",
+              f"aerospike={importlib.metadata.version('aerospike')}",
+              f"ibm-db={importlib.metadata.version('ibm-db')}",
+              f"ibm-db-sa={importlib.metadata.version('ibm-db-sa')}",
+              f"jdk4py={importlib.metadata.version('jdk4py')}",
+              f"jpype1={importlib.metadata.version('jpype1')}",
+          )
+          EOF
+
+      - name: Smoke-test cassandra extra (Python 3.11-3.12)
+        if: matrix.python-version == '3.11' || matrix.python-version == '3.12'
+        working-directory: kc-connector
+        env:
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/kc-cassandra-uv-venv
+        run: |
+          python -m venv "${RUNNER_TEMP}/kc-cassandra-venv"
+          "${RUNNER_TEMP}/kc-cassandra-venv/bin/pip" install --upgrade pip
+          "${RUNNER_TEMP}/kc-cassandra-venv/bin/pip" install '.[cassandra]'
+          "${RUNNER_TEMP}/kc-cassandra-venv/bin/python" -P - <<'EOF'
+          import importlib.metadata
+          import pathlib
+          import cassandra
+          from datahub.ingestion.source import source_registry
+          import kc_connector
+          from kc_connector.core import datahub_runner
+
+          datahub_runner.check_version(datahub_runner.installed_version())
+          recipe = pathlib.Path(kc_connector.__path__[0]) / "recipes" / "cassandra.yaml"
+          assert recipe.is_file(), f"Missing packaged recipe: {recipe}"
+          assert "site-packages" in str(recipe), f"Expected non-editable install: {recipe}"
+          assert source_registry.source_registry.get("cassandra") is not None
+          print(
+              "Cassandra pip smoke OK:",
+              importlib.metadata.version("cassandra-driver"),
+          )
+          EOF
+          uv sync --frozen --no-dev --extra cassandra
+          "${RUNNER_TEMP}/kc-cassandra-uv-venv/bin/python" -P - <<'EOF'
+          from datahub.ingestion.source import source_registry
+          from kc_connector.core import datahub_runner
+
+          datahub_runner.check_version(datahub_runner.installed_version())
+          assert source_registry.source_registry.get("cassandra") is not None
+          print("Cassandra uv sync --frozen OK")
+          EOF

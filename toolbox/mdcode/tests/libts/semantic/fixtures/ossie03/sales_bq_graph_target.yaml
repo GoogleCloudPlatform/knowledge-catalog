@@ -1,0 +1,33 @@
+# Test fixture -- Apache Ossie 0.3.0 Google flavor (v0.3.0.dev0/google).
+#
+# A minimal, loader-valid 0.3.0 model that declares a GOOGLE BigQuery Graph
+# deployment target (a `bigquery.googleapis.com/.../propertyGraphs/...` resource name).
+# This is the happy-path document for the deploy leg: loader -> IR -> generator
+# -> BigQuery Graph. The target resolves to `demo.sales.sales_graph`.
+
+version: "0.3.0.dev0/google"
+name: sales
+deployments:
+  - name: default
+    target: bigquery.googleapis.com/projects/demo/datasets/sales/propertyGraphs/sales_graph
+entities:
+  - name: orders
+    source: bigquery.googleapis.com/projects/demo/datasets/sales/tables/orders
+    primary_key: [o_orderkey]
+    fields:
+      - name: o_orderkey
+        expression:
+          nonportable_dialects:
+            - dialect: ANSI_SQL
+              expression: o_orderkey
+      - name: o_totalprice
+        expression:
+          nonportable_dialects:
+            - dialect: ANSI_SQL
+              expression: o_totalprice
+metrics:
+  - name: total_revenue
+    expression:
+      nonportable_dialects:
+        - dialect: ANSI_SQL
+          expression: SUM(orders.o_totalprice)

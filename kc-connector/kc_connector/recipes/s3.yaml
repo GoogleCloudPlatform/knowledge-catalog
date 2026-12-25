@@ -1,0 +1,83 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: Amazon S3.
+#
+# A recipe tells the extractor which Amazon S3 buckets and path patterns to
+# scan for filesets. Copy this file, adjust the values marked CHANGE, and pass
+# the copy to the connector with --recipe.
+#
+# Credentials come from the standard AWS credential chain (environment
+# variables AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN,
+# IAM role, or SSO profile). Never write AWS access keys into this file.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: s3
+  config:
+    aws_config:
+      # CHANGE (optional). AWS region of the S3 buckets to extract. Recorded in
+      # `source-metadata.region` on every entry when set.
+      aws_region: us-east-1
+      # Uncomment to assume an IAM role instead of using the ambient identity:
+      # aws_role: "arn:aws:iam::123456789012:role/kc-s3-reader"
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names this set of S3 buckets in Knowledge Catalog. It
+    # is part of every entry ID (instance/acme-s3/...), so choose it once and
+    # keep it. It must match ^[a-z0-9][a-z0-9_-]{0,62}$.
+    platform_instance: acme-s3
+    # Part of the extractor's identifiers during the extraction only. Nothing
+    # of it is recorded in Knowledge Catalog.
+    env: PROD
+
+    # ---- What to extract ----------------------------------------------------
+    # CHANGE. Path specifications defining which S3 prefixes become filesets.
+    # Use `{table}` for a folder of partitioned or multi-part files (ending in
+    # `{table}` lets the extractor autodetect Hive-style partitions) and a file
+    # glob for single-file filesets. Never set `emit_folders_only: true`.
+    # CAUTION: changing a path spec deletes previously imported entries that no
+    # longer match.
+    path_specs:
+      - include: "s3://acme-lake/sales/{table}"
+      - include: "s3://raw-landing/reference/*.csv"
+
+    # Must stay true. Partition flags on schema fields are the only source of
+    # `data-layout.partitionFields`.
+    add_partition_columns_to_schema: true
+    # Must stay false. Lowercasing URNs changes object names and entry IDs.
+    convert_urns_to_lowercase: false
+    # Must stay false. File format is resolved from the file extension.
+    use_s3_content_type: false
+    # CHANGE (optional). Set to true to extract S3 object tags on single-file
+    # filesets (requires s3:GetObjectTagging).
+    use_s3_object_tags: false
+
+    # ---- What the connector does not import ---------------------------------
+    # Must stay false. The extractor copies bucket tags onto every dataset
+    # instead of the bucket.
+    use_s3_bucket_tags: false
+    profiling:
+      # Must stay false. Profiling reads object data.
+      enabled: false
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-s3-acme-s3

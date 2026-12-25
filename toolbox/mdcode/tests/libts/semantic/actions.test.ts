@@ -14,19 +14,19 @@ import {SemanticModel} from '../../../src/libts/semantic/ir';
 import {modelsFromCatalogResources} from '../../../src/libts/semantic/kc_converter';
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {fromDocument, LoadedModel, loadModels} from '../../../src/libts/semantic/loader';
-import {mergeProfileOntoDoc} from '../../../src/libts/semantic/resolve_profiles';
+import {applyProfileFile, loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 const OPTS = {
   project: 'dest',
   location: 'us',
-  entryGroup: 'eg'
+  entryGroup: 'eg',
 };
 
 function loadFixtureModel(name: string): SemanticModel {
   const text = fs.readFileSync(path.join(FIXTURES, name), 'utf8');
-  return loadModels(text, {allowLegacyBareSource: true}).models[0];
+  return loadModels(text).models[0];
 }
 
 const ACTIONS_DOC =
@@ -66,25 +66,27 @@ function yamlFenceFromActionsDoc(heading: string): string {
 // `actions` is a native extension key, so the document declares the extended
 // profile (see the version gating in loader.ts).
 function withActions(actions: any[], over: any = {}) {
-  return fromDocument(
-      {
-        version: '0.2.0.dev0/google',
-        semantic_model: [{
-          name: 'm',
-          datasets: [{
-            name: 'customer',
-            source: 'p.d.c',
-            primary_key: ['id'],
-            fields: [
-              {name: 'id', datatype: 'Integer', description: 'The account number.'},
-              {name: 'email', datatype: 'String'},
-            ],
-          }],
-          actions,
-          ...over,
-        }],
-      },
-      {allowLegacyBareSource: true});
+  return fromDocument({
+    version: '0.3.0.dev0/google',
+    name: 'm',
+    entities: [{
+      name: 'customer',
+      source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
+      primary_key: ['id'],
+      fields: [
+        {
+          name: 'id',
+          datatype: 'Integer',
+          description: 'The account number.',
+          expression:
+              {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]},
+        },
+        {name: 'email', datatype: 'String'},
+      ],
+    }],
+    actions,
+    ...over,
+  });
 }
 
 const MCP = {
@@ -93,7 +95,6 @@ const MCP = {
     tool: 'place_order'
   },
 };
-
 
 describe('loader parses actions', () => {
   test('reads name, description, executor, and typed parameters', () => {
@@ -162,39 +163,38 @@ describe('loader parses actions', () => {
   test(
       'a label and an ai_context are inherited or overridden the same way',
       () => {
-        const {models} = fromDocument(
-            {
-              version: '0.2.0.dev0/google',
-              semantic_model: [{
-                name: 'm',
-                datasets: [{
-                  name: 'customer',
-                  source: 'p.d.c',
-                  primary_key: ['id'],
-                  fields: [{
-                    name: 'id',
-                    datatype: 'Integer',
-                    label: 'Account number',
-                    ai_context: {synonyms: ['acct']},
-                  }],
-                }],
-                actions: [{
-                  name: 'A',
-                  parameters: [
-                    {name: 'a', concept: 'customer', field: 'id'},
-                    {
-                      name: 'b',
-                      concept: 'customer',
-                      field: 'id',
-                      label: 'Destination account',
-                      ai_context: {synonyms: ['payee']},
-                      description: 'Where it lands.',
-                    },
-                  ],
-                }],
-              }],
-            },
-            {allowLegacyBareSource: true});
+        const {models} = fromDocument({
+          version: '0.3.0.dev0/google',
+          name: 'm',
+          entities: [{
+            name: 'customer',
+            source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
+            primary_key: ['id'],
+            fields: [{
+              name: 'id',
+              datatype: 'Integer',
+              label: 'Account number',
+              ai_context: {synonyms: ['acct']},
+              expression: {
+                nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+              },
+            }],
+          }],
+          actions: [{
+            name: 'A',
+            parameters: [
+              {name: 'a', concept: 'customer', field: 'id'},
+              {
+                name: 'b',
+                concept: 'customer',
+                field: 'id',
+                label: 'Destination account',
+                ai_context: {synonyms: ['payee']},
+                description: 'Where it lands.',
+              },
+            ],
+          }],
+        });
         const [a, b] = models[0].actions![0].parameters;
         expect(a.label).toBe('Account number');
         expect(a.aiContext).toEqual({synonyms: ['acct']});
@@ -332,27 +332,28 @@ describe('loader parses actions', () => {
     // Deliberate: a parameter needs the logical definition, which an unbound
     // field has in full, so a logical-only model's actions are as usable as a
     // bound one's.
-    const {models, warnings} = fromDocument(
-        {
-          version: '0.2.0.dev0/google',
-          semantic_model: [{
-            name: 'm',
-            datasets: [{
-              name: 'customer',
-              source: 'p.d.c',
-              primary_key: ['id'],
-              fields: [
-                {name: 'id', datatype: 'Integer', expression: 'id'},
-                {name: 'notes', datatype: 'String', description: 'Free text.'},
-              ],
-            }],
-            actions: [{
-              name: 'A',
-              parameters: [{concept: 'customer', field: 'notes'}],
-            }],
-          }],
-        },
-        {allowLegacyBareSource: true});
+    const {models, warnings} = fromDocument({
+      version: '0.3.0.dev0/google',
+      name: 'm',
+      entities: [{
+        name: 'customer',
+        source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
+        primary_key: ['id'],
+        fields: [
+          {
+            name: 'id',
+            datatype: 'Integer',
+            expression:
+                {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]},
+          },
+          {name: 'notes', datatype: 'String', description: 'Free text.'},
+        ],
+      }],
+      actions: [{
+        name: 'A',
+        parameters: [{concept: 'customer', field: 'notes'}],
+      }],
+    });
     expect(models[0].actions![0].parameters[0]).toEqual({
       name: 'notes',
       type: 'String',
@@ -365,16 +366,20 @@ describe('loader parses actions', () => {
   });
 
   test('a model without actions leaves model.actions unset', () => {
-    const {models} = fromDocument(
-        {
-          version: '0.2.0.dev0/google',
-          semantic_model: [{
-            name: 'm',
-            datasets:
-                [{name: 'c', source: 'p.d.c', primary_key: ['id'], fields: []}]
-          }],
-        },
-        {allowLegacyBareSource: true});
+    const {models} = fromDocument({
+      version: '0.3.0.dev0/google',
+      name: 'm',
+      entities: [{
+        name: 'c',
+        source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
+        primary_key: ['id'],
+        fields: [{
+          name: 'id',
+          expression:
+              {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]},
+        }],
+      }],
+    });
     expect(models[0].actions).toBeUndefined();
   });
 
@@ -504,28 +509,29 @@ describe('loader parses actions', () => {
   });
 });
 
-
 describe('validatePushRequirements gates actions', () => {
   const target =
-      '//bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g';
-  const googleExt = {
-    vendorName: 'GOOGLE',
-    data: JSON.stringify({deploymentTargets: [target]})
-  };
+      'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g';
 
   function loaded(actions: any[]): LoadedModel {
     const model: SemanticModel = {
+      version: '0.3.0.dev0/google',
       name: 'm',
       entities: [{
         name: 'customer',
         dataSource: 'p.d.c',
         keys: ['id'],
-        fields: [{name: 'id', type: 'Integer'}],
+        fields: [{
+          name: 'id',
+          type: 'Integer',
+          expression: 'id',
+          dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+        }],
       }],
       relationships: [],
       metrics: [],
       actions,
-      customExtensions: [googleExt],
+      deployments: [{name: 'default', target}],
     };
     return {document: 'doc', model};
   }
@@ -629,6 +635,115 @@ describe('validatePushRequirements gates actions', () => {
     expect(errs[0]).toContain('binds \'@orderId\'');
   });
 
+  // GoogleSQL reads `@ note` and `` @`note` `` as the parameter `note`.
+  test.each<[string, string[]]>([
+    ['UPDATE orders SET note = @ note WHERE id = @id', ['binds \'@note\'']],
+    ['UPDATE orders SET note = @`note` WHERE id = @id', ['binds \'@note\'']],
+    // GoogleSQL matches parameter names without regard to case.
+    ['DELETE FROM orders WHERE id = @ID', []],
+  ])('reads the parameters of %p as GoogleSQL does', (statement, binds) => {
+    const errs = validatePushRequirements([loaded([{
+      name: 'A',
+      executor: {kind: 'sql', sql: {statements: [statement]}},
+      parameters: [{name: 'id', type: 'Integer'}],
+    }])]);
+    expect(errs).toEqual(binds.map(b => expect.stringContaining(b)));
+  });
+
+  // BigQuery reads two parameter names that differ only in case as one name.
+  // AlloyDB keeps them apart. A model file that binds no table gives no
+  // dialect, and each deployment's check reads its profile's.
+  test.each([
+    ['BigQuery', 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders',
+     ['action \'A\' in model \'m\' (doc) declares parameters \'id\' and ' +
+      '\'ID\', which BigQuery and Spanner read as one name. Rename one.']],
+    ['AlloyDB',
+     'alloydb.googleapis.com/projects/p/locations/us-central1/clusters/c/' +
+         'databases/d/schemas/public/tables/orders',
+     []],
+    ['a model file that binds no table', '', []],
+  ])('on %s checks parameter names that differ only in case', (_, source, errors) => {
+    const {document, model} = loaded([{
+      name: 'A',
+      executor: {kind: 'sql', sql: {statements: ['DELETE FROM orders WHERE id = @id']}},
+      parameters: [{name: 'id', type: 'Integer'}, {name: 'ID', type: 'String'}],
+    }]);
+    const entity = {...model.entities[0], authoredSource: source, dataSource: source};
+    expect(validatePushRequirements([{
+      document,
+      model: {...model, entities: [entity], deployments: undefined},
+    }])).toEqual(errors);
+  });
+
+  // How each table's dialect reads a statement's parameters. SQL Server reads
+  // `#staging` as a temporary table, where GoogleSQL would start a comment.
+  // MySQL reads a parameter's name only right after the `@`, and matches it
+  // exactly.
+  test.each<[string, string, string, string, string[], string[]]>([
+    ['SQL Server',
+     'cloudsql.googleapis.com/projects/p/locations/us-central1/instances/ss/' +
+         'databases/shop/schemas/dbo/tables/orders',
+     'SQLSERVER', 'UPDATE #staging SET tier = @tier WHERE id = @id', ['id'],
+     ["binds '@tier'"]],
+    ...[
+      ['UPDATE orders SET tier = @ID WHERE id = @id', ['id'], ["binds '@ID'"]],
+      ['UPDATE orders SET tier = @ tier WHERE id = @id', ['id'], []],
+      ['DELETE FROM orders WHERE id = @id OR id = @ID', ['id', 'ID'], []],
+    ].map(([statement, names, errors]) => [
+      'MySQL',
+      'cloudsql.googleapis.com/projects/p/locations/us-central1/instances/my/' +
+          'databases/shop/tables/orders',
+      'MYSQL', statement, names, errors,
+    ] as [string, string, string, string, string[], string[]]),
+  ])('on %s reads the parameters of a statement', (_, source, dialect, statement, names, errors) => {
+    const {document, model} = loaded([{
+      name: 'A',
+      executor: {kind: 'sql', sql: {statements: [statement]}},
+      parameters: names.map((name, i) => ({name, type: i ? 'String' : 'Integer'})),
+    }]);
+    const entity = {
+      ...model.entities[0], authoredSource: source, dataSource: source,
+      sourceDialect: dialect,
+    };
+    expect(validatePushRequirements([{
+      document,
+      model: {...model, entities: [entity], deployments: undefined},
+    }])).toEqual(errors.map(e => expect.stringContaining(e)));
+  });
+
+  // A model file that binds no table runs its statements through its named
+  // profiles, so they are read in each profile's dialect: here AlloyDB, which
+  // matches parameter names exactly.
+  test('reads the statements of a model file that binds no table as its profiles\' tables do', () => {
+    const {document, model} = loaded([{
+      name: 'A',
+      executor: {kind: 'sql', sql: {statements: ['DELETE FROM orders WHERE id = @ID']}},
+      parameters: [{name: 'id', type: 'Integer'}],
+    }]);
+    const prod = loadProfileFile(
+        'name: prod\nentities:\n  - name: customer\n    source: alloydb.googleapis.com/' +
+            'projects/p/locations/us-central1/clusters/c/databases/d/schemas/public/' +
+            'tables/orders\n',
+        'prod');
+    expect(validatePushRequirements([{
+      document,
+      model: {
+        ...model,
+        entities: [{...model.entities[0], authoredSource: '', dataSource: ''}],
+        deployments: undefined,
+        profiles: [prod],
+      },
+    }])).toEqual([expect.stringContaining("binds '@ID'")]);
+  });
+
+  test('checks no parameter names of an action without a sql executor', () => {
+    expect(validatePushRequirements([loaded([{
+      name: 'A',
+      executor: {kind: 'mcp', mcp: {server: 's', tool: 't'}},
+      parameters: [{name: 'id', type: 'Integer'}, {name: 'ID', type: 'String'}],
+    }])])).toEqual([]);
+  });
+
   test('an @ inside a string literal is not read as a binding', () => {
     const errs = validatePushRequirements([loaded([{
       name: 'A',
@@ -640,6 +755,102 @@ describe('validatePushRequirements gates actions', () => {
     }])]);
     expect(errs).toEqual([]);
   });
+
+  test('an @name inside a SQL comment is not read as a binding', () => {
+    const errs = validatePushRequirements([loaded([{
+      name: 'A',
+      executor: {
+        kind: 'sql',
+        sql: {
+          statements: [
+            'UPDATE orders SET status = @status -- @note is optional',
+            'UPDATE orders SET status = @status /* @note */',
+            'UPDATE orders SET status = @status # @note is optional',
+            '# @before\rINSERT INTO orders (status) VALUES (@status)',
+          ],
+        },
+      },
+      parameters: [{name: 'status', type: 'String'}],
+    }])]);
+    expect(errs).toEqual([]);
+  });
+
+  test('PostgreSQL sources keep # as an operator while skipping nested comments and $$ literals',
+       () => {
+         const pgSource =
+             'alloydb.googleapis.com/projects/p/locations/us-central1/clusters/c/databases/d/schemas/public/tables/orders';
+         const pgModel = (statement: string): LoadedModel => ({
+           document: 'doc',
+           model: {
+             version: '0.3.0.dev0/google',
+             name: 'm',
+             entities: [{
+               name: 'orders',
+               authoredSource: pgSource,
+               dataSource: pgSource,
+               keys: ['id'],
+               fields: [{
+                 name: 'id',
+                 type: 'Integer',
+                 expression: 'id',
+                 dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+               }],
+             }],
+             relationships: [],
+             metrics: [],
+             actions: [{
+               name: 'A',
+               executor: {kind: 'sql', sql: {statements: [statement]}},
+               parameters: [{name: 'id', type: 'Integer'}],
+             }],
+           },
+         });
+         expect(validatePushRequirements([pgModel(
+                    '/* outer /* inner */ @skip */ UPDATE orders ' +
+                    'SET note = $$@raw$$ WHERE id = @id -- @other')]))
+             .toEqual([]);
+         expect(validatePushRequirements([pgModel(
+                    'WITH s AS (SELECT doc #>> \'{k}\' AS k FROM orders) ' +
+                    'UPDATE orders SET note = s.k FROM s WHERE id = @id')]))
+             .toEqual([]);
+         expect(validatePushRequirements([pgModel(
+                    'UPDATE orders SET doc = doc #- \'{draft}\' WHERE id = @missing')]))
+             .toEqual([expect.stringContaining('binds \'@missing\'')]);
+         // When no entity has a source, an AlloyDB deployment target still
+         // implies PostgreSQL.
+         expect(validatePushRequirements([{
+           document: 'doc',
+           model: {
+             version: '0.3.0.dev0/google',
+             name: 'm',
+             entities: [{
+               name: 'customer',
+               abstract: true,
+               dataSource: '',
+               keys: [],
+               fields: [{name: 'c_key', type: 'Integer'}],
+             }],
+             relationships: [],
+             metrics: [],
+             deployments: [{
+               name: 'pg',
+               target: 'alloydb.googleapis.com/projects/p/locations/us-central1/clusters/c/databases/d',
+             }],
+             actions: [{
+               name: 'A',
+               executor: {
+                 kind: 'sql',
+                 sql: {
+                   statements: [
+                     'UPDATE customer SET doc = doc #- \'{a}\' WHERE c_key = @missing',
+                   ],
+                 },
+               },
+               parameters: [],
+             }],
+           },
+         }])).toEqual([expect.stringContaining('binds \'@missing\'')]);
+       });
 
   test(
       'a created row gets its key from the statement, whatever affects says',
@@ -679,9 +890,8 @@ describe('validatePushRequirements gates actions', () => {
   });
 });
 
-
 describe('Knowledge Catalog publish/pull round trip', () => {
-  const model = loadFixtureModel('actions_place_order.yaml');
+  const model = loadFixtureModel('ossie03/actions_place_order.yaml');
   const ACTION_ENTRY_TYPE = '/entryTypes/semantic-action';
 
   test('each action is published as its own semantic-action entry', () => {
@@ -693,8 +903,8 @@ describe('Knowledge Catalog publish/pull round trip', () => {
     // built-in types the other entries reference.
     expect(entry.entryType)
         .toBe('projects/dest/locations/global/entryTypes/semantic-action');
-    // Ids sit alongside `<model>.entities.` and `<model>.metrics.`, and the
-    // action hangs off the model anchor the way a metric does.
+    // The id is `<model>.actions.<name>`, and the action hangs off the model
+    // anchor the way a metric does.
     expect(entry.name)
         .toBe(
             'projects/dest/locations/us/entryGroups/eg/entries/' +
@@ -717,7 +927,11 @@ describe('Knowledge Catalog publish/pull round trip', () => {
         field: 'c_custkey',
         description: 'The customer\'s account number.',
       },
-      {name: 'quantity', type: 'Integer'},
+      {
+        name: 'quantity',
+        type: 'Integer',
+        description: 'Number of units to order.',
+      },
     ]);
     expect(data.instructions)
         .toBe('Resolve the buyer to a customer before calling.');
@@ -730,9 +944,28 @@ describe('Knowledge Catalog publish/pull round trip', () => {
     expect(ownedPrefixes).toContain('sales.actions.');
   });
 
+  test('an action whose name gives the entry id of an earlier action is ' +
+           'skipped with a warning',
+       () => {
+         // The id keeps letters, digits, '_', '.' and '-' and turns any other
+         // character into '_'.
+         const {models} = withActions([
+           {name: 'Place_Order', executor: MCP},
+           {name: 'Place Order', executor: MCP},
+         ]);
+         const {entries, warnings} = generateCatalogResources(models[0], OPTS);
+         expect(entries.filter(e => e.entryType.endsWith(ACTION_ENTRY_TYPE))
+                    .map(e => e.entrySource?.displayName))
+             .toEqual(['Place_Order']);
+         expect(warnings).toContain(
+             'action \'Place Order\': generated entry id ' +
+             '\'m.actions.Place_Order\' duplicates an earlier one; skipped ' +
+             '(rename to avoid overwriting it on publish)');
+       });
+
   test('a pull recovers the actions', () => {
-    const {entries, entryLinks} = generateCatalogResources(model, OPTS);
-    const {models} = modelsFromCatalogResources(entries, entryLinks);
+    const {entries} = generateCatalogResources(model, OPTS);
+    const {models} = modelsFromCatalogResources(entries);
     expect(models[0].actions).toEqual(model.actions);
   });
 
@@ -743,7 +976,7 @@ describe('Knowledge Catalog publish/pull round trip', () => {
     const unbound: SemanticModel = structuredClone(model);
     delete unbound.actions![0].executor;
 
-    const {entries, entryLinks} = generateCatalogResources(unbound, OPTS);
+    const {entries} = generateCatalogResources(unbound, OPTS);
     const entry = entries.find(e => e.entryType.endsWith(ACTION_ENTRY_TYPE))!;
     const data = entry.aspects!['dest.global.semantic-action'].data!;
     expect(data.executorKind).toBeUndefined();
@@ -756,10 +989,14 @@ describe('Knowledge Catalog publish/pull round trip', () => {
         field: 'c_custkey',
         description: 'The customer\'s account number.',
       },
-      {name: 'quantity', type: 'Integer'},
+      {
+        name: 'quantity',
+        type: 'Integer',
+        description: 'Number of units to order.',
+      },
     ]);
 
-    const {models, warnings} = modelsFromCatalogResources(entries, entryLinks);
+    const {models, warnings} = modelsFromCatalogResources(entries);
     expect(models[0].actions).toEqual(unbound.actions);
     expect(warnings.some(w => w.includes('executor'))).toBe(false);
   });
@@ -767,11 +1004,11 @@ describe('Knowledge Catalog publish/pull round trip', () => {
   test('an entry whose executor names a kind it cannot back is skipped', () => {
     // The other half of the rule above: no kind is a published state, a kind
     // with no coordinates is damage, and damage still degrades itself.
-    const {entries, entryLinks} = generateCatalogResources(model, OPTS);
+    const {entries} = generateCatalogResources(model, OPTS);
     const entry = entries.find(e => e.entryType.endsWith(ACTION_ENTRY_TYPE))!;
     entry.aspects!['dest.global.semantic-action'].data!.mcpTool = '';
 
-    const {models, warnings} = modelsFromCatalogResources(entries, entryLinks);
+    const {models, warnings} = modelsFromCatalogResources(entries);
     expect(models[0].actions ?? []).toEqual([]);
     expect(
         warnings.some(w => w.includes('no usable') && w.includes('executor')))
@@ -809,13 +1046,12 @@ describe('Knowledge Catalog publish/pull round trip', () => {
   });
 });
 
-
 // The round trip above covers one MCP action in detail. These cover the shapes
 // that differ: the other two executor kinds, an action with no parameters, and
 // an action with neither a description nor instructions -- the cases where the
 // aspect either takes a different branch or omits fields.
 describe('Knowledge Catalog round trip across executor kinds', () => {
-  const model = loadFixtureModel('actions_executors.yaml');
+  const model = loadFixtureModel('ossie03/actions_executors.yaml');
   const ACTION_ENTRY_TYPE = '/entryTypes/semantic-action';
 
   function actionEntriesOf(m: SemanticModel) {
@@ -912,11 +1148,13 @@ describe('Knowledge Catalog round trip across executor kinds', () => {
     expect(data.parameters).toEqual([]);
   });
 
-  test('a pull recovers every action unchanged', () => {
-    const {entries, entryLinks} = generateCatalogResources(model, OPTS);
-    const {models} = modelsFromCatalogResources(entries, entryLinks);
-    // Entries come back ordered by the catalog rather than by the document, so
-    // compare as a set keyed by name.
+  test('a pull recovers every action unchanged, in name order', () => {
+    const {entries} = generateCatalogResources(model, OPTS);
+    // Listed in reverse, so pull's order cannot come from the catalog's.
+    const {models} = modelsFromCatalogResources([...entries].reverse());
+    expect(models[0].actions!.map(a => a.name)).toEqual([
+      'CloseBooks', 'PlaceOrder', 'RefundOrder', 'ReplaceOrder',
+    ]);
     const byName = (m: SemanticModel) =>
         Object.fromEntries((m.actions ?? []).map(a => [a.name, a]));
     expect(byName(models[0])).toEqual(byName(model));
@@ -926,7 +1164,7 @@ describe('Knowledge Catalog round trip across executor kinds', () => {
     // Push -> pull -> push has to be a fixed point: if it were not, a pull
     // followed by a push would rewrite entries that nobody edited.
     const first = generateCatalogResources(model, OPTS);
-    const {models} = modelsFromCatalogResources(first.entries, first.entryLinks);
+    const {models} = modelsFromCatalogResources(first.entries);
     const second = generateCatalogResources(models[0], OPTS);
 
     const actionsOf = (entries: typeof first.entries) =>
@@ -937,57 +1175,45 @@ describe('Knowledge Catalog round trip across executor kinds', () => {
   });
 });
 
-
-describe('actions projecting concepts the push does not publish', () => {
+describe('an action parameter projected from an abstract entity', () => {
   test(
-      'a parameter projected from an abstract entity publishes, and warns',
+      'publishes with no warning, since the entity has an entry',
       () => {
-        // An abstract entity is a table-less supertype, so the Knowledge
-        // Catalog leg skips it. The parameter still publishes whole -- its type
-        // and wording were resolved at load and travel in the aspect -- but the
-        // catalog then names a concept it has no entry for, which is what the
-        // warning is about.
-        const {models} = fromDocument(
+        const {models} = fromDocument({
+          version: '0.3.0.dev0/google',
+          name: 'm',
+          entities: [
             {
-              version: '0.2.0.dev0/google',
-              semantic_model: [{
-                name: 'm',
-                entities: [
-                  {
-                    name: 'party',
-                    abstract: true,
-                    fields: [{name: 'partyId', datatype: 'String'}],
-                  },
-                  {
-                    name: 'customer',
-                    source: 'p.d.c',
-                    primary_key: ['id'],
-                    fields: [{
-                      name: 'id',
-                      expression:
-                          {dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]}
-                    }],
-                  },
-                ],
-                actions: [{
-                  name: 'Notify',
-                  executor: MCP,
-                  parameters: [{name: 'who', concept: 'party', field: 'partyId'}],
-                }],
+              name: 'party',
+              abstract: true,
+              fields: [{name: 'partyId', datatype: 'String'}],
+            },
+            {
+              name: 'customer',
+              source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/c',
+              primary_key: ['id'],
+              fields: [{
+                name: 'id',
+                expression: {
+                  nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+                },
               }],
             },
-            {allowLegacyBareSource: true});
+          ],
+          actions: [{
+            name: 'Notify',
+            executor: MCP,
+            parameters: [{name: 'who', concept: 'party', field: 'partyId'}],
+          }],
+        });
         // Resolved against the ontology, which includes abstract entities.
         expect(models[0].actions![0].parameters[0].type).toBe('String');
 
-        const {warnings} = generateCatalogResources(models[0], OPTS);
-        expect(warnings.some(
-                   w => w.includes('parameter \'who\'') &&
-                       w.includes('does not publish')))
-            .toBe(true);
+        expect(generateCatalogResources(models[0], OPTS)
+                   .warnings.filter(w => w.includes('parameter \'who\'')))
+            .toEqual([]);
       });
 });
-
 
 describe('parameter description, required, and default', () => {
   test(
@@ -1039,7 +1265,7 @@ describe('parameter description, required, and default', () => {
         });
 
         const cat = generateCatalogResources(models[0], OPTS);
-        const pulled = modelsFromCatalogResources(cat.entries, cat.entryLinks);
+        const pulled = modelsFromCatalogResources(cat.entries);
         expect(pulled.models[0].actions![0].parameters).toEqual(params);
       });
 
@@ -1055,8 +1281,7 @@ describe('parameter description, required, and default', () => {
           ],
         }]);
         const errs = validatePushRequirements(
-            [{document: 'test.yaml', model: missingDesc.models[0]}],
-            {targetOptional: true});
+            [{document: 'test.yaml', model: missingDesc.models[0]}]);
         expect(errs.some(
                    e => e.includes('multiple parameters of type \'String\'')))
             .toBe(true);
@@ -1074,8 +1299,7 @@ describe('parameter description, required, and default', () => {
           ],
         }]);
         expect(validatePushRequirements(
-                   [{document: 'test.yaml', model: withDesc.models[0]}],
-                   {targetOptional: true}))
+                   [{document: 'test.yaml', model: withDesc.models[0]}]))
             .toEqual([]);
       });
 
@@ -1093,8 +1317,7 @@ describe('parameter description, required, and default', () => {
       ],
     }]);
     const errs = validatePushRequirements(
-        [{document: 'test.yaml', model: missingDesc.models[0]}],
-        {targetOptional: true});
+        [{document: 'test.yaml', model: missingDesc.models[0]}]);
     expect(errs.some(
                e => e.includes('multiple parameters projected from') &&
                    e.includes('customer.id')))
@@ -1119,8 +1342,7 @@ describe('parameter description, required, and default', () => {
       ],
     }]);
     expect(validatePushRequirements(
-               [{document: 'test.yaml', model: withDesc.models[0]}],
-               {targetOptional: true}))
+               [{document: 'test.yaml', model: withDesc.models[0]}]))
         .toEqual([]);
   });
 
@@ -1138,8 +1360,7 @@ describe('parameter description, required, and default', () => {
       ],
     }]);
     const errs = validatePushRequirements(
-        [{document: 'test.yaml', model: missingDesc.models[0]}],
-        {targetOptional: true});
+        [{document: 'test.yaml', model: missingDesc.models[0]}]);
     expect(errs.some(
                e => e.includes('multiple parameters of type \'Integer\'') &&
                    e.includes('parameter \'quantity\' must have')))
@@ -1156,8 +1377,7 @@ describe('parameter description, required, and default', () => {
       ],
     }]);
     expect(validatePushRequirements(
-               [{document: 'test.yaml', model: withDesc.models[0]}],
-               {targetOptional: true}))
+               [{document: 'test.yaml', model: withDesc.models[0]}]))
         .toEqual([]);
   });
 
@@ -1180,7 +1400,7 @@ describe('parameter description, required, and default', () => {
           ],
         }]);
         const cat = generateCatalogResources(models[0], OPTS);
-        const pulled = modelsFromCatalogResources(cat.entries, cat.entryLinks);
+        const pulled = modelsFromCatalogResources(cat.entries);
         expect(pulled.models[0].actions![0].parameters)
             .toEqual(models[0].actions![0].parameters);
       });
@@ -1197,16 +1417,28 @@ describe('parameter description, required, and default', () => {
           ],
         }]);
         const errs = validatePushRequirements(
-            [{document: 'test.yaml', model: contradictory.models[0]}],
-            {targetOptional: true});
+            [{document: 'test.yaml', model: contradictory.models[0]}]);
         expect(
             errs.some(e => e.includes('\'required: true\' and a \'default\'')))
             .toBe(true);
         expect(errs.some(e => e.includes('default \'banana\' is invalid')))
             .toBe(true);
       });
-});
 
+  // BigQuery reads a DateTime as a DATETIME, which has no zone. A DateTimeTz
+  // needs one.
+  test.each([
+    ['DateTime', '2026-03-04T10:00:00', []],
+    ['DateTimeTz', '2026-03-04T10:00:00', ["default '2026-03-04T10:00:00' is invalid"]],
+  ])('checks the default of a %s', (type, value, errors) => {
+    const model = withActions([{
+      name: 'Reopen', executor: MCP,
+      parameters: [{name: 'when', type, default: value}],
+    }]);
+    expect(validatePushRequirements([{document: 'test.yaml', model: model.models[0]}]))
+        .toEqual(errors.map(e => expect.stringContaining(e)));
+  });
+});
 
 describe('a published statement and a run read the verb the same way', () => {
   // Valid DML statements can begin with leading whitespace, comments, or CTEs,
@@ -1214,18 +1446,24 @@ describe('a published statement and a run read the verb the same way', () => {
   // (`validatePushRequirements`) calls `sqlExecutorErrors` to accept all of
   // these while rejecting non-DML verbs.
   const target =
-      '//bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g';
+      'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g';
 
   function withStatement(sql: string): LoadedModel {
     return {
       document: 'doc',
       model: {
+        version: '0.3.0.dev0/google',
         name: 'm',
         entities: [{
           name: 'customer',
           dataSource: 'p.d.c',
           keys: ['id'],
-          fields: [{name: 'id', type: 'Integer'}],
+          fields: [{
+            name: 'id',
+            type: 'Integer',
+            expression: 'id',
+            dialects: [{dialect: 'ANSI_SQL', expression: 'id'}],
+          }],
         }],
         relationships: [],
         metrics: [],
@@ -1234,11 +1472,8 @@ describe('a published statement and a run read the verb the same way', () => {
           executor: {kind: 'sql', sql: {statements: [sql]}},
           parameters: [],
         }],
-        customExtensions: [{
-          vendorName: 'GOOGLE',
-          data: JSON.stringify({deploymentTargets: [target]}),
-        }],
-      } as SemanticModel,
+        deployments: [{name: 'default', target}],
+      },
     };
   }
 
@@ -1294,10 +1529,9 @@ describe('a published statement and a run read the verb the same way', () => {
   });
 });
 
-
 describe('a lone projection is not blamed for a duplication', () => {
   const target =
-      '//bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g';
+      'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g';
 
   test(
       'one parameter projected from a field, beside a described scalar of the same type',
@@ -1309,12 +1543,18 @@ describe('a lone projection is not blamed for a duplication', () => {
         const errs = validatePushRequirements([{
           document: 'doc',
           model: {
+            version: '0.3.0.dev0/google',
             name: 'm',
             entities: [{
               name: 'Account',
               dataSource: 'p.d.a',
               keys: ['accountId'],
-              fields: [{name: 'accountId', type: 'Integer'}],
+              fields: [{
+                name: 'accountId',
+                type: 'Integer',
+                expression: 'accountId',
+                dialects: [{dialect: 'ANSI_SQL', expression: 'accountId'}],
+              }],
             }],
             relationships: [],
             metrics: [],
@@ -1327,11 +1567,8 @@ describe('a lone projection is not blamed for a duplication', () => {
                 {name: 'quantity', type: 'Integer', description: 'How many.'},
               ],
             }],
-            customExtensions: [{
-              vendorName: 'GOOGLE',
-              data: JSON.stringify({deploymentTargets: [target]}),
-            }],
-          } as SemanticModel,
+            deployments: [{name: 'default', target}],
+          },
         }]);
         expect(errs.length).toBe(1);
         expect(errs[0]).toContain('multiple parameters of type \'Integer\'');
@@ -1344,12 +1581,18 @@ describe('a lone projection is not blamed for a duplication', () => {
     const errs = validatePushRequirements([{
       document: 'doc',
       model: {
+        version: '0.3.0.dev0/google',
         name: 'm',
         entities: [{
           name: 'Account',
           dataSource: 'p.d.a',
           keys: ['accountId'],
-          fields: [{name: 'accountId', type: 'Integer'}],
+          fields: [{
+            name: 'accountId',
+            type: 'Integer',
+            expression: 'accountId',
+            dialects: [{dialect: 'ANSI_SQL', expression: 'accountId'}],
+          }],
         }],
         relationships: [],
         metrics: [],
@@ -1363,11 +1606,8 @@ describe('a lone projection is not blamed for a duplication', () => {
              type: 'Integer'},
           ],
         }],
-        customExtensions: [{
-          vendorName: 'GOOGLE',
-          data: JSON.stringify({deploymentTargets: [target]}),
-        }],
-      } as SemanticModel,
+        deployments: [{name: 'default', target}],
+      },
     }]);
     expect(errs.length).toBe(1);
     expect(errs[0]).toContain(
@@ -1375,114 +1615,13 @@ describe('a lone projection is not blamed for a duplication', () => {
   });
 });
 
-
-describe('a projection the catalog cannot give back', () => {
-  test('the concept publishes but the field does not', () => {
-    // `pruneUnavailable` drops an unbound field and keeps the entity whose key
-    // still binds, and a projected parameter no longer prunes its action. So
-    // the entry goes out naming a field the `schema` aspect does not carry,
-    // and the old check -- "is the concept published" -- said yes and stayed
-    // quiet.
-    const model: SemanticModel = {
-      name: 'm',
-      entities: [{
-        name: 'customer',
-        dataSource: 'p.d.c',
-        keys: ['id'],
-        fields: [{name: 'id', type: 'Integer', expression: 'id'}],
-      }],
-      relationships: [],
-      metrics: [],
-      actions: [{
-        name: 'Notify',
-        executor: {kind: 'mcp', mcp: MCP.mcp},
-        parameters: [{
-          name: 'who',
-          concept: 'customer',
-          field: 'email',
-          type: 'String',
-        }],
-      }],
-    };
-    const {warnings} = generateCatalogResources(model, OPTS);
-    expect(warnings.some(
-               w => w.includes('parameter \'who\'') &&
-                   w.includes('without its \'email\' field')))
-        .toBe(true);
-  });
-
-  test('the concept is a relationship, whose fields no entry records', () => {
-    // Pull rebuilds relationships from `schema-join` entry links alone, and a
-    // link records its two endpoints and nothing else -- so an association's
-    // own fields come back from no entry, published or not.
-    const model: SemanticModel = {
-      name: 'm',
-      entities: [
-        {name: 'student', dataSource: 'p.d.s', keys: ['id'],
-         fields: [{name: 'id', type: 'Integer', expression: 'id'}]},
-        {name: 'course', dataSource: 'p.d.co', keys: ['id'],
-         fields: [{name: 'id', type: 'Integer', expression: 'id'}]},
-      ],
-      relationships: [{
-        name: 'enrollment',
-        source: {entity: 'student', columns: ['id']},
-        destination: {entity: 'course', columns: ['id']},
-        association: {
-          dataSource: 'p.d.e',
-          keys: ['student_id', 'course_id'],
-          sourceColumns: ['student_id'],
-          destinationColumns: ['course_id'],
-          fields: [{name: 'grade', type: 'String', expression: 'grade'}],
-        },
-      }],
-      metrics: [],
-      actions: [{
-        name: 'Regrade',
-        executor: {kind: 'mcp', mcp: MCP.mcp},
-        parameters: [{
-          name: 'grade',
-          concept: 'enrollment',
-          field: 'grade',
-          type: 'String',
-        }],
-      }],
-    };
-    const {warnings} = generateCatalogResources(model, OPTS);
-    expect(warnings.some(
-               w => w.includes('parameter \'grade\'') &&
-                   w.includes('is a relationship')))
-        .toBe(true);
-  });
-
-  test('a published concept and a published field warn about nothing', () => {
-    const model: SemanticModel = {
-      name: 'm',
-      entities: [{
-        name: 'customer',
-        dataSource: 'p.d.c',
-        keys: ['id'],
-        fields: [{name: 'id', type: 'Integer', expression: 'id'}],
-      }],
-      relationships: [],
-      metrics: [],
-      actions: [{
-        name: 'Notify',
-        executor: {kind: 'mcp', mcp: MCP.mcp},
-        parameters: [
-          {name: 'who', concept: 'customer', field: 'id', type: 'Integer'}
-        ],
-      }],
-    };
-    const {warnings} = generateCatalogResources(model, OPTS);
-    expect(warnings.some(w => w.includes('parameter \'who\''))).toBe(false);
-  });
-
+describe('docs/semantic-model/actions.md', () => {
   test('Section 1 of docs/semantic-model/actions.md loads, validates, and publishes', () => {
     // Read straight out of the guide rather than copied in here: a duplicate
     // would keep passing while the doc drifted, which is the one failure this
     // test exists to catch.
     const docYaml = yamlFenceFromActionsDoc('## 1. Declare the action');
-    const loaded = loadModels(docYaml, {allowLegacyBareSource: true});
+    const loaded = loadModels(docYaml);
     expect(loaded.warnings).toEqual([]);
     const model = loaded.models[0];
     // The doc writes `source` in the one-key form and `target` in the two-key
@@ -1509,20 +1648,19 @@ describe('a projection the catalog cannot give back', () => {
       },
     ]);
     expect(validatePushRequirements(
-               [{document: 'payments.yaml', model}], {targetOptional: true}))
+               [{document: 'payments.yaml', model}]))
         .toEqual([]);
     const {warnings: kcWarnings} = generateCatalogResources(model, OPTS);
     expect(kcWarnings.some(w => w.includes('parameter'))).toBe(false);
 
-    // The `sql` profile the guide shows next, merged onto that same model.
+    // The `sql` profile the guide shows next, applied onto that same model.
     const operationalYaml =
         yamlFenceFromActionsDoc('## Carrying the write as DML');
-    const merged = mergeProfileOntoDoc(docYaml, operationalYaml, 'operational');
-    expect('error' in merged).toBe(false);
-    if ('error' in merged) return;
-    const mergedModel =
-        loadModels(merged.text, {allowLegacyBareSource: true}).models[0];
-    expect(mergedModel.actions![0].executor).toEqual({
+    const applied = applyProfileFile(model, operationalYaml, 'operational');
+    expect('error' in applied).toBe(false);
+    if ('error' in applied) return;
+    expect(applied.warnings).toEqual([]);
+    expect(applied.model.actions![0].executor).toEqual({
       kind: 'sql',
       sql: {
         statements: [
@@ -1532,8 +1670,11 @@ describe('a projection the catalog cannot give back', () => {
         ],
       },
     });
+    // `validateProfileCompleteness` is intentionally omitted because the
+    // `## Carrying the write as DML` excerpt elides remaining entities and
+    // fields (`# ...`).
     expect(validatePushRequirements([
-      {document: 'payments.yaml', model: mergedModel}
+      {document: 'payments.yaml', model: applied.model},
     ])).toEqual([]);
   });
 
@@ -1544,10 +1685,7 @@ describe('a projection the catalog cannot give back', () => {
     expect(docYaml).toContain('field: Account.accountId');
     expect(docYaml).toContain('concept: Account');
     const [source, target] =
-        loadModels(docYaml, {allowLegacyBareSource: true})
-            .models[0]
-            .actions![0]
-            .parameters;
+        loadModels(docYaml).models[0].actions![0].parameters;
     expect([source.concept, source.field, source.type])
         .toEqual([target.concept, target.field, target.type]);
   });

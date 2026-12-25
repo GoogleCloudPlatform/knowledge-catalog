@@ -1,0 +1,402 @@
+{
+  "entries": [
+    {
+      "name": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entries/retail",
+      "entryType": "projects/dataplex-types/locations/global/entryTypes/semantic-model",
+      "entrySource": {
+        "displayName": "retail"
+      },
+      "aspects": {
+        "dataplex-types.global.semantic-model": {
+          "aspectType": "projects/dataplex-types/locations/global/aspectTypes/semantic-model",
+          "data": {
+            "specVersion": "0.3.0.dev0/google"
+          }
+        }
+      }
+    },
+    {
+      "name": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entries/retail/entities/orders",
+      "entryType": "projects/dataplex-types/locations/global/entryTypes/semantic-entity",
+      "parentEntry": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entries/retail",
+      "entrySource": {
+        "displayName": "orders"
+      },
+      "aspects": {
+        "dataplex-types.global.semantic-entity": {
+          "aspectType": "projects/dataplex-types/locations/global/aspectTypes/semantic-entity",
+          "data": {
+            "source": {
+              "resource": "bigquery.googleapis.com/projects/acme/datasets/retail/tables/orders"
+            },
+            "primaryKey": {
+              "fields": [
+                "order_id"
+              ]
+            }
+          }
+        },
+        "dataplex-types.global.schema": {
+          "aspectType": "projects/dataplex-types/locations/global/aspectTypes/schema",
+          "data": {
+            "fields": [
+              {
+                "name": "order_id",
+                "dataType": "Integer",
+                "metadataType": "NUMBER"
+              },
+              {
+                "name": "buyer_id",
+                "dataType": "Opaque",
+                "metadataType": "OTHER"
+              },
+              {
+                "name": "amount",
+                "dataType": "Decimal",
+                "metadataType": "NUMBER"
+              }
+            ]
+          }
+        },
+        "dataplex-types.global.semantic-extended-metadata@Schema.amount": {
+          "aspectType": "projects/dataplex-types/locations/global/aspectTypes/semantic-extended-metadata",
+          "data": {
+            "displayName": "Sales Amount",
+            "extendedMetadata": {
+              "default_aggregation": "sum",
+              "group_labels": [
+                "Revenue"
+              ]
+            }
+          }
+        },
+        "dataplex-types.global.sql-expressions": {
+          "aspectType": "projects/dataplex-types/locations/global/aspectTypes/sql-expressions",
+          "data": {
+            "fieldExpressions": [
+              {
+                "name": "order_id",
+                "sql": "o_id"
+              },
+              {
+                "name": "order_id",
+                "dialect": "BIGQUERY",
+                "sql": "o_id"
+              },
+              {
+                "name": "buyer_id",
+                "dialect": "BIGQUERY",
+                "sql": "o_cust_id"
+              },
+              {
+                "name": "amount",
+                "sql": "o_amount"
+              },
+              {
+                "name": "amount",
+                "dialect": "BIGQUERY",
+                "sql": "o_amt_bq"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entries/retail/entities/customers",
+      "entryType": "projects/dataplex-types/locations/global/entryTypes/semantic-entity",
+      "parentEntry": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entries/retail",
+      "entrySource": {
+        "displayName": "customers"
+      },
+      "aspects": {
+        "dataplex-types.global.semantic-entity": {
+          "aspectType": "projects/dataplex-types/locations/global/aspectTypes/semantic-entity",
+          "data": {
+            "source": {
+              "resource": "bigquery.googleapis.com/projects/acme/datasets/retail/tables/customers"
+            },
+            "primaryKey": {
+              "fields": [
+                "customer_id"
+              ]
+            }
+          }
+        },
+        "dataplex-types.global.schema": {
+          "aspectType": "projects/dataplex-types/locations/global/aspectTypes/schema",
+          "data": {
+            "fields": [
+              {
+                "name": "customer_id",
+                "dataType": "Integer",
+                "metadataType": "NUMBER"
+              }
+            ]
+          }
+        },
+        "dataplex-types.global.sql-expressions": {
+          "aspectType": "projects/dataplex-types/locations/global/aspectTypes/sql-expressions",
+          "data": {
+            "fieldExpressions": [
+              {
+                "name": "customer_id",
+                "sql": "c_id"
+              },
+              {
+                "name": "customer_id",
+                "dialect": "BIGQUERY",
+                "sql": "c_id"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entries/retail/entities/orders/metrics/total_amount",
+      "entryType": "projects/dataplex-types/locations/global/entryTypes/semantic-metric",
+      "parentEntry": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entries/retail/entities/orders",
+      "entrySource": {
+        "displayName": "total_amount"
+      },
+      "aspects": {
+        "dataplex-types.global.semantic-metric": {
+          "aspectType": "projects/dataplex-types/locations/global/aspectTypes/semantic-metric",
+          "data": {
+            "entity": "orders",
+            "dataType": "Decimal",
+            "metadataType": "NUMBER"
+          }
+        },
+        "dataplex-types.global.semantic-extended-metadata": {
+          "aspectType": "projects/dataplex-types/locations/global/aspectTypes/semantic-extended-metadata",
+          "data": {
+            "displayName": "Total Amount",
+            "extendedMetadata": {
+              "desired_direction": "higher_is_better",
+              "group_labels": [
+                "Revenue"
+              ]
+            }
+          }
+        },
+        "dataplex-types.global.sql-expressions": {
+          "aspectType": "projects/dataplex-types/locations/global/aspectTypes/sql-expressions",
+          "data": {
+            "expressions": [
+              {
+                "sql": "SUM(amount)"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entries/retail/metrics/order_count",
+      "entryType": "projects/dataplex-types/locations/global/entryTypes/semantic-metric",
+      "parentEntry": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entries/retail",
+      "entrySource": {
+        "displayName": "order_count"
+      },
+      "aspects": {
+        "dataplex-types.global.semantic-metric": {
+          "aspectType": "projects/dataplex-types/locations/global/aspectTypes/semantic-metric",
+          "data": {
+            "entity": "orders",
+            "dataType": "Integer",
+            "metadataType": "NUMBER"
+          }
+        },
+        "dataplex-types.global.semantic-extended-metadata": {
+          "aspectType": "projects/dataplex-types/locations/global/aspectTypes/semantic-extended-metadata",
+          "data": {
+            "displayName": "Order Count",
+            "extendedMetadata": {
+              "desired_direction": "neutral",
+              "hidden": false
+            }
+          }
+        },
+        "dataplex-types.global.sql-expressions": {
+          "aspectType": "projects/dataplex-types/locations/global/aspectTypes/sql-expressions",
+          "data": {
+            "expressions": [
+              {
+                "sql": "COUNT(orders.order_id)"
+              },
+              {
+                "dialect": "BIGQUERY",
+                "sql": "COUNT(orders.order_id)"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entries/retail/relationships/orders_to_customer",
+      "entryType": "projects/dataplex-types/locations/global/entryTypes/semantic-relationship",
+      "parentEntry": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entries/retail",
+      "entrySource": {
+        "displayName": "orders_to_customer"
+      },
+      "aspects": {
+        "dataplex-types.global.semantic-relationship": {
+          "aspectType": "projects/dataplex-types/locations/global/aspectTypes/semantic-relationship",
+          "data": {
+            "source": {
+              "name": "orders",
+              "fields": [
+                "buyer_id"
+              ]
+            },
+            "target": {
+              "name": "customers",
+              "fields": [
+                "customer_id"
+              ]
+            },
+            "cardinality": "MANY_TO_ONE"
+          }
+        }
+      }
+    },
+    {
+      "name": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entries/retail/relationships/customer_orders",
+      "entryType": "projects/dataplex-types/locations/global/entryTypes/semantic-relationship",
+      "parentEntry": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entries/retail",
+      "entrySource": {
+        "displayName": "customer_orders"
+      },
+      "aspects": {
+        "dataplex-types.global.semantic-relationship": {
+          "aspectType": "projects/dataplex-types/locations/global/aspectTypes/semantic-relationship",
+          "data": {
+            "source": {
+              "name": "customers",
+              "fields": [
+                "customer_id"
+              ]
+            },
+            "target": {
+              "name": "orders",
+              "fields": [
+                "buyer_id"
+              ]
+            },
+            "cardinality": "ONE_TO_MANY"
+          }
+        }
+      }
+    }
+  ],
+  "entryLinks": [
+    {
+      "name": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entryLinks/semantic-link-73baa3ad285211c140f4155250540d32",
+      "entryLinkType": "projects/dataplex-types/locations/global/entryLinkTypes/semantic-link",
+      "entryReferences": [
+        {
+          "name": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entries/retail/entities/orders",
+          "type": "SOURCE"
+        },
+        {
+          "name": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entries/retail/entities/customers",
+          "type": "TARGET"
+        }
+      ],
+      "aspects": {
+        "dataplex-types.global.semantic-link": {
+          "aspectType": "projects/dataplex-types/locations/global/aspectTypes/semantic-link",
+          "data": {
+            "relationships": [
+              "orders_to_customer"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entryLinks/semantic-link-fb8f3844b1c2d6c0041b1b65a066e16f",
+      "entryLinkType": "projects/dataplex-types/locations/global/entryLinkTypes/semantic-link",
+      "entryReferences": [
+        {
+          "name": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entries/retail/entities/customers",
+          "type": "SOURCE"
+        },
+        {
+          "name": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entries/retail/entities/orders",
+          "type": "TARGET"
+        }
+      ],
+      "aspects": {
+        "dataplex-types.global.semantic-link": {
+          "aspectType": "projects/dataplex-types/locations/global/aspectTypes/semantic-link",
+          "data": {
+            "relationships": [
+              "customer_orders"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entryLinks/semantic-relationship-952e6299040ceb5864a8b4eceecf9152",
+      "entryLinkType": "projects/dataplex-types/locations/global/entryLinkTypes/reference",
+      "entryReferences": [
+        {
+          "name": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entries/retail/relationships/orders_to_customer",
+          "type": "SOURCE"
+        },
+        {
+          "name": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entries/retail/entities/orders",
+          "type": "TARGET"
+        }
+      ]
+    },
+    {
+      "name": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entryLinks/semantic-relationship-dc8e20107073db18c175b5d6a20e831c",
+      "entryLinkType": "projects/dataplex-types/locations/global/entryLinkTypes/reference",
+      "entryReferences": [
+        {
+          "name": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entries/retail/relationships/orders_to_customer",
+          "type": "SOURCE"
+        },
+        {
+          "name": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entries/retail/entities/customers",
+          "type": "TARGET"
+        }
+      ]
+    },
+    {
+      "name": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entryLinks/semantic-relationship-3a986c23e1ada6c05a0659d34b3de611",
+      "entryLinkType": "projects/dataplex-types/locations/global/entryLinkTypes/reference",
+      "entryReferences": [
+        {
+          "name": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entries/retail/relationships/customer_orders",
+          "type": "SOURCE"
+        },
+        {
+          "name": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entries/retail/entities/customers",
+          "type": "TARGET"
+        }
+      ]
+    },
+    {
+      "name": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entryLinks/semantic-relationship-90399ac6d837347c1000d7cc53f0cfee",
+      "entryLinkType": "projects/dataplex-types/locations/global/entryLinkTypes/reference",
+      "entryReferences": [
+        {
+          "name": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entries/retail/relationships/customer_orders",
+          "type": "SOURCE"
+        },
+        {
+          "name": "projects/sqlgen-testing/locations/us/entryGroups/semantic/entries/retail/entities/orders",
+          "type": "TARGET"
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}

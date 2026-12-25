@@ -190,6 +190,58 @@ path/to/root/
                                       # frontmatter, Overview in body
 ```
 
+**Open Knowledge Format (OKF) Layout (`layout: okf`):**
+Used for `entryGroup` or `kb` scopes initialized with `kcmd init ... --format okf`.
+Entries are stored as an Open Knowledge Format (OKF v0.3) bundle under `bundle/`,
+with entry links in `bundle/_links.yaml` and lossless Knowledge Catalog round-trip
+residue in `x-kcmd` frontmatter. `kcmd` follows OKF v0.3 discovery and mapping rules:
+
+* Non-index `.md` files with no `type` in frontmatter (such as `README.md`,
+  `CHANGELOG.md`, `LICENSE.md`, or `SKILL.md`) are skipped (OKF v0.3 §3.2(2)).
+* Root `bundle/index.md` maps to the `agents` catalog entry, and
+  `bundle/<dir>/index.md` maps to the `<dir>` entry (unless an explicit
+  `bundle/agents.md` or `bundle/<dir>.md` exists alongside an untyped listing
+  `index.md`, in which case the explicit file is used).
+* Reserved `log.md` files at any directory level (OKF v0.3 §§3.1, 9) are skipped
+  during local discovery, unless a `log.md` carries `x-kcmd` / `extra` metadata
+  from an existing pulled catalog entry.
+* Hidden dot-files and dot-directories (OKF v0.3 §3.2(4)) and symbolic links
+  that resolve outside `bundle/` (OKF v0.3 §3.2(5)) are skipped.
+
+**Local Sync State & Conflict Protection (`.kcmd/`):**
+In OKF workspaces (`layout: okf` and the OKF bundle half of `--context-set`),
+`kcmd pull` and `kcmd push` record per-entry base sync state outside `bundle/`
+at `<workspace>/.kcmd/sync-state.json` (keeping `bundle/` pure OKF):
+
+* `kcmd push` and `kcmd push --dry-run` compare local concepts, the base
+  snapshot in `.kcmd/sync-state.json`, and live Knowledge Catalog entries
+  before mutating anything. If remote entries changed, were added, or were
+  deleted since the last sync, push stops without writing and prints
+  non-destructive `kcmd pull` / merge recovery steps.
+* `kcmd pull` preserves unpushed local edits on entries that did not change
+  remotely. When an entry changed on both sides (or an untracked local file
+  differs from Knowledge Catalog), `pull` keeps the local file untouched,
+  writes the incoming remote copy to `.kcmd/conflicts/<entry-id>.remote.md`
+  (skipped on `--dry-run`), and exits non-zero with merge steps.
+* Fresh checkouts without `.kcmd/sync-state.json` are allowed to push without
+  false conflicts. Add `.kcmd/` to `.gitignore` so teammates do not share one
+  workspace's local base snapshot.
+
+The semantic model of a `layout: semantic-model` workspace or of the model half
+of `--context-set` keeps its own section of the same file (`semanticModel`),
+per model file rather than per entry, since one model file holds many entries.
+Pull keeps a model file changed only locally, updates one changed only in
+Knowledge Catalog, and saves the catalog's copy of one changed on both sides
+under `.kcmd/conflicts/semantic-model/`; push refuses when the model changed in
+Knowledge Catalog since the last sync (see
+[Local edits, catalog changes and conflicts](semantic-model/README.md#local-edits-catalog-changes-and-conflicts)).
+Each half reads and writes only its own section. A `--context-set` push runs
+the bundle half's checks before the model half writes, so a conflict in either
+half stops the push before anything is sent, and a `--context-set` pull reports
+the conflicts of both halves. An OKF workspace (`--entry-group --format okf`)
+on an entry group that also holds a semantic model refuses to push rather than
+delete the model's entries; author both in a `--context-set` workspace.
+
 **NOTE: IDE Workspace**
 An IDE workspace, like the one in Antigravity, can include one or more such
 directories, organized according to the user's preferences.
@@ -276,6 +328,48 @@ glossaries). Syntax is provided to streamline these references.
     user to declare them. Eg. bigquery-table resolves to
     dataplex-types.global.bigquery-table.
 * Use project IDs, not project numbers when generating metadata.
+
+### Entry Group Metadata - context-set.yaml / entrygroup.yaml
+
+A scope backed by an entry group (`entryGroup`, `kb`, `semantic-model` or
+`context-set`) keeps the entry group's own properties, its display name and
+description, in a metadata file beside catalog.yaml, in every layout. The file
+is named after the scope: `context-set.yaml` for a `context-set` scope, and
+`entrygroup.yaml` for the others. A `bq-dataset` scope has no entry group and
+takes no metadata file.
+
+catalog.yaml holds the workspace's configuration; the metadata file holds what
+is published about the entry group. In a context-set workspace, which holds a
+semantic model and an OKF bundle, both share the one file.
+
+**entrygroup.yaml** (or **context-set.yaml**)
+```
+# Optional keys; the file takes no others.
+displayName: Sales
+# Write several lines with `>-`, which joins them with spaces, or `|-`, which
+# keeps the line breaks; `|` adds a trailing newline that push sends.
+description: >-
+  Orders, customers and revenue
+  for the sales team.
+```
+
+* `kcmd pull` sets both keys from the entry group, keeping the file's comments,
+  and removes a key the entry group leaves unset. It creates the file when the
+  entry group has a value to put in it.
+* `kcmd push` writes only the keys that differ from the entry group, as its last
+  step, so the last write wins. Under `--validate-only` it reports the change
+  instead.
+* An absent key, a key with no value, or an absent file is not managed.
+  `description: ""` clears the description, and a pull keeps an empty value
+  while the entry group sets none.
+* The description holds at most 1,024 characters and the display name 256; push
+  fails before any write when a value is longer.
+* A key the file does not take, or a metadata file under the other scope's
+  name, stops pull and push with an error, rather than being ignored.
+* Re-running `kcmd init` for another scope removes the metadata file, which
+  held the old entry group's values, and says so; a pull sets it for a new
+  scope backed by an entry group. Re-running it for the same scope keeps the
+  file.
 
 ### Entry File Names
 

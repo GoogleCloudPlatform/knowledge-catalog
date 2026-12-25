@@ -8,6 +8,7 @@ NODE TABLES (
       ss_ticket_number,
       ss_customer_sk,
       ss_store_sk,
+      ss_sold_date_sk,
       ss_quantity OPTIONS(description="Quantity of items sold"),
       ss_sales_price OPTIONS(description="Sales price per unit"),
       ss_ext_sales_price OPTIONS(description="Extended sales price (quantity * price)"),
@@ -43,25 +44,32 @@ NODE TABLES (
   `sqlgen-testing.demo.date_dim` AS date_dim
     KEY(ss_sold_date_sk)
     OPTIONS(description="Date dimension with calendar attributes")
+    PROPERTIES(
+      ss_sold_date_sk
+    )
 )
 EDGE TABLES (
   `tpcds.public.store_sales` AS store_sales_to_date_dim
     KEY(ss_item_sk, ss_ticket_number)
     SOURCE KEY(ss_item_sk, ss_ticket_number) REFERENCES store_sales(ss_item_sk, ss_ticket_number)
-    DESTINATION KEY(ss_sold_date_sk) REFERENCES date_dim(ss_sold_date_sk),
+    DESTINATION KEY(ss_sold_date_sk) REFERENCES date_dim(ss_sold_date_sk)
+    NO PROPERTIES,
   `tpcds.public.store_sales` AS store_sales_to_customer
     KEY(ss_item_sk, ss_ticket_number)
     SOURCE KEY(ss_item_sk, ss_ticket_number) REFERENCES store_sales(ss_item_sk, ss_ticket_number)
-    DESTINATION KEY(ss_customer_sk) REFERENCES customer(c_customer_sk),
+    DESTINATION KEY(ss_customer_sk) REFERENCES customer(c_customer_sk)
+    NO PROPERTIES,
   `tpcds.public.store_sales` AS store_sales_to_item
     KEY(ss_item_sk, ss_ticket_number)
     SOURCE KEY(ss_item_sk, ss_ticket_number) REFERENCES store_sales(ss_item_sk, ss_ticket_number)
-    DESTINATION KEY(ss_item_sk) REFERENCES item(i_item_sk),
+    DESTINATION KEY(ss_item_sk) REFERENCES item(i_item_sk)
+    NO PROPERTIES,
   `tpcds.public.store_sales` AS store_sales_to_store
     KEY(ss_item_sk, ss_ticket_number)
     SOURCE KEY(ss_item_sk, ss_ticket_number) REFERENCES store_sales(ss_item_sk, ss_ticket_number)
     DESTINATION KEY(ss_store_sk) REFERENCES store(s_store_sk)
+    NO PROPERTIES
 );
 
 -- warnings --
--- note: no 'BIGQUERY' dialect for one or more expressions; using the portable 'ANSI_SQL' dialect verbatim ('BIGQUERY' accepts the ANSI core subset — supply 'BIGQUERY' variants only for BIGQUERY-specific SQL)
+-- (none)

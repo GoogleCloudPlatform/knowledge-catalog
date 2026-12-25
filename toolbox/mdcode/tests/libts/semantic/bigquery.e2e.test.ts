@@ -1,14 +1,15 @@
 // End-to-end tests for the BigQuery destination: real-shaped fixtures run the
 // full file -> IR -> DDL path.
 //
-// The primary check is a GOLDEN test: for every fixture under `fixtures/`, the
-// complete generated DDL plus the emitted warnings are compared byte-for-byte
-// against a committed `<fixture>.bigquery.golden.sql` (destination-scoped, so
-// other output targets can add their own goldens per fixture). The golden files
-// are the reviewable "big picture" — open a `.yaml` next to its
-// `.bigquery.golden.sql` to see the full input and full output of the
-// translation, and any dropped metric, reordered block, or changed OPTIONS
-// shows up as a diff.
+// The primary check is a GOLDEN test: for every fixture under
+// `fixtures/ossie03/`, the complete generated DDL plus the emitted warnings are
+// compared byte-for-byte against a committed `<fixture>.bigquery.golden.sql`
+// (destination-scoped, so other output targets can add their own goldens per
+// fixture). The golden files are the reviewable "big picture": open
+// `fixtures/ossie03/<fixture>.yaml` next to its
+// `fixtures/<fixture>.bigquery.golden.sql` to see the full input and full
+// output of the translation, and any dropped metric, reordered block, or
+// changed OPTIONS shows up as a diff.
 //
 //   Regenerate goldens after an intentional generator change:
 //     UPDATE_GOLDENS=1 npx bun test ./tests/libts/semantic/bigquery.e2e.test.ts
@@ -26,11 +27,10 @@ import {beforeAll, describe, expect, test} from 'bun:test';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import * as yaml from 'yaml';
-
 import {generatePropertyGraph} from '../../../src/libts/semantic/bigquery';
-import {loadModels, loadSemanticModels, LoadOptions} from '../../../src/libts/semantic/loader';
-import {mergeProfile, pruneUnavailable} from '../../../src/libts/semantic/resolve_profiles';
+import {resolveModelDeployments} from '../../../src/libts/semantic/deployment_target';
+import {loadModels, LoadOptions, loadSemanticModels} from '../../../src/libts/semantic/loader';
+import {applyProfileFile, pruneUnavailable} from '../../../src/libts/semantic/resolve_profiles';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
 
@@ -58,13 +58,8 @@ const CORPUS = [
 // cares about load behavior (dialect fallback, vendor escape hatches) does not
 // also run generation — which now throws for a model that yields no node table.
 function loadFixture(fixture: string, load: LoadOptions = {}) {
-  const text = fs.readFileSync(path.join(FIXTURES, fixture), 'utf8');
-  return loadModels(text, {
-    defaultProject: 'sqlgen-testing',
-    defaultDataset: 'demo',
-    allowLegacyBareSource: true,
-    ...load,
-  });
+  const text = fs.readFileSync(path.join(FIXTURES, 'ossie03', fixture), 'utf8');
+  return loadModels(text, load);
 }
 
 // Loads a fixture file and generates its property-graph DDL in one step, so a
@@ -91,7 +86,6 @@ function render(fixture: string): string {
 const goldenPath = (fixture: string) =>
     path.join(FIXTURES, fixture.replace(/\.yaml$/, '.bigquery.golden.sql'));
 
-
 describe(
     'golden DDL: each corpus fixture generates its exact expected property graph',
     () => {
@@ -112,17 +106,16 @@ describe(
       }
     });
 
-
-// keyless_dimension.yaml joins to a dataset with no key, which push rejects.
-// The generator still drops a node with no key, and every edge to it, if one
-// reaches it, so its golden stays outside the push-validated corpus.
+// keyless_dimension.yaml joins to a dataset with no key, which graph push
+// validation rejects in 0.3.0 (a catalog-only model may join to a keyless
+// dataset). The generator still drops a node with no key, and every edge to
+// it, if one reaches it, so its golden stays outside the push-validated corpus.
 describe('a relationship to a keyless dataset', () => {
-  test('is rejected by push validation', () => {
+  test('is rejected by graph push validation', () => {
     const {models} = loadFixture('keyless_dimension.yaml');
-    expect(validatePushRequirements(
-               models.map(model => ({document: 'keyless_dimension.yaml', model})),
-               {targetOptional: true})
-               .join('\n'))
+    const docs = models.map(model => ({document: 'keyless_dimension.yaml', model}));
+    expect(validatePushRequirements(docs)).toEqual([]);
+    expect(validatePushRequirements(docs, {graphBinding: true}).join('\n'))
         .toContain("cover no primary or unique key of 'nokey'");
   });
 
@@ -136,7 +129,6 @@ describe('a relationship to a keyless dataset', () => {
     expect(actual).toBe(fs.readFileSync(golden, 'utf8'));
   });
 });
-
 
 // A golden captures what the generator emits, and the generator runs only on a
 // model push validation has accepted. A fixture that validation rejects would
@@ -156,27 +148,20 @@ describe('every golden fixture passes push validation', () => {
       const {models} = loadFixture(fixture);
       expect(validatePushRequirements(
                  models.map(model => ({document: fixture, model})),
-                 {targetOptional: true}))
+                 {graphBinding: true}))
           .toEqual([]);
     });
   }
 });
 
 describe('dialect selection is surfaced by risk when the target dialect is absent', () => {
-  test(
-      'an ANSI-only model emits one informational note, not a per-field warning',
-      () => {
-        // The star fixture supplies only ANSI_SQL; the default target is
-        // BIGQUERY. Falling back to the portable canonical dialect is the
-        // intended path, so it collapses to a single note however many
-        // expressions rely on it.
-        const {loadWarnings} = build('star_orders_customer.yaml');
-        const notes = loadWarnings.filter(
-            w => w.includes('using the portable \'ANSI_SQL\''));
-        expect(notes).toEqual([
-          'note: no \'BIGQUERY\' dialect for one or more expressions; using the portable \'ANSI_SQL\' dialect verbatim (\'BIGQUERY\' accepts the ANSI core subset — supply \'BIGQUERY\' variants only for BIGQUERY-specific SQL)',
-        ]);
-      });
+  // The star fixture supplies only ANSI_SQL, which runs on every table, so
+  // it draws no warning, whether the load prefers BIGQUERY or ANSI_SQL.
+  test('an ANSI-only model draws no warning', () => {
+    for (const load of [{}, {dialect: 'ANSI_SQL'}]) {
+      expect(build('star_orders_customer.yaml', load).loadWarnings).toEqual([]);
+    }
+  });
 
   test(
       'with no ANSI fallback, the vendor dialect is kept as imported and warned per metric',
@@ -190,44 +175,26 @@ describe('dialect selection is surfaced by risk when the target dialect is absen
             loadFixture('lineitem_databricks_ext.yaml');
         expect(loadWarnings)
             .toContain(
-                'metric \'revenue\': no \'BIGQUERY\' or \'ANSI_SQL\' dialect; keeping the \'DATABRICKS\' expression as imported_expression (needs transpilation to \'BIGQUERY\')');
-      });
-
-  test(
-      'selecting the matching dialect explicitly produces no fallback note',
-      () => {
-        const {loadWarnings} =
-            build('star_orders_customer.yaml', {dialect: 'ANSI_SQL'});
-        expect(loadWarnings.filter(
-                   w => w.includes('using the portable \'ANSI_SQL\'')))
-            .toEqual([]);
+                'metric \'revenue\': no \'BIGQUERY\' or \'ANSI_SQL\' dialect, so a BIGQUERY table cannot run its \'DATABRICKS\' expression; give it one, or add one with \'kcmd import <file> --input first-party --flavor ossie --transpile\'');
       });
 });
 
-
 describe('vendor escape hatches are accepted and ignored, not fatal', () => {
-  // The lineitem fixture carries custom_extensions at
-  // field/relationship/metric/ model level and unique_keys on a dataset with no
+  // The lineitem fixture carries nonportable_extensions at
+  // field/relationship/metric/model level and unique_keys on a dataset with no
   // primary_key. None of these are part of the supported subset; the loader
   // must accept and skip them.
-  const {models, warnings: loadWarnings} =
-      loadFixture('lineitem_databricks_ext.yaml');
+  const {models} = loadFixture('lineitem_databricks_ext.yaml');
 
   test(
-      'the model still loads despite custom_extensions and unique_keys', () => {
+      'the model still loads despite nonportable_extensions and unique_keys',
+      () => {
         expect(models).toHaveLength(1);
         expect(models[0].entities.map(e => e.name)).toEqual([
           'lineitem', 'orders'
         ]);
       });
-
-  test('a dataset with only unique_keys (no primary_key) is warned about', () => {
-    expect(loadWarnings)
-        .toContain(
-            'dataset \'orders\': no primary_key; the entity\'s KEY will be empty (invalid for graph generation)');
-  });
 });
-
 
 describe('cross-dataset metrics are flagged, not silently dropped', () => {
   test(
@@ -247,7 +214,6 @@ describe('cross-dataset metrics are flagged, not silently dropped', () => {
       });
 });
 
-
 describe('a field with no metadata is emitted bare', () => {
   test('no OPTIONS clause is attached to a plain column', () => {
     const {ddl} = build('star_orders_customer.yaml');
@@ -255,7 +221,6 @@ describe('a field with no metadata is emitted bare', () => {
     expect(ddl).not.toContain('o_custkey OPTIONS');
   });
 });
-
 
 describe(
     'measure lowering exposes each operand once (a golden shows the shape; this pins the reuse)',
@@ -281,7 +246,6 @@ describe(
           });
     });
 
-
 describe(
     'unplaceable metrics are skipped with a specific reason (pinned beyond the golden)',
     () => {
@@ -292,14 +256,14 @@ describe(
                 'metric \'clv\' spans multiple tables (orders, customers); skipped (cannot be a single MEASURE)');
         expect(genWarnings)
             .toContain(
-                'metric \'status\' collides with an existing property of entity \'orders\'; skipped (rename the metric to avoid a duplicate graph property)');
-        expect(genWarnings.some(
-                   w => w.includes('metric \'spread\'') &&
-                       w.includes('not a single supported aggregate')))
-            .toBe(true);
+                'metric \'status\' collides with an existing property of dataset \'orders\'; skipped (rename the metric to avoid a duplicate graph property)');
+        expect(genWarnings)
+            .toContain(
+                'metric \'spread\' expression \'STDDEV(amount)\' cannot be a measure: it uses STDDEV, which BigQuery does not allow in a measure (SUM, AVG, COUNT, MIN, MAX); skipped');
+        expect(genWarnings.filter(w => w.includes('metric \'aov\'')))
+            .toEqual([]);
       });
     });
-
 
 describe(
     'measure placement over a fan-out (the reason goldens alone are not enough)',
@@ -327,7 +291,6 @@ describe(
                 .toContain('MEASURE(COUNT(order_id)) AS order_count');
           });
     });
-
 
 // Splits the NODE TABLES(...) section into one string per node table (its alias
 // plus everything up to the next node or the section close).
@@ -408,60 +371,58 @@ describe(
       }
     });
 
-
 // A binding-profile pair is two files -- a logical model plus a profile that
 // supplies the physical bindings -- so it does not fit the single-file CORPUS
-// loop above. Each pair runs the same file -> merge -> prune -> IR -> DDL path
-// push takes, against its own golden. Read a `<logical>.yaml` beside its
-// `<logical>.<profile>.yaml` and their `.<profile>.bigquery.golden.sql` to see,
-// end to end, what a given binding case emits.
+// loop above. Each pair loads the model file, applies the profile file, prunes,
+// and generates DDL against its own golden. Read a `<model>.yaml` beside its
+// `<model>.profile.<profile>.yaml` under `fixtures/ossie03/profiles/` and their
+// `.<profile>.bigquery.golden.sql` under `fixtures/profiles/` to see, end to
+// end, what a given binding case emits.
 //
 // The corpus covers the distinct binding cases:
-//   - profile_binding + analytical : a purely logical base (no inline bindings)
+//   - commerce + analytical : a purely logical base (no inline bindings)
 //     bound entirely by the profile, which renames every physical column and
 //     leaves one field unbound.
-//   - profile_binding + operational: the SAME logical base bound a second way --
+//   - commerce + operational: the SAME logical base bound a second way --
 //     one model, two physical realizations, a different field unbound in each.
-//   - partial_binding + prod       : a combined single-file model (already fully
-//     bound inline) whose profile re-declares every column over new tables and a
-//     new deployment target (an environment swap); selecting it clears the inline
-//     bindings, so the profile is authoritative.
-//   - partial_binding + remap      : the same combined base, a profile that
-//     re-declares its columns -- renaming one and omitting another, which leaves
-//     that field unbound.
+//   - sales + prod       : a combined single-file model (already fully
+//     bound inline) whose profile re-declares every column over new tables and
+//     a new deployment target (an environment swap); selecting it clears the
+//     inline bindings, so the profile is authoritative.
+//   - sales + remap      : the same combined base, a profile that
+//     re-declares its columns -- renaming one and omitting another, which
+//     leaves that field unbound.
 function buildProfile(logicalFixture: string, profile: string) {
-  const dir = path.join(FIXTURES, 'profiles');
+  const dir = path.join(FIXTURES, 'ossie03', 'profiles');
+  const docName = logicalFixture.replace(/\.yaml$/, '');
   const logicalText = fs.readFileSync(path.join(dir, logicalFixture), 'utf8');
   const profileText = fs.readFileSync(
-      path.join(dir, logicalFixture.replace(/\.yaml$/, `.${profile}.yaml`)),
+      path.join(
+          dir, logicalFixture.replace(/\.yaml$/, `.profile.${profile}.yaml`)),
       'utf8');
-  const merged =
-      mergeProfile(yaml.parse(logicalText), yaml.parse(profileText), profile);
-  if (merged.error) throw new Error(merged.error);
   const loaded = loadSemanticModels(
-      [{name: logicalFixture.replace(/\.yaml$/, ''), text: yaml.stringify(merged.doc)}],
-      {
-        defaultProject: 'acme',
-        defaultDataset: 'sales',
-        allowLegacyBareSource: true,
-      });
+      [{name: docName, text: logicalText}], {bindingOptional: true});
   if (loaded.error) throw new Error(loaded.error);
-  const {model, report} = pruneUnavailable(loaded.models[0].model, profile);
-  // Derive the generation project/dataset from the model's own resolved
-  // bindings, so the graph name and its tables share the one project.dataset the
-  // chosen profile points at (each profile may target a different environment).
-  const bound = (model.entities ?? []).find(
-      e => /^[^.]+\.[^.]+\.[^.]+$/.test(e.dataSource ?? ''));
-  const [project, dataset] =
-      bound ? bound.dataSource!.split('.') : ['acme', 'sales'];
+  const applied = applyProfileFile(
+      loaded.models[0].model, profileText, profile,
+      {from: {document: docName, warnings: loaded.warnings}});
+  if ('error' in applied) throw new Error(applied.error);
+  const {model, report} = pruneUnavailable(applied.model, profile);
+  const resolved = resolveModelDeployments(loaded.models[0].model);
+  if ('error' in resolved) throw new Error(resolved.error);
+  const deployment = resolved.deployments.find(d => d.profile === profile);
+  if (deployment?.engine !== 'bigquery') {
+    throw new Error(
+        `${logicalFixture} has no BigQuery deployment for '${profile}'`);
+  }
   const {ddl, warnings: genWarnings} =
-      generatePropertyGraph(model, {project, dataset});
-  return {model, report, ddl, loadWarnings: loaded.warnings, genWarnings};
+      generatePropertyGraph(model, deployment.coordinates);
+  return {model, report, ddl, loadWarnings: applied.warnings, genWarnings};
 }
 
-// The golden for a merged profile: the DDL, then the availability report (what
-// the binding withheld) and every warning, so a reviewer sees the pruned field
-// and metric alongside the emitted physical columns.
+// The golden for an applied profile: the DDL, then the availability report
+// (what the binding withheld) and every warning, so a reviewer sees the pruned
+// field and metric alongside the emitted physical columns.
 function renderProfile(logicalFixture: string, profile: string): string {
   const {ddl, report, loadWarnings, genWarnings} =
       buildProfile(logicalFixture, profile);
@@ -491,12 +452,11 @@ const profileGoldenPath = (logicalFixture: string, profile: string) =>
 
 // Every logical/profile pair that gets a golden. New pairs are added here.
 const PROFILE_CORPUS = [
-  {logical: 'profile_binding.yaml', profile: 'analytical'},
-  {logical: 'profile_binding.yaml', profile: 'operational'},
-  {logical: 'partial_binding.yaml', profile: 'prod'},
-  {logical: 'partial_binding.yaml', profile: 'remap'},
+  {logical: 'commerce.yaml', profile: 'analytical'},
+  {logical: 'commerce.yaml', profile: 'operational'},
+  {logical: 'sales.yaml', profile: 'prod'},
+  {logical: 'sales.yaml', profile: 'remap'},
 ];
-
 
 describe(
     'golden DDL: each logical model + binding profile generates its exact property graph',
@@ -518,22 +478,23 @@ describe(
       }
     });
 
-
 describe('binding profiles resolve physical columns and availability', () => {
   test('a renamed profile emits physical columns, never logical names', () => {
-    const {ddl} = buildProfile('profile_binding.yaml', 'analytical');
+    const {ddl} = buildProfile('commerce.yaml', 'analytical');
     // Structural sites carry the bound physical column.
     expect(ddl).toContain('KEY(cust_id)');
     expect(ddl).toContain('KEY(order_id)');
     expect(ddl).toContain(
         'DESTINATION KEY(fk_customer) REFERENCES Customer(cust_id)');
     // A renamed column is exposed under its logical name (`gross_amount AS
-    // amount`), and the MEASURE aggregates that exposed property -- the one
-    // position where the logical name is correct, because it names a sibling
-    // property, not a raw column. This is the shape live BigQuery accepts
-    // (verified: `MEASURE(SUM(item_count))` over `num_of_item AS item_count`).
+    // amount`). The MEASURE aggregates the column under its own name instead,
+    // since `SUM(amount)` would also name a column `amount` if the table has
+    // one, which BigQuery rejects as ambiguous.
     expect(ddl).toContain('gross_amount AS amount');
-    expect(ddl).toContain('MEASURE(SUM(amount)) AS total_amount');
+    expect(ddl).toContain(
+        '      gross_amount,\n' +
+        '      MEASURE(COUNT(order_id)) AS order_count,\n' +
+        '      MEASURE(SUM(gross_amount)) AS total_amount\n');
     // No logical field name leaks into a structural (KEY/REFERENCES) position,
     // where BigQuery requires the physical column.
     expect(ddl).not.toContain('KEY(id)');
@@ -543,7 +504,7 @@ describe('binding profiles resolve physical columns and availability', () => {
   });
 
   test('an unbound field prunes it and the metric that reads it', () => {
-    const {model, report} = buildProfile('profile_binding.yaml', 'analytical');
+    const {model, report} = buildProfile('commerce.yaml', 'analytical');
     const customer = model.entities.find(e => e.name === 'Customer')!;
     expect(customer.fields.map(f => f.name)).toEqual(['id', 'name']);
     expect((model.metrics ?? []).map(m => m.name).sort()).toEqual([
@@ -560,7 +521,7 @@ describe('binding profiles resolve physical columns and availability', () => {
       () => {
         // operational binds `segment` and unbinds `amount`: the mirror image of
         // analytical. One logical model, two physical realizations.
-        const {model, report} = buildProfile('profile_binding.yaml', 'operational');
+        const {model, report} = buildProfile('commerce.yaml', 'operational');
         const names = (model.metrics ?? []).map(m => m.name).sort();
         expect(names).toEqual(['order_count', 'segment_count']);
         expect(report.unboundFields).toEqual(['Order.amount']);
@@ -575,7 +536,7 @@ describe('binding profiles resolve physical columns and availability', () => {
         // tables and a new target. Nothing is unbound, so every metric survives.
         // Selecting the profile clears the base's inline bindings; the profile's
         // own bindings are what deploy.
-        const {ddl, model, report} = buildProfile('partial_binding.yaml', 'prod');
+        const {ddl, model, report} = buildProfile('sales.yaml', 'prod');
         expect(report.unboundFields).toEqual([]);
         expect(report.droppedMetrics).toEqual([]);
         expect((model.metrics ?? []).map(m => m.name).sort()).toEqual([
@@ -592,7 +553,7 @@ describe('binding profiles resolve physical columns and availability', () => {
   test('a profile renames one column and omits another, unbinding it', () => {
     // remap re-declares its columns: Customer.name maps to a different column,
     // and Order.discount is omitted -- so it is unbound and total_discount prunes.
-    const {ddl, report} = buildProfile('partial_binding.yaml', 'remap');
+    const {ddl, report} = buildProfile('sales.yaml', 'remap');
     expect(ddl).toContain('full_name AS name');   // remapped column
     expect(ddl).toContain('order_id AS id');       // re-declared
     expect(report.unboundFields).toEqual(['Order.discount']);

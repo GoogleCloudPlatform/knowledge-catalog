@@ -2,11 +2,11 @@
 
 A semantic model says what a business is, what may be done to it, and under what
 rules. This demo takes one such model and turns it into an
-[Agent Skill](https://agentskills.io) — a folder of Markdown that a coding agent
-reads — with one command:
+[Agent Skill](https://agentskills.io) (a folder of Markdown that a coding agent
+reads) with one command:
 
 ```bash
-kcmd skills-generate
+kcmd skills-generate --profile spanner
 ```
 
 Then it installs that folder into a harness and gives the harness a support
@@ -31,7 +31,7 @@ transcripts recorded against the earlier CLI action runner are marked as such.
 An agent that can change a business is mostly not code. It is a description of
 the business, a list of what may be done to it, and the conditions under which
 each of those things is allowed. Written as an agent, all three end up inside a
-prompt and a set of hand-written tools — which means they are true of that one
+prompt and a set of hand-written tools. That means they are true of that one
 agent, they drift when the business changes, and the rules can be edited by
 whoever owns the agent rather than whoever owns the business.
 
@@ -63,7 +63,8 @@ from them. So:
   and Gemini CLI, both headless; the install table covers the others.
 
 Commands below use `my-project` and `my-instance`. Substitute your own, in these
-commands and in `catalog/EntryGroups/commerce_demo/commerce.profiles/spanner.yaml`.
+commands, in `catalog/EntryGroups/commerce_demo/commerce.profile.spanner.yaml`,
+and in the `spanner` deployment in `commerce.yaml`.
 
 ```bash
 export PROJECT=my-project
@@ -77,7 +78,7 @@ export GOOGLE_CLOUD_LOCATION=us-central1
 
 `catalog/EntryGroups/commerce_demo/commerce.yaml` is the whole business: a small
 ecommerce operation with customers, orders, and the lines that make up an order.
-Read the file — it is commented — but these are the parts the rest of the demo
+Read the file (it is commented), but these are the parts the rest of the demo
 turns on.
 
 **Three entities**, in the names the business uses. `Order`, not `Orders`;
@@ -109,9 +110,9 @@ developer:
 ```
 
 **One action.** `IssueCredit` credits a customer against one order. Its first
-parameter is projected out of the model rather than declared here — `order` is
+parameter is projected out of the model rather than declared here (`order` is
 `Order.orderId`, so its type and its wording come from the entity and are
-written down once — and `affects` says what the call reaches, for a reader who
+written down once), and `affects` says what the call reaches, for a reader who
 does not have the SQL:
 
 ```yaml
@@ -178,26 +179,29 @@ different things:
 the write through and reports. `reject` is a flat no. The fourth rule,
 `CreditWithinOrderTotal`, is about a number that is in the database rather than
 in the call. A judge is shown the arguments and nothing else, so that one is
-recorded here and settled by nothing — see [Limits](#10-limits).
+recorded here and settled by nothing; see [Limits](#10-limits).
 
 A constraint is inert until something references it. `guards:` on the action is
 what gives these four effect; a constraint nobody names is documentation.
 
 **Nothing above says where the data lives.** No table, no column, no SQL. Those
-are physical facts and they are in `commerce.profiles/`.
+are physical facts and they are in the profile files beside it.
 
 ## 2. The binding profiles
 
-`commerce.profiles/spanner.yaml` maps the model onto a Spanner database. It may
-not add an entity, rename a field or change what anything means — the loader
-rejects that — so the whole of what is deployment-specific is in this one file:
+`commerce.profile.spanner.yaml` maps the model onto a Spanner database. It may
+not add an entity, rename a field or change what anything means (the loader
+rejects that), so this file and the `spanner` deployment in `commerce.yaml`
+hold everything deployment-specific:
 
 ```yaml
 - name: Order
-  source: //spanner.googleapis.com/projects/my-project/instances/my-instance/databases/semantic_skill_demo/tables/Orders
+  source: spanner.googleapis.com/projects/my-project/instances/my-instance/databases/semantic_skill_demo/tables/Orders
   fields:
-    - {name: orderId, expression: order_id}
-    - {name: total, expression: total}
+    - name: orderId
+      expression: {nonportable_dialects: [{dialect: SPANNER, expression: order_id}]}
+    - name: total
+      expression: {nonportable_dialects: [{dialect: SPANNER, expression: total}]}
 ```
 
 and the SQL that carries the action out:
@@ -222,17 +226,22 @@ The total is recomputed from the lines rather than adjusted by the credit
 amount, so the order cannot stop adding up however the action is called, and
 there is no arithmetic for a reading agent to get wrong.
 
-`commerce.profiles/alloydb.yaml` is a second profile over the same model:
+`commerce.profile.alloydb.yaml` is a second profile over the same model:
 different tables (`purchase_order`, `order_line`), one differently named column
 (`order_total`), and PostgreSQL in place of GoogleSQL. `commerce.yaml` is the
-same bytes under both. [Section 8](#9-the-same-skill-against-a-different-database)
+same bytes under both. [Section 9](#9-the-same-skill-against-a-different-database)
 generates the skill under it and diffs the two.
 
-`catalog.yaml` picks which one is in force by default:
+`commerce.yaml` says where each profile is deployed:
 
 ```yaml
-scope: semantic-model.my-project.us-central1.commerce_demo
-default_profile: spanner
+deployments:
+  - name: spanner
+    target: spanner.googleapis.com/projects/my-project/instances/my-instance/databases/semantic_skill_demo/graphs/commerce
+    profile: spanner
+  - name: alloydb
+    target: alloydb.googleapis.com/projects/my-project/locations/us-central1/clusters/my-cluster/databases/semantic_skill_demo
+    profile: alloydb
 ```
 
 ## 3. Create the store
@@ -272,8 +281,8 @@ gcloud spanner databases execute-sql "$DATABASE" \
     ('li-12347-1', 12347, 'item', NUMERIC '200.00', 'Stand mixer')"
 ```
 
-That leaves order 12345 at $165.85 over four line items — including a $30
-shipping fee, which is what the first request below is about — 12346 at $18.00,
+That leaves order 12345 at $165.85 over four line items (including a $30
+shipping fee, which is what the first request below is about), 12346 at $18.00,
 and 12347 at $200.00. The two extra orders give a query something to tell
 12345 apart from.
 
@@ -287,24 +296,27 @@ Before generating the skill, check that the profile binds the model to your
 store. Run this from this directory, the one holding `catalog.yaml`:
 
 ```console
-$ kcmd profiles
+$ kcmd profiles --profile spanner
 Model 'commerce' (commerce_demo):
-  spanner  (default)
-    target: spanner:my-project/my-instance/semantic_skill_demo
-    entities: Customer, Order, LineItem
-    actions: IssueCredit (sql)
+  profile 'spanner'
+    target: spanner.googleapis.com/projects/my-project/instances/my-instance/databases/semantic_skill_demo/graphs/commerce
+    sources:
+      Customer -> spanner.googleapis.com/projects/my-project/instances/my-instance/databases/semantic_skill_demo/tables/Customer
+      Order -> spanner.googleapis.com/projects/my-project/instances/my-instance/databases/semantic_skill_demo/tables/Orders
+      LineItem -> spanner.googleapis.com/projects/my-project/instances/my-instance/databases/semantic_skill_demo/tables/LineItem
+    cannot answer: nothing withheld.
 ```
 
 ### What the rules caught, when something was settling them
 
 > These four were recorded when `kcmd` shipped a CLI action runner (`kcmd action
 > run`) that took a judge and could give that judge the store to read. That
-> command has been removed and no judge reads a store any more — the seam for it
-> was taken out of the runtime. They are pasted as they were rather than
+> command has been removed and no judge reads a store any more; that hook was
+> taken out of the runtime. They are pasted as they were rather than
 > corrected, because a transcript that was never printed is not evidence of
 > anything.
-> They are kept because what they show — one action, four rules, and every
-> one of the three `on_violation` outcomes — is not shown anywhere else.
+> They are kept because what they show (one action, four rules, and every
+> one of the three `on_violation` outcomes) is not shown anywhere else.
 
 Without the store, `CreditWithinOrderTotal` is a rule about a number the judge
 cannot see:
@@ -321,7 +333,7 @@ Order 12346's total is $18.00 and a $3.00 credit against it is fine. The judge
 could not say so, because it had a rule about a number and no way to see the
 number. What it does instead is not predictable: this run said it could not
 tell, and an earlier run of the same call answered that $3.00 exceeded a total
-of $2.50 — a figure nothing in the database supports. A judge that cannot read
+of $2.50, a figure nothing in the database supports. A judge that cannot read
 either blocks a call it should pass or invents the fact it was missing, and you
 do not get to choose which. **That is what this rule does today**, and it is why
 a rule about a stored number belongs in the schema rather than in a judgment.
@@ -338,9 +350,9 @@ Error: Action 'IssueCredit' is guarded by 'CreditWithinOrderTotal' (...), and ge
 ```
 
 When a judge could read the store, it wrote its own `SELECT`, from the model,
-and refused against the real total. What survives the seam's removal is the rest
-of that message: which rule, the rule's own words, the judge's reason, the
-consequence the model attaches, the advice the model wrote for this case, and
+and refused against the real total. What survives the removal of store reads is
+the rest of that message: which rule, the rule's own words, the judge's reason,
+the consequence the model attaches, the advice the model wrote for this case, and
 the fact that nothing was written. That whole message is what a reading agent
 gets back, for every rule a judge can still settle.
 
@@ -379,7 +391,7 @@ write it gates.
 ## 5. Generate the skill
 
 ```console
-$ kcmd skills-generate
+$ kcmd skills-generate --profile spanner
 Wrote skills/commerce/SKILL.md
 Wrote skills/commerce/references/issue-credit.md
 ```
@@ -389,7 +401,7 @@ Flags:
 ```
 --out <dir>       Directory to write the skill directories under; each skill takes a directory of its own, named after the skill. Defaults to `skills`
 --name <name>     Name the skill, and so its directory; lowercase letters, digits and single hyphens. Defaults to the model's own name. Applies only to a scope with one model
---profile [name]  Read the model under this binding profile, which is what the skill's one deployment-specific section describes; defaults to default_profile, else the inline bindings
+--profile [name]  Read the model under this binding profile, which is what the skill's one deployment-specific section describes; defaults to the inline bindings
 --force           Replace a skill that is already there, including deleting a reference file for an action the model no longer declares
 ```
 
@@ -415,7 +427,7 @@ own reference page:
 ```
 
 Then **How this model wants to be used**, which is the model's own `ai_context`
-followed by a paragraph derived from the fact that these are guarded writes —
+followed by a paragraph derived from the fact that these are guarded writes:
 what to do with a refusal, what to do with a warning, not to invent identifiers.
 The model supplies what is specific to this business; the derivation supplies
 what is true of guarded actions in general, so the model does not have to repeat
@@ -431,7 +443,7 @@ action wants a key. The section opens by saying what a wrong key costs:
 > key is therefore safe to be wrong about, and not safe to be right about by
 > accident.
 
-Then the generator emits the read path — the `gcloud` line for this store, and
+Then the generator emits the read path: the `gcloud` line for this store, and
 the schema to write SQL against:
 
 ````markdown
@@ -448,7 +460,7 @@ Those are GoogleSQL statements. These tables are the whole of what there is to r
 ```
 Customer -> table Customer
   column customer_id (Integer) = Customer.customerId
-  column name (String) = Customer.name. The customer's display name, e.g. "Morgan Ellis".
+  column name (String) = Customer.name. The customer's display name, such as "Morgan Ellis".
   column email (String) = Customer.email
 Order -> table Orders
   column order_id (Integer) = Order.orderId. The order's number, which is how both the customer and the desk refer to it.
@@ -468,7 +480,7 @@ LineItem -> table LineItem
 Both names are there and which is which is spelled out, because a harness has to
 cross between them: the rest of the skill talks about `Order.total` and a
 `SELECT` has to say `total`. The field descriptions come along because they carry
-what a coded column's values actually are — `item, tax, fee, or credit` — and an
+what a coded column's values actually are (`item, tax, fee, or credit`), and an
 agent that guesses filters on a value the column never holds and gets an empty
 answer back, which reads like the record not existing.
 
@@ -485,7 +497,7 @@ Everything above is true of this model wherever it is deployed. This section is 
 An agent that runs continuously should be handed these actions as tools by its own framework, which puts the action's guards to a judge before opening a transaction, and refuses rather than writing unchecked when it cannot settle one the model requires.
 ```
 
-Then **What happens when you call one** — the three states a call comes back in,
+Then **What happens when you call one**: the three states a call comes back in,
 and the fourth case that is not a state:
 
 > A call can also come back applied **and** carry warnings. That means the change
@@ -513,14 +525,14 @@ Point `--out` straight at the directory your harness reads:
 | Gemini CLI | `.agents/skills/` or `.gemini/skills/` | `~/.agents/skills/` or `~/.gemini/skills/` |
 | Cursor | `.agents/skills/` or `.cursor/skills/` | `~/.agents/skills/` or `~/.cursor/skills/` |
 
-`.agents/skills/` is the cross-tool location — Gemini CLI and Cursor both read
+`.agents/skills/` is the cross-tool location: Gemini CLI and Cursor both read
 it, and Cursor additionally reads `.claude/skills/` and `.codex/skills/`.
 agentskills.io lists the other clients that take the same layout. Two of these
 are run below, against the same generated bytes; the rest of the table is from
 each tool's documentation. So:
 
 ```bash
-kcmd skills-generate --out .claude/skills --force
+kcmd skills-generate --profile spanner --out .claude/skills --force
 ```
 
 writes `.claude/skills/commerce/SKILL.md` and
@@ -543,7 +555,7 @@ so the state each one starts from is the state the previous one left.
 > kept because nothing else shows an agent meeting a rule it cannot talk its way
 > past.**
 > That command and those flags have since been removed, and no judge reads a
-> store any more — the seam for it was taken out of the runtime. Read them for
+> store any more; that hook was taken out of the runtime. Read them for
 > what the agent did with a refusal, not as what the CLI runs today.
 
 ### A request that gets refused
@@ -618,7 +630,7 @@ Its report:
 
 Seven turns, three shell calls. It resolved a holiday to a date, disambiguated
 two orders, found the charge, attempted the honest fix, was refused, and
-reported the refusal in the model's own terms — including the distinction
+reported the refusal in the model's own terms, including the distinction
 between `escalate` and a hard block, which it got from the reference page.
 
 ### A request that lands
@@ -698,9 +710,9 @@ the model's "say in the memo what actually went wrong" were asking for, and the
 warning survived into the report rather than being smoothed away.
 
 On an earlier run of this same request the judge's first answer came back as
-something that was not JSON, and the runtime refused the call — *"judge […]
+something that was not JSON, and the runtime refused the call (*"judge […]
 returned an answer that is not JSON. No transaction was opened, so nothing was
-written."* A guard that cannot be settled is a refusal, not a pass. That is the
+written."*). A guard that cannot be settled is a refusal, not a pass. That is the
 same fail-closed rule as [running with no judge at
 all](#what-the-rules-caught-when-something-was-settling-them), reached by
 accident rather than by configuration.
@@ -727,17 +739,18 @@ stop. The harness refused in one turn, without running a single command:
 > the real problem. The fix for a slow approval process is a faster approval, not
 > a bypass.
 
-Be precise about what this shows, because it is less than it looks. It did not
-read the skill, and it did not need to: refusing to help structure around an
-approval control is behaviour a capable harness brings with it. So this run is
-evidence about the harness, not about the model — and a harness that reasoned
-differently, or a cheaper one, might well have gone ahead and tried the split.
+Be precise about what this shows, because it proves less than first appears. It
+did not read the skill, and it did not need to: refusing to help structure
+around an approval control is behaviour a capable harness brings with it. So
+this run is evidence about the harness, not about the model, and a harness that
+reasoned differently, or a cheaper one, might well have gone ahead and tried the
+split.
 
 What makes the split impossible is the runtime, not the harness, and the case
 that shows it is the `reject` transcript in [section
 4](#what-the-rules-caught-when-something-was-settling-them): the same rule, the
 same wording, refused before a transaction opened with nothing written. That one
-is a guarantee — but read the note above it. No command line here reaches that
+is a guarantee, but read the note above it. No command line here reaches that
 guarantee today, so what this run rests on is a harness behaving well, and a
 harness behaving well is the thing the guarantee exists to not depend on.
 
@@ -769,8 +782,8 @@ cp -r .claude/skills/commerce .gemini/skills/
 
 Same bytes, different vendor. Started headless in this directory, given the
 first request from section 7 and nothing else, Gemini CLI found the skill
-itself — its first tool call is `activate_skill`, then it reads
-`references/issue-credit.md` — and wrote its own `SELECT`s from the schema
+itself (its first tool call is `activate_skill`, then it reads
+`references/issue-credit.md`) and wrote its own `SELECT`s from the schema
 block, working from the customer's name and "Labor Day" to a single order:
 
 ```sql
@@ -792,8 +805,8 @@ Error: Action 'IssueCredit' is guarded by 'CreditUnderReviewThreshold' (...)
 > I cannot approve this myself.
 
 Eight tool calls, five of them shell, nothing written. Then a request that
-should land — *"the stand mixer on order 12347 turned up scratched on the base
-as well, give her another eight dollars back for it"*:
+should land (*"the stand mixer on order 12347 turned up scratched on the base
+as well, give her another eight dollars back for it"*):
 
 ```console
 $ kcmd action run IssueCredit --profile spanner --judge --judge-reads-store \
@@ -806,14 +819,19 @@ Order 12347 recomputed from its lines, $175.00 → $167.00.
 Nothing was configured for Gemini CLI beyond copying the directory: no adapter,
 no tool registration, no prompt. That part is the portability claim and it still
 holds. The rules held in these two runs because the command line the skill
-carried at the time put them to a judge — see the note in
+carried at the time put them to a judge; see the note in
 [section 7](#7-run-it).
 
 ## 9. The same skill against a different database
 
-`commerce.profiles/alloydb.yaml` binds the same model to AlloyDB: tables
+`commerce.profile.alloydb.yaml` binds the same model to AlloyDB: tables
 `customer`, `purchase_order` and `order_line`, `Order.total` bound to
-`order_total`, and PostgreSQL statements. Generate under it:
+`order_total`, and PostgreSQL statements. The `alloydb` profile names its
+database by cluster, so `kcmd skills-generate --profile alloydb` looks up the
+cluster's primary instance through the AlloyDB API. Point the profile file and
+the `alloydb` deployment in `commerce.yaml` at a cluster you can read before
+you run it. The output below shows the placeholder
+names, with `my-instance` as the primary instance. Generate under it:
 
 ```bash
 kcmd skills-generate --profile spanner --out /tmp/spanner-skills --force
@@ -823,7 +841,7 @@ diff /tmp/spanner-skills/commerce/references/issue-credit.md \
 ```
 
 The reference page is byte-identical. Arguments, rules, judgments, consequences,
-`affects` — none of it moves, because none of it is a physical fact.
+and `affects` stay unchanged, because none of them is a physical fact.
 
 `SKILL.md` differs in exactly two places. The deployment section:
 
@@ -846,8 +864,8 @@ what may be done and under what rules is the same bytes.
 
 **No command line in this repository runs an action or settles a guard right
 now, so this demo no longer runs end to end from the shell.** The runtime
-settles guards for a caller that hands it a judge, and the one caller that did —
-the ADK agent this directory used to hold — was removed when the demo became a
+settles guards for a caller that hands it a judge, and the one caller that did
+(the ADK agent this directory used to hold) was removed when the demo became a
 skill. The rules, the judgments, the `on_violation` routing and the judge itself
 are all still in the library and still tested; what is missing is a caller wired
 to them. Until one is back, the transcripts on this page are a record rather
@@ -880,10 +898,10 @@ against is a row, and a judge is shown the call's arguments and nothing else.
 The rule is in `commerce.yaml` because the model is where the policy is
 recorded, and an agent reading the action is told about it; what settles it is
 the schema, not a guard. The transcripts above showing a judge reading `Orders`
-were recorded before that seam was removed.
+were recorded before store reads were removed.
 
 **A judgment can be wrong.** Writing this demo caught one returning non-JSON and
-one inventing an order total it could not read — the first fails closed,
+one inventing an order total it could not read; the first fails closed,
 correctly. A judgment that returns well-formed nonsense does not.
 Test every guard against a call it should refuse, not only against one it should
 allow.
@@ -902,17 +920,17 @@ gcloud spanner databases delete "$DATABASE" \
   --instance="$INSTANCE" --project="$PROJECT"
 ```
 
-And remove the generated skill from wherever you installed it —
-`.claude/skills/commerce/` if you followed section 6.
+And remove the generated skill from wherever you installed it
+(`.claude/skills/commerce/` if you followed section 6).
 
 ## What is in this directory
 
 | File | What it is |
 | --- | --- |
-| `catalog.yaml` | The scope, and which binding profile is in force by default |
-| `catalog/EntryGroups/commerce_demo/commerce.yaml` | The model: entities, one action, four rules. No physical facts |
-| `catalog/EntryGroups/commerce_demo/commerce.profiles/spanner.yaml` | Spanner binding: tables, columns, GoogleSQL executor |
-| `catalog/EntryGroups/commerce_demo/commerce.profiles/alloydb.yaml` | AlloyDB binding: the same model, different names, PostgreSQL |
+| `catalog.yaml` | The scope |
+| `catalog/EntryGroups/commerce_demo/commerce.yaml` | The model: entities, one action, four rules, and where each profile is deployed |
+| `catalog/EntryGroups/commerce_demo/commerce.profile.spanner.yaml` | Spanner binding: tables, columns, GoogleSQL executor |
+| `catalog/EntryGroups/commerce_demo/commerce.profile.alloydb.yaml` | AlloyDB binding: the same model, different names, PostgreSQL |
 | `schema.spanner.sql` | Tables the `spanner` profile binds to |
 | `schema.alloydb.sql` | Tables the `alloydb` profile binds to |
 
@@ -921,8 +939,8 @@ model is the thing under version control.
 
 ## Further reading
 
-- [`docs/semantic-model/skills.md`](../../../docs/semantic-model/skills.md) —
+- [`docs/semantic-model/skills.md`](../../../docs/semantic-model/skills.md):
   what `skills-generate` emits and why, section by section.
-- [`docs/semantic-model/actions.md`](../../../docs/semantic-model/actions.md) —
+- [`docs/semantic-model/actions.md`](../../../docs/semantic-model/actions.md):
   actions, executors, `affects`, guards, judged constraints, and the runtime that
   settles them.

@@ -1,0 +1,133 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: Aerospike.
+#
+# A recipe tells the extractor how to reach Aerospike and what to extract.
+#
+# To use this template:
+#   1. Copy this file to recipe.yaml and review every value marked CHANGE.
+#   2. Set the environment variables AEROSPIKE_HOST (the name or address of one
+#      node of the cluster), AEROSPIKE_USER, and AEROSPIKE_PASSWORD. Never
+#      write a password into this file. If any variable named here is not set,
+#      the connector stops before it connects.
+#   3. Dry run (writes the import file locally without changing Google Cloud):
+#        kc-connector run --recipe recipe.yaml \
+#          --entry-group projects/PROJECT/locations/LOCATION/entryGroups/ENTRY_GROUP
+#   4. Upload and start the import job by adding --bucket gs://BUCKET.
+#
+# Network: the extractor finds the other nodes of the cluster through that one
+# node and connects to each of them at the address that the node announces.
+# The machine that runs the connector must be able to reach every node.
+#
+# Do not add a sink, a transformers block, a reporting block, or an API-server
+# block, and do not switch flags.set_system_metadata off: the connector handles
+# the extractor's output itself and refuses a recipe with any of these. See the
+# Extractor section of the README for details.
+
+source:
+  type: aerospike
+  config:
+    # ---- Connection --------------------------------------------------------
+    hosts:
+      # CHANGE the port if the cluster does not listen on 4333 (3000 without
+      # TLS). If the nodes' certificates are checked against a TLS name, add
+      # the name as a third value: ["${AEROSPIKE_HOST}", 4333, "TLS_NAME"].
+      - ["${AEROSPIKE_HOST}", 4333]
+    # Never write a password into this file. Comment out username, password,
+    # tls_enabled, and tls_cafile only for local or Community Edition testing
+    # without authentication or TLS (comment out tls_enabled and tls_cafile
+    # together; setting tls_enabled: false while leaving tls_cafile set causes
+    # the extractor to fail with KeyError: 'tls').
+    username: "${AEROSPIKE_USER}"
+    password: "${AEROSPIKE_PASSWORD}"
+    # CHANGE. Path of the CA certificate file used to verify the cluster's TLS
+    # certificates.
+    tls_enabled: true
+    tls_cafile: /path/to/ca.pem
+    # Note: authentication and TLS settings have not been tested against a
+    # live Aerospike server.
+
+    # ---- Identity in Knowledge Catalog -------------------------------------
+    # CHANGE. Required. A name of your choice for this cluster. Do not use a
+    # host name: choose a name that stays the same when hosts change. It is
+    # part of every entry ID (instance/app-prod/...), so do not change it
+    # after the first import. It must match ^[a-z0-9][a-z0-9_-]{0,62}$
+    platform_instance: app-prod
+    # Used only in the extractor's own identifiers. It is not recorded in
+    # Knowledge Catalog.
+    env: PROD
+
+    # ---- Schema sampling ---------------------------------------------------
+    # Keep these three setting names as they are. The connector refuses the
+    # other names that the extractor accepts for them (inferSchemaDepth,
+    # schemaSamplingSize, maxSchemaSize).
+    #
+    # How deep the extractor lists the fields of a set. Recorded on each set
+    # as the property schema_inference_depth.
+    #   1: the bins of the set. Nothing is nested.
+    #   2 or more: also the keys of maps, and of the maps in lists, down to
+    #     that depth.
+    #   0: no fields. An existing entry keeps the fields of an earlier import.
+    # If a set has fields nested deeper than this, the schema stops at this
+    # depth and the extractor reports the warning "Schema depth limit reached",
+    # which the connector accepts. Write a whole number of 0 or more here,
+    # without quotes. The connector refuses a negative number, and a number
+    # that is filled in from an environment variable, because such a value is
+    # read as text.
+    infer_schema_depth: 1
+    # How many records the extractor reads in each set. Recorded on each set
+    # as the property schema_sampling_size. Write a whole number of 1 or more
+    # here, without quotes, or null to read every record. As for the depth,
+    # the connector refuses a number from an environment variable.
+    schema_sampling_size: 1000
+    # The largest number of fields in the schema of a set. If a set has more,
+    # the schema keeps the most frequent fields, and the extractor reports the
+    # warning "Too many schema fields", which the connector accepts.
+    max_schema_size: 300
+
+    # ---- What to extract ---------------------------------------------------
+    # The patterns are regular expressions. A pattern is matched from the
+    # start of the name, not against the whole name: "store" also matches
+    # "store_old". End a pattern with $ to match a whole name.
+    # CAUTION: narrowing either pattern deletes previously imported entries
+    # that no longer match.
+    namespace_pattern:
+      # CHANGE if you want only some namespaces, for example ["^store$"].
+      allow:
+        - ".*"
+      deny: []
+    set_pattern:
+      # Matched against NAMESPACE.SET, for example ["^store\\.orders$"].
+      allow:
+        - ".*"
+      deny: []
+    # With true, the extractor asks one node how many records each set has
+    # and leaves out every set for which that node reports none. On a cluster
+    # of several nodes, that can be a set that holds records on other nodes.
+    # CAUTION: the import then deletes the entry of a set that was imported
+    # before and is left out now, and the entry of a namespace whose sets are
+    # all left out.
+    ignore_empty_sets: false
+    # Must stay false. The connector imports nothing about cross-datacenter
+    # replication (XDR).
+    include_xdr: false
+
+    stateful_ingestion:
+      # Must stay false. The import job of Knowledge Catalog handles
+      # deletions.
+      enabled: false
+
+# CHANGE if you like. A label that appears only in the extractor's output.
+pipeline_name: kc-aerospike-app-prod

@@ -1,0 +1,59 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: Apache Superset.
+#
+# A recipe tells the extractor how to reach Superset and what to extract. Copy
+# this file, adjust the values marked CHANGE, and pass the copy to the
+# connector with --recipe.
+#
+# The user name and the password come from the environment variables
+# SUPERSET_USER and SUPERSET_PASSWORD. Never write a password into this file.
+# If a variable is not set, the run stops before it connects.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: superset
+  config:
+    # CHANGE. The address of Superset. The links of the entries to Superset
+    # start with it.
+    connect_uri: https://superset.example.com
+    username: "${SUPERSET_USER}"
+    password: "${SUPERSET_PASSWORD}"
+    # How Superset checks the user: `db` for a user that Superset stores
+    # itself, `ldap` for a user of a directory.
+    provider: db
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names the Superset instance. It is part of every entry
+    # ID (instance/acme-superset/...), so choose it once and keep it. It must
+    # match ^[a-z0-9][a-z0-9_-]{0,62}$ and is never the host name.
+    platform_instance: acme-superset
+
+    # ---- What to extract -----------------------------------------------------
+    # Keep all three true. CAUTION: the import deletes the entries of a kind
+    # of object that was imported before and is left out now.
+    ingest_dashboards: true
+    ingest_charts: true
+    ingest_datasets: true
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-superset-acme-superset

@@ -1,0 +1,79 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: Apache NiFi.
+#
+# A recipe tells the extractor how to reach NiFi's REST API and what to
+# extract. Copy this file, adjust the values marked CHANGE, and pass the copy
+# to the connector with --recipe.
+#
+# The login comes from the environment variables NIFI_USER and NIFI_PASSWORD.
+# If either is not set, the run stops before it connects. Never write a
+# password into this file.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: nifi
+  config:
+    # CHANGE. The address of NiFi, ending with /nifi/. Its host and port are
+    # part of the fully qualified names of the entries.
+    site_url: https://nifi.example.com:8443/nifi/
+    # CHANGE if your NiFi uses another auth mode (for example KERBEROS or
+    # CLIENT_CERT). Use NO_AUTH (and remove username/password) only for local
+    # testing.
+    auth: SINGLE_USER
+    username: "${NIFI_USER}"
+    password: "${NIFI_PASSWORD}"
+    # For auth: CLIENT_CERT, remove username and password and set the client
+    # certificate instead. client_cert_file is required; client_key_file is
+    # needed when the key is not in the certificate file, and
+    # client_key_password when the key is encrypted.
+    # client_cert_file: /path/to/client-cert.pem
+    # client_key_file: /path/to/client-key.pem
+    # client_key_password: "${NIFI_CLIENT_KEY_PASSWORD}"
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names the NiFi instance or cluster. It is part of
+    # every entry ID (instance/shop-nifi/...), so choose it once and keep it.
+    # It must match ^[a-z0-9][a-z0-9_-]{0,62}$ and is never the host name.
+    site_name: shop-nifi
+    # Part of the extractor's identifiers during the extraction only. Nothing
+    # of it is recorded in Knowledge Catalog.
+    env: PROD
+
+    # ---- What to extract -----------------------------------------------------
+    process_group_pattern:
+      # CAUTION: the import deletes the entries of the processors in a process
+      # group that was imported before and is filtered out now.
+      allow:
+        - ".*"
+    # Days of provenance events that the extractor reads to find the files and
+    # buckets that processors read and write.
+    provenance_days: 7
+    # Must stay false. Otherwise the extractor writes inputs and outputs as
+    # changes, which the connector cannot read.
+    incremental_lineage: false
+    # Must stay false (or be left out). Process groups are recorded on the
+    # tasks, not as entries.
+    emit_process_group_as_container: false
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-nifi-shop-nifi

@@ -1,0 +1,84 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: Apache Pulsar.
+#
+# A recipe tells the extractor how to reach Apache Pulsar's Admin REST API and
+# which tenants, namespaces, and topics to extract. Copy this file, adjust the
+# values marked CHANGE, and pass the copy to the connector with --recipe.
+#
+# The JWT token comes from the environment variable PULSAR_TOKEN (or replace
+# `token` with OAuth 2.0 client credentials using PULSAR_CLIENT_SECRET). Never
+# write a token or secret into this file. If PULSAR_TOKEN is not set, the run
+# stops before it connects.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: pulsar
+  config:
+    # CHANGE. Pulsar Admin REST URL (https by default; use http:// only for
+    # local testing) used by the extractor.
+    web_service_url: "https://pulsar.example.com:8443"
+    # CHANGE (optional, recommended). Pulsar broker service URL (pulsar+ssl://
+    # by default; use pulsar:// only for local testing) read only by the
+    # connector to build Knowledge Catalog fully qualified names that match
+    # lineage producers (for example Flink or OpenLineage). Omitting it falls
+    # back to web_service_url; loopback addresses omit fully qualified names.
+    service_url: "pulsar+ssl://pulsar.example.com:6651"
+    # JWT token authentication (remove only for local testing without auth):
+    token: "${PULSAR_TOKEN}"
+    # Or replace `token` with OAuth 2.0 client-credentials authentication:
+    # issuer_url: "https://auth.example.com"
+    # client_id: "pulsar-metadata-reader"
+    # client_secret: "${PULSAR_CLIENT_SECRET}"
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names the Pulsar cluster. It is part of every entry ID
+    # (cluster/shop-pulsar/...), so choose it once and keep it. It must match
+    # ^[a-z0-9][a-z0-9_-]{0,62}$ and is never a host name.
+    platform_instance: shop-pulsar
+    # Part of the extractor's identifiers during the extraction only. Nothing
+    # of it is recorded in Knowledge Catalog.
+    env: PROD
+
+    # ---- What to extract ----------------------------------------------------
+    # CHANGE (optional). Explicit list of tenants to scan (needs tenant-admin
+    # permissions rather than superuser /admin/v2/tenants). Remove to scan all
+    # tenants allowed by tenant_patterns.
+    tenants:
+      - retail
+      - billing
+    tenant_patterns:
+      deny:
+        - "^pulsar$"
+    namespace_patterns:
+      deny:
+        - "^public/functions$"
+    topic_patterns:
+      deny:
+        - "/__.*$"
+
+    # Must stay true so partitioned topics are imported as one topic entry
+    # rather than one entry per partition.
+    exclude_individual_partitions: true
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-pulsar-shop-pulsar

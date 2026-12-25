@@ -4,22 +4,31 @@
 // pullKnowledgeCatalog is the orchestration around the pure reader: enumerate
 // the entry group, hydrate each semantic entry's aspect data, and reconstruct
 // the IR. The catalog client is stubbed so no network call is made. The entries
-// the fake serves are produced by the real emitter, so this exercises the true
-// list -> hydrate -> read path end to end (an entity is re-fetched with BOTH
-// its semantic-entity and schema aspects, and a second pass fetches each
-// entity's schema-join links). The reader's own mapping is covered in
-// kc_converter.test.ts; the focus here is the fetch SEQUENCE: aspect hydration,
-// the relationship-link fetch (per-entry, deduped across endpoints), the
-// single-model-per-group invariant, aborting on any fetch failure, ignoring
-// foreign entries, and the stored file copies a pull returns.
+// the fake serves are produced by the real emitter with the second-generation
+// types, or captured from production for a model an older kcmd pushed with the
+// first-generation types, so this exercises the true list -> hydrate -> read
+// path end to end: the single-model-per-group invariant, aborting on any fetch
+// failure, ignoring foreign entries, the warning about a model an older kcmd
+// pushed, and leaving out the file copies it stored. The second-generation
+// tests round-trip a whole model through push and pull.
 
-import {afterEach, describe, expect, mock, spyOn, test} from 'bun:test';
+import {afterEach, beforeAll, describe, expect, mock, spyOn, test} from 'bun:test';
 
 import {ApiResult} from '../../../src/libts/gcp/api';
-import {CatalogClient, Entry, EntryLink} from '../../../src/libts/gcp/dataplex';
+import {CatalogClient, Entry} from '../../../src/libts/gcp/dataplex';
+import {generatePropertyGraph} from '../../../src/libts/semantic/bigquery';
 import {SemanticModel} from '../../../src/libts/semantic/ir';
+import {entryIdOf} from '../../../src/libts/semantic/kc_ids';
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
+import {loadModels} from '../../../src/libts/semantic/loader';
+import {serializeModelFiles} from '../../../src/libts/semantic/osi_converter';
 import {pullKnowledgeCatalog} from '../../../src/libts/semantic/pull_kc';
+import {applyProfile, loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
+import {generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner';
+import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
+
+import {withOssie03KcMetadata} from '../ossie03';
+import {FIRST_GEN_OPTS, firstGenEntries} from './fixtures/first_gen_entries';
 
 const OPTS = {
   project: 'dest',
@@ -29,22 +38,20 @@ const OPTS = {
 
 const SALES: SemanticModel = {
   name: 'sales',
-  // ai_context.instructions rides back through the guidelines aspect; keys,
-  // unique keys, and the field label ride back through the schema aspect -- all
-  // persisted by a default push, so the full model reconstructs exactly.
+  version: '0.3.0.dev0/google',
   aiContext: {instructions: 'Use for order analysis.'},
   entities: [{
     name: 'orders',
-    authoredSource: '//bigquery.googleapis.com/projects/demo/datasets/sales/tables/orders',
+    authoredSource: 'bigquery.googleapis.com/projects/demo/datasets/sales/tables/orders',
     dataSource: 'demo.sales.orders',
     keys: ['o_orderkey'],
     uniqueKeys: [['o_totalprice']],
     aiContext: {instructions: 'One row per order.'},
     fields: [
-      {name: 'o_orderkey', expression: 'orders.o_orderkey', type: 'Integer'},
+      {name: 'o_orderkey', sql: 'o_orderkey', type: 'Integer'},
       {
         name: 'o_totalprice',
-        expression: 'orders.o_totalprice',
+        sql: 'o_totalprice',
         type: 'Decimal',
         label: 'Total Price',
       },
@@ -53,28 +60,28 @@ const SALES: SemanticModel = {
   relationships: [],
   metrics: [{
     name: 'total_revenue',
-    expression: 'SUM(orders.o_totalprice)',
+    sql: 'SUM(orders.o_totalprice)',
     entity: 'orders',
     aiContext: {instructions: 'Sum of order totals.'},
     // Metrics carry a datatype through KC (semantic-metric.dataType is
-    // required); Decimal -> NUMERIC on emit, NUMERIC -> Decimal on read.
+    // required).
     type: 'Decimal'
   }],
 };
 
-// The entries the emitter would have written for a model. Emitted with
-// expressions on (a `--emit-expressions` push) so a model that carries field /
-// metric expressions reconstructs exactly; the default push omits them (the
-// converter tests in kc_converter.test.ts pin that gating).
+// The entries a second-generation push writes for a model.
 function entriesFor(model: SemanticModel): Entry[] {
-  return generateCatalogResources(model, {...OPTS, emitExpressions: true})
-      .entries;
+  return generateCatalogResources(model, OPTS).entries;
 }
 
-// The warning a pull gives when the catalog holds no stored copy of the model
-// file. Entries emitted without sourceFiles hold none.
-const NO_COPY_WARNING =
-    expect.stringContaining('no stored copy of the model file was found');
+// Sets `version` as the specVersion of the model entry that comes first in
+// `entries`, and returns `entries`.
+function storeVersion(entries: Entry[], version: string): Entry[] {
+  Object.values(entries[0].aspects!)
+      .find(a => a.aspectType!.endsWith('/semantic-model'))!.data!
+      .specVersion = version;
+  return entries;
+}
 
 function ok<T>(result?: T): ApiResult<T> {
   return {status: 200, result};
@@ -83,190 +90,116 @@ function err(status: number, message: string): ApiResult<any> {
   return {status, message};
 }
 
+// The longest lookup URL the stub has seen.
+let maxUrl = 0;
+
 // Stubs listEntries (yields `listed`) and lookupEntry (serves `served` by name,
-// or 404s an unknown name). `lookupFail` forces a failure for one entry name.
-// `links` are served by lookupEntryLinks per referenced entry (so an undirected
-// link comes back once from each endpoint, exercising the puller's dedup);
-// `linkFail` forces a link-lookup failure for one entry name.
-function stubClient(
-    listed: Entry[], served: Entry[], lookupFail?: string,
-    links: EntryLink[] = [],
-    linkFail?: string): {list: any; lookup: any; lookupLinks: any} {
+// or 404s an unknown name). As Dataplex does, a lookup returns only the aspects
+// of the types and paths it asks for, at most 100 of them, and fails when its
+// URL passes 16,384 bytes. Past 100 it returns the last 100, so a cut read
+// leaves out an entity's own aspects. `lookupFail` forces a failure for one
+// entry name. lookupEntryLinks is stubbed only to show that pull never calls it.
+function stubClient(listed: Entry[], served: Entry[], lookupFail?: string):
+    {list: any; lookup: any; lookupLinks: any} {
+  maxUrl = 0;
   const byName = new Map(served.map(e => [e.name, e]));
   const list = spyOn(CatalogClient.prototype, 'listEntries')
                    .mockImplementation(async function*() {
                      for (const e of listed) yield e;
                    } as any);
-  const lookup = spyOn(CatalogClient.prototype, 'lookupEntry')
-                     .mockImplementation(async (_p, _l, name) => {
-                       if (name === lookupFail) return err(500, 'boom');
-                       const e = byName.get(name);
-                       return e ? ok(e) : err(404, 'not found');
-                     });
-  const lookupLinks =
-      spyOn(CatalogClient.prototype, 'lookupEntryLinks')
-          .mockImplementation(async (_p: any, _l: any, opts: any) => {
-            if (opts.entry === linkFail) return err(500, 'boom');
-            const forEntry = links.filter(
-                l =>
-                    (l.entryReferences ?? []).some(r => r.name === opts.entry));
-            return ok(forEntry);
+  const lookup =
+      spyOn(CatalogClient.prototype, 'lookupEntry')
+          .mockImplementation(async (p, l, name, opts = {}) => {
+            const types = opts.aspects ?? [];
+            const paths = opts.paths;
+            if (name === lookupFail) return err(500, 'boom');
+            const e = byName.get(name);
+            if (!e) return err(404, 'not found');
+            const query = new URLSearchParams([
+              ['entry', name],
+              ['view', 'CUSTOM'],
+              ...types.map(t => ['aspectTypes', t]),
+              ...(paths ?? []).map(path => ['paths', path]),
+            ]);
+            const url = `/v1/projects/${p}/locations/${l}:lookupEntry?${query}`;
+            maxUrl = Math.max(maxUrl, url.length);
+            if (url.length > 16_384) return err(400, 'URL too long');
+            const aspects =
+                Object.entries(e.aspects ?? {})
+                    .filter(
+                        ([key, a]) => types.includes(a.aspectType!) &&
+                            (!paths || paths.includes(key.split('@')[1] ?? '')))
+                    .slice(-100);
+            return ok({...e, aspects: Object.fromEntries(aspects)});
           });
+  const lookupLinks = spyOn(CatalogClient.prototype, 'lookupEntryLinks')
+                          .mockImplementation(async () => ok([]));
   return {list, lookup, lookupLinks};
 }
+
+beforeAll(loadSqlEngine);
 
 afterEach(() => {
   mock.restore();
 });
-
-
-describe('pullKnowledgeCatalog: happy path', () => {
-  test('reconstructs the model from listed + hydrated entries', async () => {
-    const entries = entriesFor(SALES);
-    const {lookup} = stubClient(entries, entries);
-
-    const cat = new CatalogClient({} as any);
-    const {models, warnings} = await pullKnowledgeCatalog(cat, OPTS);
-
-    expect(models).toHaveLength(1);
-    expect(models[0]).toEqual(SALES);
-    // The entries hold no file copy, so the pull says it rebuilt the model.
-    expect(warnings).toEqual([NO_COPY_WARNING]);
-    // Every listed semantic entry (model + entity + metric) was hydrated.
-    expect(lookup).toHaveBeenCalledTimes(3);
-  });
-
-  test(
-      'an entity is hydrated with its semantic-entity, schema, and ' +
-          'guidelines aspects',
-      async () => {
-        const entries = entriesFor(SALES);
-        const {lookup} = stubClient(entries, entries);
-
-        const cat = new CatalogClient({} as any);
-        await pullKnowledgeCatalog(cat, OPTS);
-
-        // Find the lookup call for the entity entry and inspect its requested
-        // aspect types (the 4th arg).
-        const entityEntry =
-            entries.find(e => e.entryType.endsWith('/semantic-entity'))!;
-        const call =
-            lookup.mock.calls.find((c: any[]) => c[2] === entityEntry.name)!;
-        const aspectTypes: string[] = call[3];
-        expect(
-            aspectTypes.some(t => t.endsWith('/aspectTypes/semantic-entity')))
-            .toBe(true);
-        expect(aspectTypes.some(t => t.endsWith('/aspectTypes/schema')))
-            .toBe(true);
-        // The guidelines aspect carries ai_context.instructions, so pull must
-        // request it too (for every semantic entry, not just entities).
-        expect(aspectTypes.some(t => t.endsWith('/aspectTypes/guidelines')))
-            .toBe(true);
-      });
-});
-
-
-describe('pullKnowledgeCatalog: relationship links', () => {
-  // A 1:N model: orders.o_custkey (the FK side) references customer.c_custkey.
-  const SALES_REL: SemanticModel = {
-    name: 'sales',
-    entities: [
-      {
-        name: 'orders',
-        dataSource: 'demo.sales.orders',
-        keys: [],
-        fields: [{name: 'o_custkey', expression: 'orders.o_custkey'}],
-      },
-      {
-        name: 'customer',
-        dataSource: 'demo.sales.customer',
-        keys: [],
-        fields: [{name: 'c_custkey', expression: 'customer.c_custkey'}],
-      },
-    ],
-    relationships: [{
-      name: 'places',
-      source: {entity: 'orders', columns: ['o_custkey']},
-      destination: {entity: 'customer', columns: ['c_custkey']},
-    }],
-    metrics: [],
-  };
-
-  test(
-      'a schema-join link reconstructs into a relationship exactly once',
-      async () => {
-        const {entries, entryLinks} = generateCatalogResources(SALES_REL, OPTS);
-        const {lookupLinks} =
-            stubClient(entries, entries, undefined, entryLinks);
-
-        const cat = new CatalogClient({} as any);
-        const {models, warnings} = await pullKnowledgeCatalog(cat, OPTS);
-
-        expect(models[0].relationships).toEqual([{
-          name: 'places',
-          source: {entity: 'orders', columns: ['o_custkey']},
-          destination: {entity: 'customer', columns: ['c_custkey']},
-        }]);
-        expect(warnings).toEqual([NO_COPY_WARNING]);
-        // Links are fetched per entity (2 entities), and the single undirected
-        // link -- returned from both endpoints -- is deduped to one edge.
-        expect(lookupLinks).toHaveBeenCalledTimes(2);
-      });
-
-  test(
-      'an unnamed link returned from both endpoints is deduped to one edge',
-      async () => {
-        const {entries, entryLinks} = generateCatalogResources(SALES_REL, OPTS);
-        // A nameless link can't dedup by name; the puller must fall back to the
-        // endpoint pair, or the per-endpoint fan-out would yield it twice.
-        const nameless = entryLinks.map(l => ({...l, name: undefined}));
-        const {lookupLinks} = stubClient(entries, entries, undefined, nameless);
-
-        const cat = new CatalogClient({} as any);
-        const {models} = await pullKnowledgeCatalog(cat, OPTS);
-
-        // Deduped to a single edge (a nameless link has no id, so the name
-        // itself can't be recovered -- but it must not be counted twice).
-        expect(models[0].relationships).toHaveLength(1);
-        expect(models[0].relationships[0].source.entity).toBe('orders');
-        expect(lookupLinks).toHaveBeenCalledTimes(2);
-      });
-
-  test('a failed link lookup aborts the pull', async () => {
-    const {entries, entryLinks} = generateCatalogResources(SALES_REL, OPTS);
-    const ordersEntry =
-        entries.find(e => (e.entrySource?.displayName) === 'orders')!;
-    // A non-200 link lookup means a relationship might be silently missing, so
-    // the pull aborts rather than reconstruct a model with a dropped edge.
-    stubClient(entries, entries, undefined, entryLinks, ordersEntry.name);
-
-    const cat = new CatalogClient({} as any);
-    await expect(pullKnowledgeCatalog(cat, OPTS))
-        .rejects.toThrow(new RegExp(
-            `failed to fetch entry links.*${ordersEntry.name}`, 'i'));
-  });
-});
-
 
 describe('pullKnowledgeCatalog: single-model invariant and robustness', () => {
   test(
       'more than one semantic model in the group is a hard error', async () => {
         const other: SemanticModel = {
           name: 'inventory',
-          entities:
-              [{name: 'items', dataSource: 'p.d.items', keys: [], fields: []}],
+          version: '0.3.0.dev0/google',
+          entities: [{
+            name: 'items',
+            authoredSource:
+                'bigquery.googleapis.com/projects/p/datasets/d/tables/items',
+            dataSource: 'p.d.items',
+            keys: [],
+            fields: [],
+          }],
           relationships: [],
           metrics: [],
         };
-        const entries = [...entriesFor(SALES), ...entriesFor(other)];
-        stubClient(entries, entries);
+        // Pull refuses the second model before it reads anything, so the
+        // version of the first does not stop it.
+        const entries =
+            [...storeVersion(entriesFor(SALES), '0.4.0'), ...entriesFor(other)];
+        const {lookup} = stubClient(entries, entries);
 
         const cat = new CatalogClient({} as any);
         // An entry group holds exactly one model; two anchors is an unexpected
         // catalog state the pull refuses to guess through, naming both.
         await expect(pullKnowledgeCatalog(cat, OPTS))
             .rejects.toThrow(/holds 2 semantic models.*expected exactly one/i);
+        expect(lookup).not.toHaveBeenCalled();
       });
+
+  // A listing of a group that does not exist fails, and pull then gives
+  // push's sentence for the missing group. Any other failure keeps its own
+  // error.
+  const GROUP = 'projects/dest/locations/us/entryGroups/eg';
+  const DENIED = `Permission 'dataplex.entries.list' denied on '${GROUP}'`;
+  const MISSING = "entry group 'eg' does not exist in location 'us' of " +
+      "project 'dest'; run 'kcmd init --semantic-model dest.us.eg' to create " +
+      'it, or correct the scope in catalog.yaml.';
+  // [the listing's error, the group's status, pull's error]. The errors are
+  // Dataplex's. It denies the listing of a missing group in a project where
+  // the caller cannot list entries.
+  test.each([
+    [`Entry Group \`${GROUP}\` does not exist.`, 404, MISSING],
+    [DENIED, 404, MISSING],
+    [DENIED, 200, `Failed to list entries: ${DENIED}`],
+  ])('a listing that fails with %p on a group that answers %d', async (listing, status, message) => {
+    spyOn(CatalogClient.prototype, 'listEntries')
+        .mockImplementation(async function*() {
+          throw new Error(`Failed to list entries: ${listing}`);
+        } as any);
+    spyOn(CatalogClient.prototype, 'getEntryGroup')
+        .mockResolvedValue({status} as any);
+
+    await expect(pullKnowledgeCatalog(new CatalogClient({} as any), OPTS))
+        .rejects.toThrow(new Error(message));
+  });
 
   test('an empty group reconstructs no models (a clean no-op)', async () => {
     stubClient([], []);
@@ -309,6 +242,45 @@ describe('pullKnowledgeCatalog: single-model invariant and robustness', () => {
             new RegExp(`failed to fetch entry.*${metricEntry.name}`, 'i'));
   });
 
+  // Pull reads the model entry first, so its version stops the pull before a
+  // failed read of another entry does.
+  test('a model stored with version 0.4.0 stops the pull before another ' +
+           'entry\'s read fails',
+       async () => {
+         const entries = storeVersion(entriesFor(SALES), '0.4.0');
+         const metric =
+             entries.find(e => e.entryType.endsWith('/semantic-metric'))!;
+         const {lookup} = stubClient(entries, entries);
+         const serve = lookup.getMockImplementation()!;
+         lookup.mockImplementation((...args: any[]) => args[2] === metric.name ?
+             err(503, 'The service is currently unavailable.') :
+             serve(...args));
+
+         await expect(pullKnowledgeCatalog(new CatalogClient({} as any), OPTS))
+             .rejects.toThrow("the stored version '0.4.0' of model 'sales'");
+       });
+
+  // Upgrading kcmd does not make a model stored in a 0.2.0.dev0 version
+  // readable, so pull advises only deleting it. A stored 0.4.0 model keeps the
+  // advice to upgrade.
+  test.each([
+    ['0.2.0.dev0', 'If losing that model is acceptable, delete it in ' +
+         'Knowledge Catalog and push again.'],
+    ['0.2.0.dev0/google', 'If losing that model is acceptable, delete it in ' +
+         'Knowledge Catalog and push again.'],
+    ['0.4.0', 'Upgrade kcmd to a version that supports it.'],
+  ])('a model stored with version %s stops the pull',
+     async (version, advice) => {
+       const entries = storeVersion(entriesFor(SALES), version);
+       stubClient(entries, entries);
+
+       await expect(pullKnowledgeCatalog(new CatalogClient({} as any), OPTS))
+           .rejects.toThrow(new Error(
+               `the stored version '${version}' of model 'sales' in entry ` +
+               "group 'eg' is not supported by this kcmd, so pull wrote " +
+               `nothing for it. ${advice}`));
+     });
+
   test(
       'a child whose parentEntry does not resolve is kept (sole-anchor ' +
           'fallback)',
@@ -333,395 +305,626 @@ describe('pullKnowledgeCatalog: single-model invariant and robustness', () => {
       });
 });
 
-
-describe('pullKnowledgeCatalog: file copies', () => {
-  const MODEL_FILE = {fileName: 'sales.yaml', content: '# sales\nversion: x\n'};
-  const PROFILE_FILE = {
-    fileName: 'sales.profile.prod.yaml',
-    content: 'name: prod\n',
-  };
-  // The model file is listed first and sorts last, so the result shows the
-  // sort.
-  const withCopies = () => generateCatalogResources(SALES, {
-                       ...OPTS,
-                       emitExpressions: true,
-                       sourceFiles: [MODEL_FILE, PROFILE_FILE],
-                     }).entries;
+describe('pullKnowledgeCatalog: a model an older kcmd pushed', () => {
   const isCopy = (e: Entry) => e.entryType.endsWith('/semantic-model-file');
-  // The entries a push of both files writes. It labels the model entry with
-  // its push id.
-  const stamp = (pushId: string) => ({pushId, pushFileCount: 2});
-  const pushed = (pushId = 'push-3') => generateCatalogResources(SALES, {
-                                          ...OPTS,
-                                          emitExpressions: true,
-                                          sourceFiles: [
-                                            {...MODEL_FILE, ...stamp(pushId)},
-                                            {...PROFILE_FILE, ...stamp(pushId)},
-                                          ],
-                                        }).entries;
-  const NOT_FINISHED = 'the last push of model \'sales\' did not finish: ';
+  const WARNING =
+      `model 'shop' in entry group 'kcmd-v1-prod-test-20261104' was pushed ` +
+      `by an older kcmd (first-generation aspects: semantic-model, ` +
+      `semantic-entity, semantic-metric). Pull wrote nothing for it; push it ` +
+      `again with the current kcmd`;
+  const cat = new CatalogClient({} as any);
 
-  test('returns each stored file, sorted by file name', async () => {
-    const entries = withCopies();
-    const {lookup} = stubClient(entries, entries);
+  test('it is left out with a warning, and no copy is fetched', async () => {
+    const listed = firstGenEntries();
+    const {lookup, lookupLinks} = stubClient(listed, listed);
 
-    const cat = new CatalogClient({} as any);
-    const {models, rawFiles, warnings} = await pullKnowledgeCatalog(cat, OPTS);
+    const result = await pullKnowledgeCatalog(cat, FIRST_GEN_OPTS);
 
-    expect(rawFiles).toEqual([PROFILE_FILE, MODEL_FILE]);
-    // The rebuilt model still comes back, for the caller's checks.
-    expect(models[0]).toEqual(SALES);
-    expect(warnings).toEqual([]);
-    // Each copy is fetched with its aspect, in the destination project where
-    // the custom type lives.
-    const copy = entries.find(isCopy)!;
-    const call = lookup.mock.calls.find((c: any[]) => c[2] === copy.name)!;
-    expect(call[3]).toEqual(
-        ['projects/dest/locations/global/aspectTypes/semantic-model-file']);
-  });
-
-  test('with v2Aspects on, returns no file and fetches none', async () => {
-    const entries = withCopies();
-    const {lookup} = stubClient(entries, entries);
-
-    const cat = new CatalogClient({} as any);
-    const {rawFiles, warnings} =
-        await pullKnowledgeCatalog(cat, {...OPTS, v2Aspects: true});
-
-    expect(rawFiles).toBeUndefined();
-    expect(warnings).toEqual([]);
+    expect(result.models).toEqual([]);
+    expect(result.firstGeneration?.map(m => m.name)).toEqual(['shop']);
+    expect(result.warnings).toEqual([WARNING]);
     const fetched = lookup.mock.calls.map((c: any[]) => c[2]);
-    expect(entries.filter(isCopy).some(e => fetched.includes(e.name)))
+    expect(listed.filter(isCopy).some(e => fetched.includes(e.name)))
         .toBe(false);
+    // Pull reads no link.
+    expect(lookupLinks).not.toHaveBeenCalled();
   });
 
-  // A model an older kcmd pushed has no push id label and no copies.
-  test('a model with no label and no copies is rebuilt from the aspects and ' +
-           'warns',
+  // An older kcmd labels the model entry as writing when it writes that
+  // entry, so a push of it that stopped right after leaves this label.
+  test('a model entry labeled as being written aborts the pull, naming the ' +
+           'model',
        async () => {
-         const entries = entriesFor(SALES);
-         expect(entries[0].entrySource?.labels).toBeUndefined();
-         stubClient(entries, entries);
-
-         const cat = new CatalogClient({} as any);
-         const {models, rawFiles, warnings} =
-             await pullKnowledgeCatalog(cat, OPTS);
-
-         expect(rawFiles).toEqual([]);
-         expect(models[0]).toEqual(SALES);
-         expect(warnings).toEqual([NO_COPY_WARNING]);
-       });
-
-  // A push writes the model entry before its copies, so one that stopped in
-  // between leaves the labeled model entry and no copy.
-  test('a labeled model with no copies aborts the pull', async () => {
-    const entries = pushed().filter(e => !isCopy(e));
-    expect(entries[0].entrySource?.labels).toEqual({'kcmd-push-id': 'push-3'});
-    stubClient(entries, entries);
-
-    const cat = new CatalogClient({} as any);
-    await expect(pullKnowledgeCatalog(cat, OPTS))
-        .rejects.toThrow(
-            `${NOT_FINISHED}the catalog holds none of its file copies, so ` +
-            'pull writes nothing. Push again, then pull.');
-  });
-
-  // A re-push whose model entry landed and whose copies did not leaves the
-  // copies of the push before it, which are a finished set.
-  test('a labeled model whose copies come from another push aborts the pull',
-       async () => {
-         const entries = [
-           ...pushed().filter(e => !isCopy(e)),
-           ...pushed('push-2').filter(isCopy),
-         ];
-         stubClient(entries, entries);
-
-         const cat = new CatalogClient({} as any);
-         await expect(pullKnowledgeCatalog(cat, OPTS))
-             .rejects.toThrow(
-                 `${NOT_FINISHED}its model entry and its file copies come ` +
-                 'from different pushes, so pull writes nothing. Push ' +
-                 'again, then pull.');
-       });
-
-  test('a labeled model whose copies are all unreadable aborts the pull, ' +
-           'naming them',
-       async () => {
-         const entries = pushed();
-         for (const e of entries.filter(isCopy)) {
-           for (const a of Object.values(e.aspects ?? {})) delete a.data!.content;
-         }
-         stubClient(entries, entries);
-
-         const cat = new CatalogClient({} as any);
-         await expect(pullKnowledgeCatalog(cat, OPTS))
-             .rejects.toThrow(
-                 `${NOT_FINISHED}the catalog holds no readable file copy, so ` +
-                 'pull writes nothing. Push again, then pull. file copy ' +
-                 '\'sales.files.sales.yaml\' holds no file name or no ' +
-                 'content; it is skipped.');
-       });
-
-  // Only the model entry carries the label. A listing may put any entry
-  // first, such as the model's own children or a copy another model left.
-  test('the label is read from the model entry, wherever it is listed',
-       async () => {
-         const [anchor, ...children] = pushed().filter(e => !isCopy(e));
-         const stray = generateCatalogResources({...SALES, name: 'old'}, {
-                         ...OPTS,
-                         sourceFiles: [{
-                           fileName: 'old.yaml',
-                           content: 'x',
-                           pushId: 'push-1',
-                         }],
-                       }).entries.filter(isCopy);
-         const listed = [...stray, ...children, anchor];
+         const listed = firstGenEntries();
+         const anchor = listed.find(
+             e => e.entryType.endsWith('/entryTypes/semantic-model'))!;
+         anchor.entrySource!.labels!['kcmd-push-state'] = 'writing';
          stubClient(listed, listed);
 
-         const cat = new CatalogClient({} as any);
-         await expect(pullKnowledgeCatalog(cat, OPTS))
-             .rejects.toThrow('the catalog holds none of its file copies');
+         await expect(pullKnowledgeCatalog(cat, FIRST_GEN_OPTS))
+             .rejects.toThrow(
+                 'the last push of model \'shop\' did not finish: its model ' +
+                 'entry\'s kcmd-push-state label still says writing');
+       });
+});
+
+describe('pullKnowledgeCatalog: second-generation models', () => {
+  const TABLE = (t: string) =>
+      `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
+  const GRAPH = (g: string) =>
+      `bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/${g}`;
+  // A model with everything a push stores. Its entities, metrics and
+  // relationships are in name order, as a pull returns them, since
+  // relationship order reaches the links and the DDL.
+  const BOTH = (sql: string) =>
+      `{sql: "${sql}", nonportable_dialects: [{dialect: ANSI_SQL, expression: "${sql}"}]}`;
+  const SHOP = `version: "0.3.0.dev0/google"
+name: shop
+description: The shop
+ai_context:
+  instructions: Use for sales questions.
+  synonyms: [store]
+  examples: [Top customers?]
+  custom: {owner: crm, limit: .inf}
+nonportable_extensions: [{vendor_name: DBT, data: {x: 1}}]
+deployments:
+  - {name: main, target: ${GRAPH('main')}}
+  - {name: analytics, target: ${GRAPH('analytics')}, profile: analytical}
+entities:
+  - name: customers
+    extends: [party]
+    source: ${TABLE('customers')}
+    primary_key: [party_id]
+    unique_keys: [[email]]
+    description: People who buy
+    ai_context:
+      synonyms: [buyers]
+      examples: [Big spenders?]
+      custom: {tier: gold, region: west}
+    nonportable_extensions: [{vendor_name: DBT, data: {m: t}}]
+    fields:
+      - {name: party_id, expression: ${BOTH('cust_id')}}
+      - name: email
+        expression: ${BOTH('LOWER(email)')}
+        dimension: {}
+        label: Email
+        ai_context:
+          instructions: Mask it.
+          synonyms: [mail]
+          examples: [Gmail users]
+          custom: {pii: true}
+        nonportable_extensions: [{vendor_name: DBT, data: {t: []}}]
+      - name: signup_date
+        datatype: Date
+        expression: ${BOTH('signup')}
+        dimension: {is_time: false}
+      - {name: birthday, datatype: Date, expression: ${BOTH('bday')}}
+  - {name: employees, source: ${TABLE('employees')}, primary_key: [id],
+     fields: [{name: id, expression: ${BOTH('id')}}]}
+  - name: orders
+    source: ${TABLE('orders')}
+    primary_key: [id]
+    fields:
+      - {name: id, expression: ${BOTH('id')}}
+      - name: amount
+        datatype: Decimal
+        expression:
+          nonportable_dialects:
+            - {dialect: BIGQUERY, expression: SAFE_CAST(amt AS NUMERIC)}
+            - {dialect: SNOWFLAKE, expression: TRY_CAST(amt AS NUMBER)}
+            - {dialect: ANSI_SQL, expression: CAST(amt AS DECIMAL)}
+      - {name: cust_id, expression: ${BOTH('cust_id')}}
+  - name: party
+    abstract: true
+    fields:
+      - {name: party_id, datatype: Integer, ai_context: Never show ids.}
+      - {name: name, datatype: String}
+  - {name: vips, extends: [customers], source: ${TABLE('vips')},
+     primary_key: [party_id]}
+relationships:
+  - name: customer_orders
+    from: orders
+    to: customers
+    from_columns: [cust_id]
+    to_columns: [party_id]
+    description: Each order has one customer
+    ai_context:
+      instructions: Join here.
+      synonyms: [placed_by]
+      examples: [Who ordered?]
+      custom: {weight: 2}
+    nonportable_extensions: [{vendor_name: DBT, data: {r: 1}}]
+  - {name: order_recipient, from: orders, to: customers,
+     from_columns: [cust_id], to_columns: [party_id]}
+  - {name: orders_by_staff, from: orders, to: employees}
+metrics:
+  - {name: avg_amount, expression: ${BOTH('AVG(orders.amount)')}}
+  - {name: order_count, entity: orders, expression: ${BOTH('COUNT(*)')}}
+  - name: revenue
+    datatype: Decimal
+    expression:
+      nonportable_dialects:
+        - {dialect: BIGQUERY, expression: SUM(orders.amount)}
+        - {dialect: ANSI_SQL, expression: SUM(orders.amount)}
+    ai_context: {synonyms: [sales], examples: [Revenue in May?]}
+    nonportable_extensions: [{vendor_name: DBT, data: {k: 2}}]
+`;
+  const PROFILES = {
+    analytical: `name: analytical
+entities:
+  - name: customers
+    source: ${TABLE('customers_a')}
+    primary_key: [party_id]
+    unique_keys: [[email]]
+    fields:
+      - {name: party_id, expression: ${BOTH('cust_key')}}
+      - {name: email, expression: ${BOTH('mail')}}
+      - name: name
+        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: full_name}]}
+  - {name: orders, source: ${TABLE('orders_a')}, fields_exclude: [amount]}
+relationships:
+  - {name: customer_orders, from_columns: [cust_id], to_columns: [party_id]}
+metrics_exclude: [revenue, order_count, avg_amount]
+`,
+    ops: `name: ops
+entities:
+  - name: orders
+    source: ${TABLE('orders_ops')}
+    primary_key: [id]
+    fields:
+      - {name: id, expression: ${BOTH('order_id')}}
+      - {name: amount, expression: ${BOTH('amt_ops')}}
+metrics_exclude: [revenue, avg_amount]
+`,
+    qa: 'name: qa\nmetrics_exclude: "*"\n',
+  };
+  // A vanilla model with a different third-party block on every object that
+  // takes one, and every construct a vanilla model keeps in GOOGLE blocks.
+  const DBT = (n: number) => `{vendor_name: DBT, data: {n: ${n}}}`;
+  const ANSI = (sql: string) =>
+      `{nonportable_dialects: [{dialect: ANSI_SQL, expression: "${sql}"}]}`;
+  const VANILLA = `version: "0.3.0.dev0"
+name: store
+nonportable_extensions:
+  - ${DBT(1)}
+  - vendor_name: GOOGLE
+    data:
+      profiles:
+        - name: eu
+          entities:
+            - name: customers
+              source: ${TABLE('customers_eu')}
+              primary_key: [id]
+              fields: [{name: id, expression: ${BOTH('cust_key')}}]
+          relationships:
+            - {name: customer_party, from_columns: [id], to_columns: [id]}
+          metrics_exclude: "*"
+      deployments:
+        - {name: main, target: ${GRAPH('main')}}
+        - {name: eu, target: ${GRAPH('eu')}, profile: eu}
+datasets:
+  - name: customers
+    source: ${TABLE('customers')}
+    primary_key: [id]
+    nonportable_extensions: [${DBT(2)}, {vendor_name: GOOGLE, data: {extends: [party]}}]
+    fields: [{name: id, expression: ${ANSI('cust_id')}}]
+  - name: party
+    source: ${TABLE('party')}
+    primary_key: [id]
+    nonportable_extensions: [${DBT(4)}]
+    fields:
+      - {name: id, expression: ${ANSI('id')}, nonportable_extensions: [${DBT(5)}]}
+relationships:
+  - name: customer_party
+    from: customers
+    to: party
+    from_columns: [id]
+    to_columns: [id]
+    nonportable_extensions:
+      - ${DBT(6)}
+      - {vendor_name: GOOGLE, data: {description: Each customer is a party}}
+metrics:
+  - name: customer_count
+    expression: ${ANSI('COUNT(*)')}
+    nonportable_extensions: [${DBT(7)}, {vendor_name: GOOGLE, data: {entity: customers}}]
+`;
+  // A model file and its profile files, as a push publishes them.
+  function loaded(
+      text = SHOP, profiles: Record<string, string> = PROFILES): SemanticModel {
+    const model = loadModels(text).models[0];
+    const named = Object.entries(profiles);
+    if (named.length) {
+      model.profiles = named.map(([name, t]) => loadProfileFile(t, name));
+    }
+    return model;
+  }
+  // What a push of `model` generates: its entries and links, and the
+  // BigQuery and Spanner DDL of the model under each of its bindings.
+  function pushed(model: SemanticModel, overviews?: Map<string, any>) {
+    const {entries, entryLinks} =
+        generateCatalogResources(model, {...OPTS, overviews});
+    const bindings =
+        [model, ...(model.profiles ?? []).map(p => applyProfile(model, p))];
+    const graphs = [generatePropertyGraph, generateSpannerPropertyGraph];
+    const ddl = bindings.flatMap(m => graphs.map(g => g(m).ddl));
+    return {entries, entryLinks, ddl};
+  }
+  const KEY = (type: string) => `dataplex-types.global.${type}`;
+  const cat = new CatalogClient({} as any);
+
+  // Pulls what a push of `text` and `profiles` stores, from entries listed in
+  // reverse so pull's order cannot come from the catalog's, writes the pulled
+  // model as files and pushes them again, which must give what the first push
+  // gave. Returns the first push's entries and the pull.
+  async function roundTrip(
+      text: string, profiles: Record<string, string>,
+      overviews?: Map<string, any>) {
+    const first = pushed(loaded(text, profiles), overviews);
+    stubClient([...first.entries].reverse(), first.entries);
+    const pulled = await pullKnowledgeCatalog(cat, OPTS);
+    // `<model>.profile.<name>.yaml` holds the profile <name>.
+    const [file, ...profileFiles] = serializeModelFiles(pulled.models[0]).files;
+    const again = loaded(
+        file.content,
+        Object.fromEntries(
+            profileFiles.map(f => [f.fileName.split('.')[2], f.content])));
+    expect(pushed(again, pulled.overviews)).toEqual(first);
+    return {entries: first.entries, pulled};
+  }
+
+  test(
+      'a Google model pulls back as pushed, with its sidecars, and pushed ' +
+          'again gives what its push gave',
+      async () => {
+        const overviews = new Map([
+          ['shop', {content: '# Shop', contentType: 'MARKDOWN'}],
+          ['shop/entities/orders', {links: [{url: 'https://wiki/orders'}]}],
+        ]);
+        const {entries, pulled} = await roundTrip(SHOP, PROFILES, overviews);
+
+        // Push leaves out a member it cannot store.
+        // Each profile's metrics_exclude comes back as '*' or a sorted list,
+        // and each metric's entity as declared.
+        const expected = loaded();
+        delete expected.aiContext!.additionalProperties!.limit;
+        expected.profiles![0].metricsExclude = '*';
+        expected.profiles![1].metricsExclude = ['avg_amount', 'revenue'];
+        for (const m of expected.metrics) m.authoredEntity = m.entity;
+        expect(pulled).toEqual({
+          models: [expected],
+          warnings: [],
+          overviews,
+          // The listing of the model's entries, which the sync state records.
+          listed: [...entries].reverse(),
+        });
+        expect(Object.keys(
+                   pulled.models[0].entities[0].aiContext!.additionalProperties!))
+            .toEqual(['region', 'tier']);
+
+        // With no metric entry, no profile excludes a metric. Guidelines that
+        // Knowledge Catalog wrote are left out. is_time alone marks a
+        // dimension.
+        mock.restore();
+        const noMetrics = entries.filter(e => !e.name.includes('/metrics/'));
+        noMetrics[0].aspects![KEY('guidelines')].data!.userManaged = false;
+        const {fields} = noMetrics[1].aspects![KEY('schema')].data!;
+        delete fields.find((f: any) => f.name === 'signup_date').semantic;
+        stubClient(noMetrics, noMetrics);
+        const {models: [withoutMetrics]} = await pullKnowledgeCatalog(cat, OPTS);
+        expect(withoutMetrics.profiles!.map(p => p.metricsExclude)).toEqual([
+          undefined, undefined, undefined
+        ]);
+        expect(withoutMetrics.aiContext)
+            .toEqual({synonyms: ['store'], examples: ['Top customers?']});
+        expect(withoutMetrics.entities[0].fields[2].dimension).toEqual({
+          isTime: false
+        });
+
+        // A model entry with no specVersion is first-generation, and is not
+        // rebuilt.
+        delete noMetrics[0].aspects![KEY('semantic-model')].data!.specVersion;
+        const firstGen = await pullKnowledgeCatalog(cat, OPTS);
+        expect(firstGen.models).toEqual([]);
+        expect(firstGen.firstGeneration?.map(m => m.name)).toEqual(['shop']);
+      });
+
+  test('a vanilla model pulled and pushed again gives what its push gave',
+       () => roundTrip(VANILLA, {}));
+
+  // A 0.3.0 model stores each third-party block's data as JSON text, which
+  // pull reads back into the mapping, on the model, an entity, a field, a
+  // relationship and a metric.
+  const V03 = `version: "0.3.0.dev0/google"
+name: store
+nonportable_extensions:
+  - {vendor_name: DBT, data: {owner: crm, tags: [a, {b: 1}], n: null}}
+  - {vendor_name: DBT, data: {z: 1.5}}
+entities:
+  - name: customers
+    source: ${TABLE('customers')}
+    primary_key: [id]
+    nonportable_extensions: [{vendor_name: DBT, data: {grain: customer}}]
+    fields:
+      - name: id
+        nonportable_extensions: [{vendor_name: HEX, data: {k: [1, 2]}}]
+  - name: orders
+    source: ${TABLE('orders')}
+    primary_key: [id]
+    fields:
+      - name: id
+      - name: customer_id
+relationships:
+  - name: placed_by
+    from: orders
+    to: customers
+    from_columns: [customer_id]
+    to_columns: [id]
+    nonportable_extensions: [{vendor_name: DBT, data: {cardinality: many_to_one}}]
+metrics:
+  - name: order_count
+    expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(orders.id)"}]}
+    nonportable_extensions: [{vendor_name: DBT, data: {format: "0,0", n: 2}}]
+`;
+  test('a 0.3.0 model\'s blocks pull back as mappings in order at every ' +
+           'level and pushed again give what their push gave, and a record ' +
+           'that is not JSON text of an object stops the pull',
+       async () => {
+         const {entries, pulled} = await roundTrip(V03, {});
+         const [model] = loadModels(V03).models;
+         const blocks = (m: SemanticModel) => [
+           m.customExtensions, m.entities[0].customExtensions,
+           m.entities[0].fields[0].customExtensions,
+           m.relationships[0].customExtensions, m.metrics[0].customExtensions,
+         ];
+         expect(blocks(pulled.models[0])).toEqual(blocks(model));
+         expect(blocks(pulled.models[0])).toEqual([
+           [{vendorName: 'DBT', data: {owner: 'crm', tags: ['a', {b: 1}], n: null}},
+            {vendorName: 'DBT', data: {z: 1.5}}],
+           [{vendorName: 'DBT', data: {grain: 'customer'}}],
+           [{vendorName: 'HEX', data: {k: [1, 2]}}],
+           [{vendorName: 'DBT', data: {cardinality: 'many_to_one'}}],
+           [{vendorName: 'DBT', data: {format: '0,0', n: 2}}],
+         ]);
+         expect(pulled.warnings).toEqual([]);
+
+         mock.restore();
+         entries[0].aspects![KEY('semantic-extensions')]
+             .data!.customExtensions[1].data = 'not json';
+         stubClient(entries, entries);
+         await expect(pullKnowledgeCatalog(cat, OPTS)).rejects.toThrow(new Error(
+             "model 'store': the stored data of its 'DBT' extension block at entry 2 " +
+             "of 'nonportable_extensions' is not JSON text of an object; fix or remove " +
+             'the block in Knowledge Catalog'));
+
+         // A record pull cannot write on a relationship stops the pull too.
+         mock.restore();
+         entries[0].aspects![KEY('semantic-extensions')]
+             .data!.customExtensions[1].data = '{"z": 1.5}';
+         const relationship =
+             entries.find(e => e.name.endsWith('/store/relationships/placed_by'))!;
+         relationship.aspects![KEY('semantic-extensions')]
+             .data!.customExtensions[0].data = '{"n": 12345678901234567890}';
+         stubClient(entries, entries);
+         await expect(pullKnowledgeCatalog(cat, OPTS)).rejects.toThrow(new Error(
+             "relationship 'placed_by': the stored data of its 'DBT' extension block " +
+             "holds the number 12345678901234567890 at 'n', which pull writes as " +
+             '12345678901234567000; fix or remove the block in Knowledge Catalog'));
        });
 
-  test('with v2Aspects on, a labeled model with no copies is pulled',
+  test('with KCMD_OSSIE_0_3_KC_METADATA on, Google and vanilla 0.3.0 models round-trip entity metrics, sidecars, sql + dialects, field-name keys/joins, self-relationships, cardinality, display_name and extended_metadata',
+       () => withOssie03KcMetadata('1', async () => {
+         const both = (s: string, e: string) => `{sql: ${s}, nonportable_dialects: [{dialect: ANSI_SQL, expression: ${e}}]}`;
+         const body = (key: 'entities'|'datasets') => `${key}:
+  - name: customers
+    source: ${TABLE('customers')}
+    primary_key: [customer_id]
+    fields:
+      - {name: customer_id, display_name: Customer ID, expression: ${both('c_id', 'c_id')}}
+      - {name: latest_order_id, extended_metadata: {hidden: false, group_labels: []}, expression: ${both('c_latest_oid', 'c_latest_oid')}}
+  - name: orders
+    source: ${TABLE('orders')}
+    primary_key: [order_id]
+    fields:
+      - {name: order_id, expression: ${both('o_id', 'o_id')}}
+      - {name: buyer_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: o_cust_id}]}}
+      - {name: parent_id, expression: ${both('o_parent_id', 'o_parent_id')}}
+      - {name: amount, display_name: Sales Amount, extended_metadata: {default_aggregation: sum, default_time_granularity: month, group_labels: [Revenue, ""], hidden: true}, expression: {sql: o_amount, nonportable_dialects: [{dialect: BIGQUERY, expression: o_amt_bq}, {dialect: ANSI_SQL, expression: o_amount}]}}
+    metrics:
+      - {name: total_amount, datatype: Decimal, display_name: Total Amount, extended_metadata: {desired_direction: higher_is_better, group_labels: [Revenue], hidden: false}, expression: {sql: "SUM(amount)", nonportable_dialects: [{dialect: BIGQUERY, expression: "SUM(orders.amount)"}]}}
+relationships:
+  - {name: customer_latest_order, from: customers, to: orders, from_columns: [latest_order_id], to_columns: [order_id], cardinality: OneToOne}
+  - {name: customer_orders, from: customers, to: orders, from_columns: [customer_id], to_columns: [buyer_id], cardinality: OneToMany}
+  - {name: orders_to_customer, from: orders, to: customers, from_columns: [buyer_id], to_columns: [customer_id], cardinality: ManyToOne}
+  - {name: parent_order, from: orders, to: orders, from_columns: [parent_id], to_columns: [order_id]}
+metrics:
+  - {name: order_count, display_name: Order Count, extended_metadata: {desired_direction: neutral, group_labels: []}, expression: {sql: "COUNT(orders.order_id)", nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(orders.order_id)"}]}}
+`;
+         const prodAmt = `{sql: p_amount, nonportable_dialects: [{dialect: BIGQUERY, expression: p_amt_bq}, {dialect: ANSI_SQL, expression: p_amount}]}`;
+         const prodCust = `{name: customers, source: ${TABLE('customers_prod')}, fields: [{name: customer_id, expression: ${both('pc_id', 'pc_id')}}, {name: latest_order_id, expression: ${both('pc_oid', 'pc_oid')}}]}`;
+         const prodFields = `[{name: order_id, expression: ${both('p_id', 'p_id')}}, {name: buyer_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: p_cust_id}]}}, {name: parent_id, expression: ${both('p_parent_id', 'p_parent_id')}}, {name: amount, expression: ${prodAmt}}]`;
+         const V03_PROD = `name: prod\nentities:\n  - ${prodCust}\n  - {name: orders, source: ${TABLE('orders_prod')}, primary_key: [order_id], fields: ${prodFields}}\nrelationships:\n  - {name: orders_to_customer, from_columns: [buyer_id], to_columns: [customer_id]}\nmetrics_exclude: [orders.total_amount]\n`;
+         const gOv = new Map([['retail/entities/orders/metrics/total_amount', {content: 'Total order revenue.\n'}]]);
+         const g = await roundTrip(`version: "0.3.0.dev0/google"\nname: retail\n${body('entities')}`, {prod: V03_PROD}, gOv);
+         expect([g.pulled.warnings, g.pulled.overviews]).toEqual([[], gOv]);
+         expect(g.pulled.models[0].entities[1].metrics?.map(m => m.name)).toEqual(['total_amount']);
+         expect(g.pulled.models[0].profiles?.[0].metricsExclude).toEqual(['orders.total_amount']);
+         expect(g.pulled.models[0].relationships.map(r => [r.name, r.cardinality])).toEqual([
+           ['customer_latest_order', 'OneToOne'],
+           ['customer_orders', 'OneToMany'],
+           ['orders_to_customer', 'ManyToOne'],
+           ['parent_order', undefined],
+         ]);
+         expect(g.pulled.models[0].entities[1].fields[3].displayName).toBe('Sales Amount');
+         expect(g.pulled.models[0].entities[1].fields[3].extendedMetadata).toEqual({
+           defaultAggregation: 'sum', defaultTimeGranularity: 'month',
+           groupLabels: ['Revenue', ''], hidden: true,
+         });
+         expect(g.pulled.models[0].entities[1].metrics![0].displayName).toBe('Total Amount');
+         expect(g.pulled.models[0].entities[1].metrics![0].extendedMetadata).toEqual({
+           desiredDirection: 'higher_is_better', groupLabels: ['Revenue'], hidden: false,
+         });
+         expect(g.pulled.models[0].metrics[0].displayName).toBe('Order Count');
+         expect(g.pulled.models[0].metrics[0].extendedMetadata).toEqual({
+           desiredDirection: 'neutral', groupLabels: [],
+         });
+
+         const vOv = new Map([['retail_v/entities/orders/metrics/total_amount', {content: 'Vanilla metric.\n'}]]);
+         const V03_VANILLA = `version: "0.3.0.dev0"\nname: retail_v\nnonportable_extensions:\n  - vendor_name: GOOGLE\n    data:\n      profiles:\n        - name: prod\n          entities: [${prodCust}, {name: orders, source: ${TABLE('orders_prod')}, fields: ${prodFields}}]\n          relationships: [{name: orders_to_customer, from_columns: [buyer_id], to_columns: [customer_id]}]\n          metrics_exclude: [orders.total_amount]\n${body('datasets')}`;
+         mock.restore();
+         const v = await roundTrip(V03_VANILLA, {}, vOv);
+         expect([v.pulled.warnings, v.pulled.overviews]).toEqual([[], vOv]);
+       }));
+
+  test('a third-party table\'s entry name pulls back exactly as written, and ' +
+           'pushed again gives what its push gave',
        async () => {
-         const entries = pushed().filter(e => !isCopy(e));
-         stubClient(entries, entries);
-
-         const cat = new CatalogClient({} as any);
-         const {models} =
-             await pullKnowledgeCatalog(cat, {...OPTS, v2Aspects: true});
-
-         expect(models.map(m => m.name)).toEqual(['sales']);
-       });
-
-  test('the rebuilt model\'s warnings are left out when the copies are used',
-       async () => {
-         // The reader warns that it made up a deployment name.
-         const targeted: SemanticModel = {
-           ...SALES,
-           customExtensions: [{
-             vendorName: 'GOOGLE',
-             data: JSON.stringify({
-               deploymentTargets: [
-                 '//bigquery.googleapis.com/projects/demo/datasets/d/propertyGraphs/g',
-               ],
-             }),
-           }],
-         };
-         const entries =
-             generateCatalogResources(
-                 targeted, {...OPTS, sourceFiles: [MODEL_FILE]})
-                 .entries;
-         stubClient(entries, entries);
-
-         const cat = new CatalogClient({} as any);
-         const {rawFiles, warnings} = await pullKnowledgeCatalog(cat, OPTS);
-
-         expect(rawFiles).toEqual([MODEL_FILE]);
-         expect(warnings).toEqual([]);
-       });
-
-  test('copies without the model file are not used, and the model is rebuilt',
-       async () => {
-         const entries = generateCatalogResources(SALES, {
-                           ...OPTS,
-                           emitExpressions: true,
-                           sourceFiles: [
-                             {fileName: 'shop.yaml', content: 'x'},
-                             PROFILE_FILE,
-                           ],
-                         }).entries;
-         stubClient(entries, entries);
-
-         const cat = new CatalogClient({} as any);
-         const {models, rawFiles, warnings} =
-             await pullKnowledgeCatalog(cat, OPTS);
-
-         expect(rawFiles).toEqual([]);
-         expect(models[0]).toEqual(SALES);
-         expect(warnings).toEqual([
-           'the stored copies of model \'sales\' hold no \'sales.yaml\', so ' +
-               'the model file is rebuilt from the catalog\'s aspects and may ' +
-               'differ from what was pushed',
+         const entry = (t: string) =>
+             `projects/p/locations/us/entryGroups/sf/entries/acme.public.${t}`;
+         const {entries} = await roundTrip(
+             SHOP.replace(TABLE('orders'), entry('orders')),
+             {ops: PROFILES.ops.replace(TABLE('orders_ops'), entry('orders_ops'))});
+         const stored = entries.find(e => e.name.endsWith('/shop/entities/orders'))!
+                            .aspects![KEY('semantic-entity')].data!;
+         expect([stored.source, stored.profiles[0].source]).toEqual([
+           {resource: entry('orders')}, {resource: entry('orders_ops')},
          ]);
        });
 
-  test('copies from one push come back with its id', async () => {
-    const entries = generateCatalogResources(SALES, {
-                      ...OPTS,
-                      sourceFiles: [
-                        {...MODEL_FILE, pushId: 'push-2'},
-                        {...PROFILE_FILE, pushId: 'push-2'},
-                      ],
-                    }).entries;
-    stubClient(entries, entries);
+  test('each entry is read with the aspects of its type, and no link is read',
+       async () => {
+         const opts = {...OPTS, systemTypeProject: 'types'};
+         const {entries} = generateCatalogResources(loaded(), opts);
+         // The aspect types read for the model, an entity, a metric and a
+         // relationship, each named by its id in the type project. Pull
+         // requests semantic-extended-metadata only when
+         // KCMD_OSSIE_0_3_KC_METADATA=1, and refuses stored cardinality when
+         // KCMD_OSSIE_0_3_KC_METADATA is off.
+         const prefix = 'projects/types/locations/global/aspectTypes/';
+         const OBJECT = ['guidelines', 'semantic-extensions', 'overview'];
+         const ids = [
+           'shop', 'shop/entities/orders', 'shop/metrics/revenue',
+           'shop/relationships/customer_orders',
+         ];
+         for (const flag of [undefined, '0'] as const) {
+           mock.restore();
+           const {lookup: lookupOff, lookupLinks} = stubClient(entries, entries);
+           await withOssie03KcMetadata(flag, () => pullKnowledgeCatalog(cat, OPTS));
+           const readOff = new Map<string, string[]>(lookupOff.mock.calls.map(
+               (c: any[]) => [entryIdOf(c[2]), c[3]?.aspects ?? []]));
+           expect(ids.map(id => readOff.get(id)?.map(t => t.replace(prefix, '')))).toEqual([
+             ['semantic-model', ...OBJECT],
+             ['semantic-entity', 'schema', 'sql-expressions', ...OBJECT],
+             ['semantic-metric', 'sql-expressions', ...OBJECT],
+             ['semantic-relationship', ...OBJECT],
+           ]);
+           expect(lookupLinks).not.toHaveBeenCalled();
+         }
 
-    const cat = new CatalogClient({} as any);
-    const {rawFiles} = await pullKnowledgeCatalog(cat, OPTS);
+         mock.restore();
+         const withCard = structuredClone(entries);
+         withCard.find(e => entryIdOf(e.name) === 'shop/relationships/customer_orders')!
+             .aspects!['types.global.semantic-relationship'].data!.cardinality = 'ONE_TO_MANY';
+         stubClient(withCard, withCard);
+         await expect(withOssie03KcMetadata(undefined, () => pullKnowledgeCatalog(cat, OPTS)))
+             .rejects.toThrow("relationship 'customer_orders': stored 'cardinality' (ONE_TO_MANY) is not supported by this kcmd yet");
 
-    expect(rawFiles).toEqual([
-      {...PROFILE_FILE, pushId: 'push-2'},
-      {...MODEL_FILE, pushId: 'push-2'},
-    ]);
-  });
+         mock.restore();
+         const {lookup: lookup03} = stubClient(entries, entries);
+         await withOssie03KcMetadata('1', () => pullKnowledgeCatalog(cat, OPTS));
+         const read03 = new Map<string, string[]>(lookup03.mock.calls.map(
+             (c: any[]) => [entryIdOf(c[2]), c[3]?.aspects ?? []]));
+         expect(ids.map(id => read03.get(id)?.map(t => t.replace(prefix, '')))).toEqual([
+           ['semantic-model', ...OBJECT],
+           ['semantic-entity', 'schema', 'sql-expressions', ...OBJECT, 'semantic-extended-metadata'],
+           ['semantic-metric', 'sql-expressions', ...OBJECT, 'semantic-extended-metadata'],
+           ['semantic-relationship', ...OBJECT],
+         ]);
+       });
 
-  // Copies stored before push ids carry none, and are used as they are.
-  test('copies of which none carries a push id are used', async () => {
-    const entries = withCopies();
-    stubClient(entries, entries);
+  test(
+      'an entity with more than 100 aspects, and more than 100 of one type, ' +
+          'is read whole, one read at a time',
+      async () => {
+        // The entity and f0 to f159 carry instructions. Fields f0 to f39 also
+        // carry an example and a third-party block, so the entry holds 161
+        // guidelines aspects and 40 of each other type. The 300-character
+        // names of f100 to f150 make a read by path reach the URL limit
+        // before 99 paths, and f98's length makes that read exactly 16,384
+        // bytes. Those 300-character field names exceed kcmd's 128-character
+        // 0.3.0 loader limit (names.ts:66) and simulate catalog-stored schema
+        // fields from an external writer so pathBatches exercises the
+        // 16,384-byte URL split.
+        const model: SemanticModel = {
+          name: 'wide',
+          version: '0.3.0.dev0/google',
+          entities: [{
+            name: 'events',
+            dataSource: '',
+            keys: [],
+            aiContext: {instructions: 'One row per event.'},
+            fields: Array.from({length: 160}, (_, i) => i < 40 ? {
+              name: `f${i}`,
+              aiContext: {instructions: 'Say it.', examples: ['An example']},
+              customExtensions: [{vendorName: 'DBT', data: {}}],
+            } : {
+              name: i === 98 ? 'f98'.padEnd(14, 'x') :
+                  i < 100 || i > 150 ? `f${i}` : `f${i}`.padEnd(300, 'x'),
+              aiContext: {instructions: 'Say it.'},
+            }),
+          }],
+          relationships: [],
+          metrics: [],
+        };
+        const {entries} = generateCatalogResources(model, OPTS);
+        const {lookup} = stubClient(entries, entries);
+        // The per-type reads run one at a time.
+        const serve = lookup.getMockImplementation();
+        let inFlight = 0, peak = 0;
+        lookup.mockImplementation(async (...args: any[]) => {
+          const one = args[3]?.aspects?.length === 1;
+          if (one) peak = Math.max(peak, ++inFlight);
+          const res = await serve(...args);
+          if (one) inFlight--;
+          return res;
+        });
+        expect((await pullKnowledgeCatalog(cat, OPTS)).models).toEqual([model]);
+        expect(peak).toBe(1);
+        expect(maxUrl).toBe(16_384);
+      });
 
-    const cat = new CatalogClient({} as any);
-    const {rawFiles} = await pullKnowledgeCatalog(cat, OPTS);
+  // The entity's 100 guidelines aspects make pull read it by type, and then
+  // read its guidelines by path.
+  test.each([
+    ['by type', (read: any) => read.aspects?.length === 1 && !read.paths],
+    ['by path', (read: any) => !!read.paths],
+  ])('a failed read %s of an entity with 100 aspects of one type aborts the pull',
+     async (_, fails) => {
+       const model: SemanticModel = {
+         name: 'wide',
+         version: '0.3.0.dev0/google',
+         entities: [{
+           name: 'events',
+           dataSource: '',
+           keys: [],
+           fields: Array.from(
+               {length: 100},
+               (_, i) =>
+                   ({name: `f${i}`, aiContext: {instructions: 'Say it.'}})),
+         }],
+         relationships: [],
+         metrics: [],
+       };
+       const {entries} = generateCatalogResources(model, OPTS);
+       const {lookup} = stubClient(entries, entries);
+       const serve = lookup.getMockImplementation();
+       lookup.mockImplementation(
+           async (...args: any[]) =>
+               fails(args[3]) ? err(500, 'boom') : serve(...args));
+       const entity =
+           entries.find(e => e.entryType.endsWith('/semantic-entity'))!;
 
-    expect(rawFiles).toEqual([PROFILE_FILE, MODEL_FILE]);
-  });
-
-  // A push that stopped partway leaves some copies from it beside copies
-  // from the push before.
-  for (const [label, profileId] of [
-         ['differ', 'push-1'],
-         ['are on only some copies', undefined],
-       ] as const) {
-    test(`copies whose push ids ${label} abort the pull`, async () => {
-      const entries = generateCatalogResources(SALES, {
-                        ...OPTS,
-                        sourceFiles: [
-                          {...MODEL_FILE, pushId: 'push-2'},
-                          {...PROFILE_FILE, pushId: profileId},
-                        ],
-                      }).entries;
-      stubClient(entries, entries);
-
-      const cat = new CatalogClient({} as any);
-      await expect(pullKnowledgeCatalog(cat, OPTS))
-          .rejects.toThrow(
-              'the last push of model \'sales\' did not finish: its file ' +
-              'copies in the catalog come from different pushes, so pull ' +
-              'writes nothing. Push again, then pull.');
-    });
-  }
-
-  // Every copy that push wrote landed.
-  test('a set of as many copies as the push stored is used', async () => {
-    const stamped = {pushId: 'push-2', pushFileCount: 2};
-    const entries = generateCatalogResources(SALES, {
-                      ...OPTS,
-                      sourceFiles: [
-                        {...MODEL_FILE, ...stamped},
-                        {...PROFILE_FILE, ...stamped},
-                      ],
-                    }).entries;
-    stubClient(entries, entries);
-
-    const cat = new CatalogClient({} as any);
-    const {rawFiles} = await pullKnowledgeCatalog(cat, OPTS);
-
-    expect(rawFiles).toEqual([
-      {...PROFILE_FILE, ...stamped},
-      {...MODEL_FILE, ...stamped},
-    ]);
-  });
-
-  // A push that stopped before its last copy landed leaves a set whose ids
-  // agree.
-  test('fewer copies than the push stored abort the pull', async () => {
-    const entries = generateCatalogResources(SALES, {
-                      ...OPTS,
-                      sourceFiles: [
-                        {...MODEL_FILE, pushId: 'push-2', pushFileCount: 2},
-                      ],
-                    }).entries;
-    stubClient(entries, entries);
-
-    const cat = new CatalogClient({} as any);
-    await expect(pullKnowledgeCatalog(cat, OPTS))
-        .rejects.toThrow(
-            'the last push of model \'sales\' did not finish: the catalog ' +
-            'holds 1 of its 2 file copies, so pull writes nothing. Push ' +
-            'again, then pull.');
-  });
-
-  // More copies than the push stored, which only another writer leaves,
-  // abort the pull too.
-  test('more copies than the push stored abort the pull', async () => {
-    const entries = generateCatalogResources(SALES, {
-                      ...OPTS,
-                      sourceFiles: [
-                        {...MODEL_FILE, pushId: 'push-2', pushFileCount: 1},
-                        {...PROFILE_FILE, pushId: 'push-2', pushFileCount: 1},
-                      ],
-                    }).entries;
-    stubClient(entries, entries);
-
-    const cat = new CatalogClient({} as any);
-    await expect(pullKnowledgeCatalog(cat, OPTS))
-        .rejects.toThrow(
-            'the catalog holds 2 file copies, but the push stored 1, so pull ' +
-            'writes nothing.');
-  });
-
-  // A copy with no content is skipped, so the set comes up short; the error
-  // names the skipped copy.
-  test('a skipped copy is named in the refusal', async () => {
-    const entries = generateCatalogResources(SALES, {
-                      ...OPTS,
-                      sourceFiles: [
-                        {...MODEL_FILE, pushId: 'push-2', pushFileCount: 2},
-                        {...PROFILE_FILE, pushId: 'push-2', pushFileCount: 2},
-                      ],
-                    }).entries;
-    for (const e of entries.filter(isCopy)) {
-      for (const a of Object.values(e.aspects ?? {})) {
-        if ((a as any).data?.fileName === PROFILE_FILE.fileName) {
-          delete (a as any).data.content;
-        }
-      }
-    }
-    stubClient(entries, entries);
-
-    const cat = new CatalogClient({} as any);
-    await expect(pullKnowledgeCatalog(cat, OPTS))
-        .rejects.toThrow(/holds 1 of its 2 file copies.*holds no file name or no content; it is skipped/);
-  });
-
-  // Another model's copy, left behind by a push that failed while deleting
-  // it, is not one of this model's.
-  test('a copy under another model\'s prefix is ignored', async () => {
-    const entries = generateCatalogResources(SALES, {
-                      ...OPTS,
-                      sourceFiles: [{...MODEL_FILE, pushId: 'push-2'}],
-                    }).entries;
-    const stray = generateCatalogResources({...SALES, name: 'old'}, {
-                    ...OPTS,
-                    sourceFiles: [
-                      {fileName: 'old.yaml', content: 'x', pushId: 'push-1'},
-                    ],
-                  }).entries.filter(isCopy);
-    stubClient([...entries, ...stray], [...entries, ...stray]);
-
-    const cat = new CatalogClient({} as any);
-    const {rawFiles} = await pullKnowledgeCatalog(cat, OPTS);
-
-    expect(rawFiles).toEqual([{...MODEL_FILE, pushId: 'push-2'}]);
-  });
-
-  test('a copy with no content is skipped with a warning', async () => {
-    const entries = withCopies();
-    const profile = entries.find(
-        e => isCopy(e) && e.name.endsWith('sales.profile.prod.yaml'))!;
-    for (const aspect of Object.values(profile.aspects!)) {
-      delete aspect.data!.content;
-    }
-    stubClient(entries, entries);
-
-    const cat = new CatalogClient({} as any);
-    const {rawFiles, warnings} = await pullKnowledgeCatalog(cat, OPTS);
-
-    expect(rawFiles).toEqual([MODEL_FILE]);
-    expect(warnings).toEqual([
-      'file copy \'sales.files.sales.profile.prod.yaml\' holds no file name ' +
-          'or no content; it is skipped',
-    ]);
-  });
+       await expect(pullKnowledgeCatalog(cat, OPTS))
+           .rejects.toThrow(new Error(`failed to fetch entry '${
+               entity.name}' (status 500); pull aborted`));
+     });
 });

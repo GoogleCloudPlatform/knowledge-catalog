@@ -1,0 +1,108 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: TimescaleDB.
+#
+# A recipe tells the extractor how to reach TimescaleDB and what to extract.
+# Copy this file, adjust the values marked CHANGE, and pass the copy to the
+# connector with --recipe.
+#
+# The host, user name, and password come from the environment variables
+# TIMESCALEDB_HOST, TIMESCALEDB_USERNAME, and TIMESCALEDB_PASSWORD. Never write
+# a password into this file. If one of the variables is not set, the run stops
+# before it connects.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: timescaledb
+  config:
+    # CHANGE. Host and port of the PostgreSQL server that runs TimescaleDB.
+    # PostgreSQL listens on port 5432 by default.
+    host_port: "${TIMESCALEDB_HOST}:5432"
+    username: "${TIMESCALEDB_USERNAME}"
+    password: "${TIMESCALEDB_PASSWORD}"
+    # CHANGE. Enables verified TLS by default. Point `sslrootcert` to your
+    # server's CA certificate. Remove the `options` block only for local
+    # testing without TLS.
+    options:
+      connect_args:
+        sslmode: verify-full
+        sslrootcert: /path/to/ca.crt
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names the TimescaleDB server. It is part of every
+    # entry ID (instance/telemetry-prod/...), so choose it once and keep it.
+    # It must match ^[a-z0-9][a-z0-9_-]{0,62}$ and is never the host name.
+    platform_instance: telemetry-prod
+    # Part of the extractor's identifiers during the extraction only. Nothing
+    # of it is recorded in Knowledge Catalog.
+    env: PROD
+
+    # ---- What to extract -----------------------------------------------------
+    # CHANGE. The one database to extract. Keep this setting: the connector
+    # stops a run that reads more than one database, because the extractor
+    # then can take hypertables and continuous aggregates for plain tables
+    # and views. Use one recipe and one entry group for each database.
+    database: metrics
+    schema_pattern:
+      # The schemas of TimescaleDB and of PostgreSQL themselves. The connector
+      # leaves them out in any case; with these lines the extractor does not
+      # read them either. To leave out a schema of your own, add a line.
+      # CAUTION: the import deletes the entries of a schema that was imported
+      # before and is filtered out now.
+      deny:
+        - "^information_schema$"
+        - "^_timescaledb_.*$"
+        - "^timescaledb_information$"
+        - "^timescaledb_experimental$"
+        - "^toolkit_experimental$"
+    table_pattern:
+      # Regular expressions on DATABASE.SCHEMA.TABLE, for example
+      # ["^metrics\\.public\\.tmp_.*$"]. The same caution applies.
+      deny: []
+    view_pattern:
+      # Regular expressions on DATABASE.SCHEMA.VIEW. The same caution applies.
+      deny: []
+    include_tables: true
+    include_views: true
+
+    # ---- What the connector does not import ---------------------------------
+    # Must stay false. The connector imports no lineage; with it on, the
+    # extractor also writes the SQL of every view as a query.
+    include_view_lineage: false
+    # Must stay false. The extractor writes stored procedures by default, as
+    # objects that the connector does not import.
+    include_stored_procedures: false
+    # Must stay false. The connector does not import the background jobs of
+    # TimescaleDB.
+    include_background_jobs: false
+    # Must stay false. The connector marks a hypertable and a continuous
+    # aggregate by the native type of its entry, not by a tag.
+    tag_hypertables: false
+    tag_continuous_aggregates: false
+    # Must stay false. The connector imports no usage statistics.
+    include_usage_statistics: false
+    profiling:
+      # Must stay false. Profiling reads the rows of every table.
+      enabled: false
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-timescaledb-telemetry-prod

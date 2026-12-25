@@ -1,7 +1,7 @@
 # Codelab: one semantic ontology, one data journey
 
 A self-contained walkthrough. You author a semantic model, govern it in Knowledge
-Catalog, and bind it to physical stores — BigQuery and Spanner — to query it in
+Catalog, and bind it to physical stores (BigQuery and Spanner) to query it in
 each. The model is defined once and every store reads from that single
 definition. The expected output is shown after each command so you can check as
 you go.
@@ -45,7 +45,7 @@ kcmd init --semantic-model $PROJECT.$LOCATION.$DATASET
 # -> scope: semantic-model.$PROJECT.$LOCATION.$DATASET
 ```
 
-Author the model in two parts — this is what lets one model serve many stores:
+Author the model in two parts, which is what lets one model serve many stores:
 
 - The **logical model** (this step) declares the business: three entities
   (`orders`, `customer`, `lineitem`), the relationships between them, and one
@@ -61,43 +61,42 @@ relationships between them, and the metric:
 
 ```bash
 cat > catalog/EntryGroups/$DATASET/sales.yaml <<'YAML'
-version: "0.2.0.dev0/google"
-semantic_model:
-  - name: sales
-    description: Orders, line items, and customers for the codelab
-    entities:
-      - name: orders
-        primary_key: [order_id]
-        fields:
-          - { name: order_id,    datatype: Integer }
-          - { name: customer_id, datatype: Integer }
-          - { name: net_amount,  datatype: Decimal }
-      - name: customer
-        primary_key: [customer_id]
-        fields:
-          - { name: customer_id, datatype: Integer }
-          - { name: name,        datatype: String }
-      - name: lineitem
-        primary_key: [line_id]
-        fields:
-          - { name: line_id,  datatype: Integer }
-          - { name: order_id, datatype: Integer }
-    relationships:
-      - name: placed_by
-        from: orders
-        to: customer
-        from_columns: [customer_id]
-        to_columns: [customer_id]
-      - name: part_of
-        from: lineitem
-        to: orders
-        from_columns: [order_id]
-        to_columns: [order_id]
-    metrics:
-      - name: revenue
-        datatype: Decimal
-        expression:
-          dialects: [{ dialect: BIGQUERY, expression: SUM(orders.net_amount) }]
+version: "0.3.0.dev0/google"
+name: sales
+description: Orders, line items, and customers for the codelab
+entities:
+  - name: orders
+    primary_key: [order_id]
+    fields:
+      - { name: order_id,    datatype: Integer }
+      - { name: customer_id, datatype: Integer }
+      - { name: net_amount,  datatype: Decimal }
+  - name: customer
+    primary_key: [customer_id]
+    fields:
+      - { name: customer_id, datatype: Integer }
+      - { name: name,        datatype: String }
+  - name: lineitem
+    primary_key: [line_id]
+    fields:
+      - { name: line_id,  datatype: Integer }
+      - { name: order_id, datatype: Integer }
+relationships:
+  - name: placed_by
+    from: orders
+    to: customer
+    from_columns: [customer_id]
+    to_columns: [customer_id]
+  - name: part_of
+    from: lineitem
+    to: orders
+    from_columns: [order_id]
+    to_columns: [order_id]
+metrics:
+  - name: revenue
+    datatype: Decimal
+    expression:
+      nonportable_dialects: [{ dialect: BIGQUERY, expression: SUM(orders.net_amount) }]
 YAML
 ```
 
@@ -129,9 +128,9 @@ You can also start from an existing OWL ontology instead of hand-authoring this
 YAML. `kcmd owl import` converts an ontology (`.ttl`) into a semantic model:
 
 - an OWL **class** becomes an **entity**;
-- a **datatype property** — a class attribute typed by an `xsd:` datatype such
-  as `xsd:integer` — becomes a **field**;
-- an **object property** — one whose values are another class — becomes a
+- a **datatype property** (a class attribute typed by an `xsd:` datatype such
+  as `xsd:integer`) becomes a **field**;
+- an **object property** (one whose values are another class) becomes a
   **relationship**.
 
 Here is the same `sales` domain written as an ontology. An ontology is an RDF
@@ -232,75 +231,74 @@ ex:part_of a owl:ObjectProperty ;
     rdfs:range ex:orders .
 TTL
 
-kcmd owl import /tmp/sales.ttl --out /tmp/sales_osi.yaml --compact
+kcmd owl import /tmp/sales.ttl --out /tmp/sales_ossie.yaml --compact
 ```
 
 ```
 converted 3 classes, 2 object properties, 5 datatype properties
-wrote /tmp/sales_osi.yaml
+wrote /tmp/sales_ossie.yaml
 ```
 
 Look at what it produced:
 
 ```bash
-cat /tmp/sales_osi.yaml
+cat /tmp/sales_ossie.yaml
 ```
 
 ```yaml
-version: 0.2.0.dev0/google
-semantic_model:
-  - name: sales
-    description: Imported from OWL ontology http://example.com/sales#
-    entities:
-      - name: orders
-        primary_key: [order_id]
-        description: A customer order
-        fields:
-          - {name: order_id, datatype: Integer}
-          - {name: customer_id, datatype: Integer}
-          - {name: net_amount, datatype: Decimal}
-      - name: customer
-        primary_key: [customer_id]
-        description: A customer who places orders
-        fields:
-          - {name: customer_id, datatype: Integer}
-          - {name: name, datatype: String}
-      - name: lineitem
-        primary_key: [line_id]
-        description: A line on an order
-        fields:
-          - {name: line_id, datatype: Integer}
-          - {name: order_id, datatype: Integer}
-    relationships:
-      - {name: placed_by, from: orders, to: customer}
-      - {name: part_of, from: lineitem, to: orders}
+version: 0.3.0.dev0/google
+name: sales
+description: Imported from OWL ontology http://example.com/sales#
+entities:
+  - name: orders
+    primary_key: [order_id]
+    description: A customer order
+    fields:
+      - {name: order_id, datatype: Integer}
+      - {name: customer_id, datatype: Integer}
+      - {name: net_amount, datatype: Decimal}
+  - name: customer
+    primary_key: [customer_id]
+    description: A customer who places orders
+    fields:
+      - {name: customer_id, datatype: Integer}
+      - {name: name, datatype: String}
+  - name: lineitem
+    primary_key: [line_id]
+    description: A line on an order
+    fields:
+      - {name: line_id, datatype: Integer}
+      - {name: order_id, datatype: Integer}
+relationships:
+  - {name: placed_by, from: orders, to: customer}
+  - {name: part_of, from: lineitem, to: orders}
 ```
 
 This is the hand-authored `sales` model above, reproduced from the ontology: the
 same three entities, the same fields and datatypes, the same primary keys, and
-the same two relationships. (The importer emits the extended profile — `entities:`
-under `version: 0.2.0.dev0/google` — the same spelling this codelab's hand-authored
+the same two relationships. (The importer emits the extended profile, `entities:`
+under `version: 0.3.0.dev0/google`, the same spelling this codelab's hand-authored
 model uses.)
 
-Two things from the hand-authored model are missing, and both are inherent —
-an ontology has no way to state either:
+Two things from the hand-authored model are missing, and both are inherent
+because an ontology has no way to state either:
 
-- **The `revenue` metric.** OWL describes structure — classes, properties,
-  relationships — not aggregations, so the importer emits no metrics. Add the
+- **The `revenue` metric.** OWL describes structure (classes, properties,
+  relationships), not aggregations, so the importer emits no metrics. Add the
   metric to the model by hand.
-- **The relationship join columns.** An object property states a direction
-  (`orders` → `customer`), not which foreign-key column joins to which key, so
-  each edge arrives as a pure logical edge — `from`/`to` only. Add the
-  `from_columns`/`to_columns` to each relationship by hand, as in the
-  hand-authored model above.
+- **The relationship join fields.** An object property states a direction
+  (`orders` → `customer`), not which foreign-key field joins to which key field,
+  so each edge arrives as a pure logical edge (`from`/`to` only). Add
+  `from_columns`/`to_columns` (naming fields) to each relationship by hand, as
+  in the hand-authored model above.
 
 Both gaps are logical facts you fill in on the model itself. The *physical*
-facts — the table each entity reads, the column each field maps to — stay out of
+facts (the table each entity reads, the column each field maps to) stay out of
 the logical model entirely; a [binding profile](profiles.md) supplies them at
 deploy time (step 3), which is why neither model carries a `source`. `kcmd push`
-publishes the logical model to Knowledge Catalog as-is. For the full
-OWL mapping — class hierarchies, unique keys, and the constructs carried as
-custom extensions — see [Importing an OWL ontology](owl-import.md).
+publishes the logical model to Knowledge Catalog as-is. For the full OWL
+mapping, including class hierarchies, unique keys, and dropped constructs, see
+[Importing an OWL ontology](owl-import.md).
 
 The rest of this codelab uses the hand-authored `sales` model above.
 
@@ -323,23 +321,29 @@ kcmd push --validate-only --print
 A bare `kcmd push` governs the logical model in Knowledge Catalog.
 
 ```
-Validating semantic model for Knowledge Catalog...
+Warning: model 'sales' (sales) is non-executable: the model file leaves entities 'orders', 'customer' and 'lineitem' without a source, and the model declares no named profile. It cannot be queried until it is bound.
 -- Knowledge Catalog --
 Knowledge Catalog plan for 'sales' (destination $PROJECT.$LOCATION.$DATASET):
-  6 entries:
+  7 entries:
     - sales (semantic-model)
-    - sales.entities.orders (semantic-entity)
-    - sales.entities.customer (semantic-entity)
-    - sales.entities.lineitem (semantic-entity)
-    - sales.metrics.revenue (semantic-metric)
-    - sales.files.sales.yaml (semantic-model-file)
-  2 schema-join links:
-    - sales-placed-by
-    - sales-part-of
+    - sales/entities/orders (semantic-entity)
+    - sales/entities/customer (semantic-entity)
+    - sales/entities/lineitem (semantic-entity)
+    - sales/metrics/revenue (semantic-metric)
+    - sales/relationships/placed_by (semantic-relationship)
+    - sales/relationships/part_of (semantic-relationship)
+  2 semantic-link links:
+    - semantic-link-84d72a11c92a147ed5b9da0ef53b0df4
+    - semantic-link-7b644e32ffeac8c6cc1d356ad5ea0259
+  4 reference links:
+    - semantic-relationship-7d24245079e3654a7a01f88f89d599a9
+    - semantic-relationship-8b1580c28bf379222a66c99e4f949db3
+    - semantic-relationship-20cf37614aebbd9cd0c20679aa32c521
+    - semantic-relationship-eef083eacf64d6c0d67b21602b42346d
 Validation complete; no changes applied.
 ```
 
-### Write the entries (available later)
+### Write the entries
 
 Then drop `--validate-only` to perform the write:
 
@@ -348,20 +352,22 @@ kcmd push
 ```
 
 ```
+Warning: model 'sales' (sales) is non-executable: the model file leaves entities 'orders', 'customer' and 'lineitem' without a source, and the model declares no named profile. It cannot be queried until it is bound.
 Pushing semantic model (Knowledge Catalog)...
-Wrote 6 new and 0 updated Knowledge Catalog entries; linked 2 relationships.
+Wrote 7 new and 0 updated Knowledge Catalog entries; wrote 6 entry links.
 ```
 
-Each entity, the metric,
-and the model itself are now governed entries, joined by a schema-join link —
+Each entity, relationship and metric, and the model itself, are now governed
+entries, joined by `semantic-link` and `reference` links. They are
 discoverable, access-controlled, and the single definition the rest of your work
-reads from. `kcmd pull` returns the model YAML push stored with these entries,
-confirming the round-trip. Physical bindings can be governed here too, alongside
-the logical model.
+reads from. `kcmd pull` reads these entries back, confirming the round trip;
+while the catalog holds what your file says, it leaves the file as it is.
+Physical bindings can be governed here too, alongside the logical model.
 
 > This write needs the `semantic-model` / `semantic-entity` / `semantic-metric`
 > entry types and write access to the entry group. See
-> [Permissions](reference.md#permissions).
+> [Permissions](reference.md#permissions). Every later push writes these entries
+> too.
 
 ---
 
@@ -376,78 +382,81 @@ to build the graph.
 ### Write the binding profile
 
 Write the **analytical** binding: the BigQuery table each entity reads, the
-column each field maps to, and the BigQuery graph to deploy to. The
-`deployment_target` key names that graph. A binding lives beside the model in
-`sales.profiles/`:
+column each field maps to, and the BigQuery graph deployment in `sales.yaml`. A
+sibling binding file lives beside the model at `sales.profile.analytical.yaml`:
 
 ```bash
-# BigQuery deployment target, named by the profile's deployment_target key.
+# BigQuery deployment target, named in the model's deployments list.
 BQ_DS=projects/$PROJECT/datasets/$DATASET
-TARGET=//bigquery.googleapis.com/$BQ_DS/propertyGraphs/$GRAPH
+TARGET=bigquery.googleapis.com/$BQ_DS/propertyGraphs/$GRAPH
 
-mkdir -p catalog/EntryGroups/$DATASET/sales.profiles
-cat > catalog/EntryGroups/$DATASET/sales.profiles/analytical.yaml <<YAML
-version: "0.2.0.dev0/google"
-semantic_model:
-  - name: sales
-    deployment_target: $TARGET
-    entities:
-      - name: orders
-        source: $PROJECT.$DATASET.orders
-        primary_key: [o_orderkey]
-        fields:
-          - { name: order_id,    expression: o_orderkey }
-          - { name: customer_id, expression: o_custkey }
-          - { name: net_amount,  expression: net_amount }
-      - name: customer
-        source: $PROJECT.$DATASET.customer
-        primary_key: [c_custkey]
-        fields:
-          - { name: customer_id, expression: c_custkey }
-          - { name: name,        expression: c_name }
-      - name: lineitem
-        source: $PROJECT.$DATASET.lineitem
-        primary_key: [l_linekey]
-        fields:
-          - { name: line_id,  expression: l_linekey }
-          - { name: order_id, expression: l_orderkey }
-    relationships:
-      - { name: placed_by, from_columns: [o_custkey],  to_columns: [c_custkey] }
-      - { name: part_of,   from_columns: [l_orderkey], to_columns: [o_orderkey] }
+cat >> catalog/EntryGroups/$DATASET/sales.yaml <<YAML
+deployments:
+  - name: analytical
+    target: $TARGET
+    profile: analytical
+YAML
+
+cat > catalog/EntryGroups/$DATASET/sales.profile.analytical.yaml <<YAML
+name: analytical
+entities:
+  - name: orders
+    source: bigquery.googleapis.com/$BQ_DS/tables/orders
+    fields:
+      - name: order_id
+        expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: o_orderkey }] }
+      - name: customer_id
+        expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: o_custkey }] }
+      - name: net_amount
+        expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: net_amount }] }
+  - name: customer
+    source: bigquery.googleapis.com/$BQ_DS/tables/customer
+    fields:
+      - name: customer_id
+        expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: c_custkey }] }
+      - name: name
+        expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: c_name }] }
+  - name: lineitem
+    source: bigquery.googleapis.com/$BQ_DS/tables/lineitem
+    fields:
+      - name: line_id
+        expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: l_linekey }] }
+      - name: order_id
+        expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: l_orderkey }] }
 YAML
 ```
 
-The binding carries only bindings, in this store's column names: each entity's
-table and key columns, each field's column, and each relationship's join
-columns. The relationships, the metric and the grain themselves are logical and
-live once in the model. Make it the default so a bare `kcmd push` selects it (the
-rest of this step relies on this):
+The profile file carries only physical bindings, in this store's column names:
+each entity's table and each field's column expression. The primary keys,
+relationships, join fields, and metric are logical and live once in `sales.yaml`
+(the profile inherits them automatically), while `deployments:` pairs the
+`analytical` profile with the BigQuery graph target.
 
-```bash
-echo 'default_profile: analytical' >> catalog.yaml
-```
-
-> **Simple case — one binding, one file.** If a model only ever binds to one
-> store, you do not need a separate profile. Put the `deployment_target`, each
+> **Simple case: one binding, one file.** If a model only ever binds to one
+> store, you do not need a separate profile file. Put `deployments:`, each
 > entity's `source`, and each field's `expression` directly on the model in
-> `sales.yaml` — that is the `default` profile — and run a bare `kcmd push`. An
-> `orders` entity then reads:
+> `sales.yaml` (the inline `default` binding) and run a bare
+> `kcmd push`. An `orders` entity then reads:
 >
 > ```yaml
-> semantic_model:
->   - name: sales
->     deployment_target: //bigquery.googleapis.com/.../propertyGraphs/sales
->     entities:
->       - name: orders
->         source: $PROJECT.$DATASET.orders
->         primary_key: [order_id]
->         fields:
->           - { name: order_id, datatype: Integer, expression: o_orderkey }
->           # ...
+> version: "0.3.0.dev0/google"
+> name: sales
+> deployments:
+>   - name: analytical
+>     target: bigquery.googleapis.com/.../propertyGraphs/sales
+> entities:
+>   - name: orders
+>     source: bigquery.googleapis.com/projects/$PROJECT/datasets/$DATASET/tables/orders
+>     primary_key: [order_id]
+>     fields:
+>       - name: order_id
+>         datatype: Integer
+>         expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: o_orderkey }] }
+>       # ...
 > ```
 >
-> This codelab keeps the binding in a separate profile so one model can back more
-> than one store, each with its own binding.
+> This codelab keeps the binding in a separate profile file so one model can
+> back more than one store, each with its own binding.
 
 ### Inspect the binding profile
 
@@ -461,18 +470,20 @@ kcmd profiles
 
 ```
 Model 'sales' ($DATASET):
-  profile 'analytical' (default)
-    target: //bigquery.googleapis.com/projects/$PROJECT/datasets/$DATASET/propertyGraphs/sales
+  profile 'analytical'
+    target: bigquery.googleapis.com/projects/$PROJECT/datasets/$DATASET/propertyGraphs/sales
     sources:
-      orders -> $PROJECT.$DATASET.orders
-      customer -> $PROJECT.$DATASET.customer
-      lineitem -> $PROJECT.$DATASET.lineitem
+      orders -> bigquery.googleapis.com/projects/$PROJECT/datasets/$DATASET/tables/orders
+      customer -> bigquery.googleapis.com/projects/$PROJECT/datasets/$DATASET/tables/customer
+      lineitem -> bigquery.googleapis.com/projects/$PROJECT/datasets/$DATASET/tables/lineitem
     cannot answer: nothing withheld.
+  profile 'default': warning: model 'sales' (sales) has an unbound 'default' profile: the model file leaves entities 'orders', 'customer' and 'lineitem' without a source. It cannot be queried through 'default'.
 ```
 
 Only the `analytical` profile exists so far, and it binds every field, so it
 withholds nothing: the whole model, including the `revenue` metric, is answerable
-under this binding.
+under this binding. The warning is about the model file's own bindings. Every
+deployment here names a profile, so nothing deploys from them.
 
 ### Create the tables
 
@@ -505,31 +516,32 @@ SELECT * FROM UNNEST([                 -- order 100: 2 lines, 101: 1, 102: 3
 
 > **Why the tables come before the BigQuery push.** Unlike the Knowledge Catalog
 > step, deploying the BigQuery graph validates that every entity's `source` table
-> resolves in BigQuery — even under `--validate-only` — and builds the graph over
+> resolves in BigQuery (even under `--validate-only`) and builds the graph over
 > these tables. So the tables must exist first. (Step 2 needed none of this: it
 > governed the logical model, no tables required.)
 
 ### Deploy the semantic model
 
-Now deploy the bound model to BigQuery. The graph backend comes from the model's
-deployment target — you don't name it on the command line. You already governed
-the model in Knowledge Catalog in step 2, so `--no-kc` deploys just the graph;
-`--print` shows the generated DDL:
+Now deploy the bound model to BigQuery. The graph backend comes from the
+deployment's target in `sales.yaml`; you don't name the backend on the command
+line. Every push publishes the model to Knowledge Catalog and then deploys its
+deployments; `--print` shows the generated DDL:
 
 ```bash
-kcmd push --no-kc --print
+kcmd push --deployment analytical --print
 ```
 
 The generated graph turns each entity into a node table, each relationship into an
 edge, and the metric into a measure. Each property is the model's logical name
-backed by its bound column — `o_orderkey AS order_id` — so every query names
+backed by its bound column (`o_orderkey AS order_id`), so every query names
 `order_id`, never the physical column (your `$PROJECT`/`$DATASET` appear in the
-fully qualified names):
+fully qualified names). Push also prints warnings and the Knowledge Catalog
+plan, which this output leaves out:
 
 ```sql
 Pushing semantic model (BigQuery Graph)...
 -- BigQuery Graph --
--- //bigquery.googleapis.com/projects/$PROJECT/datasets/$DATASET/propertyGraphs/$GRAPH
+-- bigquery.googleapis.com/projects/$PROJECT/datasets/$DATASET/propertyGraphs/$GRAPH
 CREATE OR REPLACE PROPERTY GRAPH `$PROJECT.$DATASET.$GRAPH`
 NODE TABLES (
   `$PROJECT.$DATASET.orders` AS orders
@@ -557,11 +569,13 @@ EDGE TABLES (
   `$PROJECT.$DATASET.orders` AS placed_by
     KEY(o_orderkey)
     SOURCE KEY(o_orderkey) REFERENCES orders(o_orderkey)
-    DESTINATION KEY(o_custkey) REFERENCES customer(c_custkey),
+    DESTINATION KEY(o_custkey) REFERENCES customer(c_custkey)
+    NO PROPERTIES,
   `$PROJECT.$DATASET.lineitem` AS part_of
     KEY(l_linekey)
     SOURCE KEY(l_linekey) REFERENCES lineitem(l_linekey)
     DESTINATION KEY(l_orderkey) REFERENCES orders(o_orderkey)
+    NO PROPERTIES
 );
 
 Deployed 1 BigQuery Graph(s).
@@ -570,7 +584,7 @@ Deployed 1 BigQuery Graph(s).
 ### View the semantic model
 
 The graph is now a resource in your dataset, and the console draws its schema as
-a diagram of node and edge tables — easier to read than the DDL above. Print the
+a diagram of node and edge tables, easier to read than the DDL above. Print the
 BigQuery Studio link to the dataset:
 
 ```bash
@@ -584,9 +598,9 @@ the edges that connect them.
 
 ### Query Semantic Model: Metrics
 
-Now ask the same question — revenue by customer — two ways.
+Now ask the same question (revenue by customer) two ways.
 
-**Before** — hand-written SQL. An analyst who wants revenue "with the line-item
+**Before:** hand-written SQL. An analyst who wants revenue "with the line-item
 detail" writes the obvious join across all three tables:
 
 ```bash
@@ -599,7 +613,7 @@ GROUP BY c.c_name ORDER BY c.c_name'
 ```
 
 The result is **wrong**. Joining in `lineitem` repeats each order's `net_amount`
-once per line, so revenue is inflated by the line count — Acme's `90 + 200` becomes
+once per line, so revenue is inflated by the line count: Acme's `90 + 200` becomes
 `90×2 + 200×1 = 380`, Globex's `40` becomes `40×3 = 120`:
 
 ```
@@ -614,7 +628,7 @@ once per line, so revenue is inflated by the line count — Acme's `90 + 200` be
 Nothing errors. The query succeeds and returns a total that is too large. This is
 the fan-out trap: any consumer that writes its own join can hit it.
 
-**After** — through the model's `revenue` measure. A measure is a *symmetric
+**After:** through the model's `revenue` measure. A measure is a *symmetric
 aggregate*: it sums each order once however the graph is traversed, so the
 fan-out cannot double-count. You read it by flattening the graph with
 `GRAPH_EXPAND` and wrapping the measure in `AGG()`, with columns named
@@ -643,7 +657,18 @@ returns the correct one. `revenue` is now an enforced, queryable concept. The
 join and the formula come from the model rather than from whoever writes the
 query, so the correct answer is the default one.
 
-> **Tips.** Use `--nouse_cache` — `GRAPH_EXPAND` result caches are not
+`GRAPH_EXPAND` reads the graph from one root table, an entity that no
+relationship names as its `to`. Here the root is `lineitem`. The function joins
+every other table to the root with LEFT JOINs, so it reads only the rows that
+some root row reaches. An order with no line items would be left out of
+`revenue`. A customer with no orders would not appear, and a metric that counts
+customers would leave it out. A graph with more than one root needs a
+`start_node`.
+
+When the graph reaches one table by two paths, see
+[Reading metrics with `GRAPH_EXPAND`](reference.md#reading-metrics-with-graph_expand).
+
+> **Tips.** Use `--nouse_cache`, because `GRAPH_EXPAND` result caches are not
 > invalidated by graph edits. To see the exact output column names for a graph:
 > `DECLARE s STRING; CALL BQ.SHOW_GRAPH_EXPAND_SCHEMA("$PROJECT.$DATASET.$GRAPH", s); SELECT s;`
 
@@ -680,11 +705,11 @@ BigQuery takes the fully qualified `$PROJECT.$DATASET.$GRAPH`.
 ## 4. Deploy the same model to Spanner
 
 The same customers and orders usually live in more than one store. Step 3 bound
-and deployed the `analytical` profile — the BigQuery warehouse. An operational
+and deployed the `analytical` profile (the BigQuery warehouse). An operational
 Spanner database holds the same business, but its tables are named differently
 (`Customers`, `Orders`, `LineItems`), its columns are named differently
-(`FullName`, `OrderId`), and it does not carry `net_amount` — a settled figure
-the warehouse computes rather than one the live store keeps.
+(`FullName`, `OrderId`), and it does not carry `net_amount` (a settled figure
+the warehouse computes rather than one the live store keeps).
 
 ### Write the binding profile
 
@@ -692,100 +717,61 @@ Add a **second profile** beside the first. Like the `analytical` one, it changes
 only where each entity reads from and which column each field binds to; it never
 changes what an entity, a relationship, or a metric *means* (for the full
 contract, see [binding profiles](profiles.md)). Write the operational binding
-into the same `sales.profiles/` directory:
+as `sales.profile.operational.yaml` and register the Spanner deployment in
+`sales.yaml`:
 
 ```bash
 export SPANNER_INSTANCE="${SPANNER_INSTANCE:-<your-spanner-instance>}"   # a Spanner ENTERPRISE-edition instance
 export SPANNER_DB="${SPANNER_DB:-<your-googlesql-database>}"
-SPANNER_TARGET=//spanner.googleapis.com/projects/$PROJECT/instances/$SPANNER_INSTANCE/databases/$SPANNER_DB/propertyGraphs/$GRAPH
+SPANNER_DB_NAME=projects/$PROJECT/instances/$SPANNER_INSTANCE/databases/$SPANNER_DB
+SPANNER_TARGET=spanner.googleapis.com/$SPANNER_DB_NAME/graphs/$GRAPH
 
-mkdir -p catalog/EntryGroups/$DATASET/sales.profiles
-cat > catalog/EntryGroups/$DATASET/sales.profiles/operational.yaml <<YAML
-version: "0.2.0.dev0/google"
-semantic_model:
-  - name: sales
-    deployment_target: $SPANNER_TARGET
-    entities:
-      - name: orders
-        source: Orders                       # a bare table in the Spanner database
-        primary_key: [OrderId]
-        fields:
-          - { name: order_id,    expression: OrderId }
-          - { name: customer_id, expression: CustomerId }
-        fields_exclude: [net_amount]         # the operational store has no settled total
-      - name: customer
-        source: Customers
-        primary_key: [CustomerId]
-        fields:
-          - { name: customer_id, expression: CustomerId }
-          - { name: name,        expression: FullName }
-      - name: lineitem
-        source: LineItems
-        primary_key: [LineId]
-        fields:
-          - { name: line_id,  expression: LineId }
-          - { name: order_id, expression: OrderId }
-    relationships:
-      - { name: placed_by, from_columns: [CustomerId], to_columns: [CustomerId] }
-      - { name: part_of,   from_columns: [OrderId],    to_columns: [OrderId] }
-    metrics_exclude: "*"                     # Spanner Graph has no measures
+cat >> catalog/EntryGroups/$DATASET/sales.yaml <<YAML
+  - name: operational
+    target: $SPANNER_TARGET
+    profile: operational
+YAML
+
+cat > catalog/EntryGroups/$DATASET/sales.profile.operational.yaml <<YAML
+name: operational
+entities:
+  - name: orders
+    source: spanner.googleapis.com/$SPANNER_DB_NAME/tables/Orders
+    fields:
+      - name: order_id
+        expression: { nonportable_dialects: [{ dialect: SPANNER, expression: OrderId }] }
+      - name: customer_id
+        expression: { nonportable_dialects: [{ dialect: SPANNER, expression: CustomerId }] }
+    fields_exclude: [net_amount]         # the operational store has no settled total
+  - name: customer
+    source: spanner.googleapis.com/$SPANNER_DB_NAME/tables/Customers
+    fields:
+      - name: customer_id
+        expression: { nonportable_dialects: [{ dialect: SPANNER, expression: CustomerId }] }
+      - name: name
+        expression: { nonportable_dialects: [{ dialect: SPANNER, expression: FullName }] }
+  - name: lineitem
+    source: spanner.googleapis.com/$SPANNER_DB_NAME/tables/LineItems
+    fields:
+      - name: line_id
+        expression: { nonportable_dialects: [{ dialect: SPANNER, expression: LineId }] }
+      - name: order_id
+        expression: { nonportable_dialects: [{ dialect: SPANNER, expression: OrderId }] }
+metrics_exclude: "*"                     # Spanner Graph has no measures
 YAML
 ```
 
-The profile carries only bindings, in Spanner's column names: each entity's
-table and key columns, each field's column, and each relationship's join
-columns. It also excludes the one field the store does not have, and every
-metric. The relationships, the metric, the labels and the grain themselves are
-logical and live once in the model.
-
-### Inspect the binding profiles
-
-The model now has two profiles. `kcmd profiles` lists them both and reports what
-each one can answer:
-
-```bash
-kcmd profiles
-```
-
-```
-Model 'sales' ($DATASET):
-  profile 'analytical' (default)
-    target: //bigquery.googleapis.com/projects/$PROJECT/datasets/$DATASET/propertyGraphs/sales
-    sources:
-      orders -> $PROJECT.$DATASET.orders
-      customer -> $PROJECT.$DATASET.customer
-      lineitem -> $PROJECT.$DATASET.lineitem
-    cannot answer: nothing withheld.
-  profile 'operational'
-    target: //spanner.googleapis.com/projects/$PROJECT/instances/$SPANNER_INSTANCE/databases/$SPANNER_DB/propertyGraphs/sales
-    sources:
-      orders -> $PROJECT.Orders
-      customer -> $PROJECT.Customers
-      lineitem -> $PROJECT.LineItems
-    cannot answer:
-      field orders.net_amount (excluded)
-      metric revenue (excluded)
-```
-
-Both profiles now show side by side: `analytical` binds every field, so it
-withholds nothing; `operational` excludes `net_amount`, and every metric. (`kcmd profiles`
-resolves each source against your project for display — the `analytical` sources
-are fully qualified, and each `operational` bare table such as `Orders` is shown
-project-prefixed; the Spanner graph itself references the bare `Orders`.)
-
-`revenue` is `SUM(orders.net_amount)`. The operational profile excludes
-`net_amount`, and a metric that reaches an excluded field has to be excluded
-too. The profile also deploys to Spanner, whose graphs have no measures, so it
-excludes every metric with `metrics_exclude: "*"`, which covers `revenue`. The
-`analytical` profile binds `net_amount`, so the same metric is available under
-the binding step 3 used. One model; each store
-answers the part of it that its data can back.
+The profile carries only physical bindings for Spanner: each entity's table,
+each field's column expression, the excluded field, and `metrics_exclude: "*"`.
+The primary keys, relationships, join fields, and metric live once in
+`sales.yaml`, and the profile inherits them.
 
 ### Create the tables
 
-Create the operational tables in a Spanner ENTERPRISE-edition database. Spanner
-Graph requires the ENTERPRISE edition. Create the database with its three tables,
-then load a little data:
+Create the operational tables in a database on an Enterprise or Enterprise Plus
+edition instance, or a free trial instance. Spanner Graph needs one of these,
+and push refuses a Standard edition instance. Create the database with its three
+tables, then load a little data:
 
 ```bash
 gcloud spanner databases create $SPANNER_DB --instance=$SPANNER_INSTANCE \
@@ -801,27 +787,72 @@ gcloud spanner databases execute-sql $SPANNER_DB --instance=$SPANNER_INSTANCE \
   --sql="INSERT INTO LineItems (LineId, OrderId) VALUES (1,100),(2,100),(3,101),(4,102),(5,102),(6,102)"
 ```
 
-> **Why the tables come before the Spanner push.** Deploying the Spanner graph
-> applies the DDL through the `updateDatabaseDdl` long-running operation; it does
-> not create the tables, and for a model like this one — which declares no
-> actions — it does not read them either. So the tables must exist first.
+> **Why the tables come before the Spanner push.** Push does not create the
+> tables. Its graph check reads them before anything is written, so the tables
+> must exist first.
+
+### Inspect the binding profiles
+
+The model now has two profiles. `kcmd profiles` lists them both and reports what
+each one can answer:
+
+```bash
+kcmd profiles
+```
+
+```
+Model 'sales' ($DATASET):
+  profile 'analytical'
+    target: bigquery.googleapis.com/projects/$PROJECT/datasets/$DATASET/propertyGraphs/sales
+    sources:
+      orders -> bigquery.googleapis.com/projects/$PROJECT/datasets/$DATASET/tables/orders
+      customer -> bigquery.googleapis.com/projects/$PROJECT/datasets/$DATASET/tables/customer
+      lineitem -> bigquery.googleapis.com/projects/$PROJECT/datasets/$DATASET/tables/lineitem
+    cannot answer: nothing withheld.
+  profile 'operational'
+    target: spanner.googleapis.com/projects/$PROJECT/instances/$SPANNER_INSTANCE/databases/$SPANNER_DB/graphs/sales
+    sources:
+      orders -> spanner.googleapis.com/projects/$PROJECT/instances/$SPANNER_INSTANCE/databases/$SPANNER_DB/tables/Orders
+      customer -> spanner.googleapis.com/projects/$PROJECT/instances/$SPANNER_INSTANCE/databases/$SPANNER_DB/tables/Customers
+      lineitem -> spanner.googleapis.com/projects/$PROJECT/instances/$SPANNER_INSTANCE/databases/$SPANNER_DB/tables/LineItems
+    cannot answer:
+      field orders.net_amount (excluded)
+      metric revenue (excluded)
+  profile 'default': warning: model 'sales' (sales) has an unbound 'default' profile: the model file leaves entities 'orders', 'customer' and 'lineitem' without a source. It cannot be queried through 'default'.
+```
+
+Both profiles now show side by side: `analytical` binds every field, so it
+withholds nothing; `operational` excludes `net_amount`, and every metric. (`kcmd profiles`
+shows each source as its resource name; the Spanner graph itself references the
+bare `Orders`.)
+
+`revenue` is `SUM(orders.net_amount)`. The operational profile excludes
+`net_amount`, and a metric that reaches an excluded field has to be excluded
+too. The profile also deploys to Spanner, whose graphs have no measures, so it
+excludes every metric with `metrics_exclude: "*"`, which covers `revenue`. The
+`analytical` profile binds `net_amount`, so the same metric is available under
+the binding step 3 used. One model; each store
+answers the part of it that its data can back.
 
 ### Deploy the semantic model
 
-Now deploy the bound model to Spanner. The `operational` profile's deployment
-target is a Spanner Graph, so merging that profile is what sends the model to
-Spanner — no backend flag needed. `--no-kc` deploys just the graph, and `--print`
-shows the generated DDL:
+Now deploy the bound model to Spanner. The `operational` deployment's target is
+a Spanner Graph, so selecting `--deployment operational` sends the model to
+Spanner (no backend flag needed) after publishing the model and its profile
+files to Knowledge Catalog. `--print` shows the generated DDL:
 
 ```bash
-kcmd push --profile operational --no-kc --print
+kcmd push --deployment operational --print
 ```
 
+Push also prints warnings and the Knowledge Catalog plan, which this output
+leaves out:
+
 ```
-Note: profile 'operational' leaves 1 field(s) unbound; 1 metric(s) and 0 action(s) unavailable.
+Note: model 'sales' (sales, deployment 'operational') excludes field 'orders.net_amount'. It leaves metric 'revenue' unavailable.
 Pushing semantic model (Spanner Graph)...
 -- Spanner Graph --
--- //spanner.googleapis.com/projects/$PROJECT/instances/$SPANNER_INSTANCE/databases/$SPANNER_DB/propertyGraphs/sales
+-- spanner.googleapis.com/projects/$PROJECT/instances/$SPANNER_INSTANCE/databases/$SPANNER_DB/graphs/sales
 CREATE OR REPLACE PROPERTY GRAPH sales
 NODE TABLES (
   Orders AS orders
@@ -847,26 +878,29 @@ EDGE TABLES (
   Orders AS placed_by
     KEY(OrderId)
     SOURCE KEY(OrderId) REFERENCES orders(OrderId)
-    DESTINATION KEY(CustomerId) REFERENCES customer(CustomerId),
+    DESTINATION KEY(CustomerId) REFERENCES customer(CustomerId)
+    NO PROPERTIES,
   LineItems AS part_of
     KEY(LineId)
     SOURCE KEY(LineId) REFERENCES lineitem(LineId)
     DESTINATION KEY(OrderId) REFERENCES orders(OrderId)
+    NO PROPERTIES
 );
 
 Deployed 1 Spanner Graph(s).
 ```
 
-The graph still speaks the model's vocabulary — the properties are `order_id`,
-`name`, and the rest — but each is now backed by the profile's Spanner column
+The graph still speaks the model's vocabulary (the properties are `order_id`,
+`name`, and the rest), but each is now backed by the profile's Spanner column
 (`OrderId AS order_id`, `FullName AS name`). The key and reference clauses
 name the physical columns (`KEY(OrderId)`), because a Spanner graph keys on the
 table's real column rather than the property alias. Three things also differ from the
 BigQuery DDL in step 3:
 
 - **Bare table and graph names.** A Spanner property graph names tables inside
-  one database, so there is no backticked `project.dataset.` qualifier — each
-  `source` is a bare table (`Orders`) in the target database.
+  one database, so there is no backticked `project.dataset.` qualifier. The DDL
+  names each table as its `source` does after `tables/` (`Orders`, or
+  `ops.stations` for a table in schema `ops`).
 - **No `MEASURE`.** Spanner Graph has no measures, so a profile that deploys to
   Spanner excludes every metric, as `operational` does with
   `metrics_exclude: "*"`. Author metrics as usual; a BigQuery target still emits
@@ -874,10 +908,11 @@ BigQuery DDL in step 3:
 - **No `OPTIONS`.** Descriptions and synonyms are not written into the Spanner
   DDL; they live in Knowledge Catalog instead.
 
-> **Knowledge Catalog is unchanged.** You do not re-push to Knowledge Catalog for
-> the Spanner leg. Step 2 governed the *logical* model, and adding a binding
-> profile changes nothing logical — bindings are not governed in Knowledge
-> Catalog. The single set of entries from step 2 already describes this graph too.
+> **Knowledge Catalog stays in sync.** Every push publishes the model file and
+> its sibling profile files to Knowledge Catalog before deploying the selected
+> deployment(s). Adding a binding profile changes nothing logical: the single
+> set of entity, metric, and relationship entries from step 2 describes both
+> graphs.
 
 ### Query Semantic Model: GQL
 
@@ -905,14 +940,13 @@ entities and relationships are queried live and `revenue` is computed in SQL or
 the application rather than by the graph. `customer`, `placed_by`, and
 every field mean the same thing in both; only the bindings differ.
 
-> **Deploy every binding in one run.** This codelab pushed the two
-> profiles in separate steps to show each backend. With both defined,
-> `kcmd push --all-profiles` deploys every profile at once — the
-> analytical graph to BigQuery and the operational graph to Spanner —
-> and still records the default binding to Knowledge Catalog once. At the
-> other end, `kcmd push --no-profile` deploys no graph and publishes only
-> to Knowledge Catalog. Neither names a backend: each profile's
-> `deployment_target` selects it.
+> **Deploy every deployment in one run.** This codelab pushed the two
+> deployments in separate steps with `--deployment` to show each backend. With
+> both listed in `deployments:`, a bare `kcmd push` deploys every deployment at
+> once (the analytical graph to BigQuery and the operational graph to Spanner)
+> after publishing the model to Knowledge Catalog once. At the other end,
+> `kcmd push --no-deployment` deploys no graph and publishes only to Knowledge
+> Catalog. Neither names a backend: each deployment's `target` selects it.
 
 ---
 
@@ -923,7 +957,8 @@ are kinds of one thing, declare the general kind once and say each specific kind
 `extends` it. A query written against the general kind then reaches every
 specific kind. This step adds a `supplier` entity beside `customer` and lifts the
 shared idea into an abstract `party` supertype, then deploys the result to
-BigQuery. For the modeling guide, see [class hierarchies](inheritance.md); for
+BigQuery. This step builds on step 4. For the modeling guide, see
+[class hierarchies](inheritance.md); for
 the generation rules, see
 [Reference → Class hierarchies](reference.md#class-hierarchies-extends--labels).
 
@@ -938,53 +973,59 @@ a label on its subtypes. Each subtype inherits `name`, with its datatype, from
 subtypes line up under the shared label by that name:
 
 ```bash
-cat > catalog/EntryGroups/$DATASET/sales.yaml <<'YAML'
-version: "0.2.0.dev0/google"
-semantic_model:
-  - name: sales
-    description: Orders, line items, and customers for the codelab
-    entities:
-      - name: orders
-        primary_key: [order_id]
-        fields:
-          - { name: order_id,    datatype: Integer }
-          - { name: customer_id, datatype: Integer }
-          - { name: net_amount,  datatype: Decimal }
-      - name: party
-        abstract: true               # no source, no key, no node table; a shared label
-        fields:
-          - { name: name, datatype: String }
-      - name: customer
-        extends: [party]
-        primary_key: [customer_id]
-        fields:
-          - { name: customer_id, datatype: Integer }
-      - name: supplier
-        extends: [party]
-        primary_key: [supplier_id]
-        fields:
-          - { name: supplier_id, datatype: Integer }
-      - name: lineitem
-        primary_key: [line_id]
-        fields:
-          - { name: line_id,  datatype: Integer }
-          - { name: order_id, datatype: Integer }
-    relationships:
-      - name: placed_by
-        from: orders
-        to: customer
-        from_columns: [customer_id]
-        to_columns: [customer_id]
-      - name: part_of
-        from: lineitem
-        to: orders
-        from_columns: [order_id]
-        to_columns: [order_id]
-    metrics:
-      - name: revenue
-        datatype: Decimal
-        expression:
-          dialects: [{ dialect: BIGQUERY, expression: SUM(orders.net_amount) }]
+cat > catalog/EntryGroups/$DATASET/sales.yaml <<YAML
+version: "0.3.0.dev0/google"
+name: sales
+description: Orders, line items, and customers for the codelab
+deployments:
+  - name: analytical
+    target: $TARGET
+    profile: analytical
+  - name: operational
+    target: $SPANNER_TARGET
+    profile: operational
+entities:
+  - name: orders
+    primary_key: [order_id]
+    fields:
+      - { name: order_id,    datatype: Integer }
+      - { name: customer_id, datatype: Integer }
+      - { name: net_amount,  datatype: Decimal }
+  - name: party
+    abstract: true               # no source, no key, no node table; a shared label
+    fields:
+      - { name: name, datatype: String }
+  - name: customer
+    extends: [party]
+    primary_key: [customer_id]
+    fields:
+      - { name: customer_id, datatype: Integer }
+  - name: supplier
+    extends: [party]
+    primary_key: [supplier_id]
+    fields:
+      - { name: supplier_id, datatype: Integer }
+  - name: lineitem
+    primary_key: [line_id]
+    fields:
+      - { name: line_id,  datatype: Integer }
+      - { name: order_id, datatype: Integer }
+relationships:
+  - name: placed_by
+    from: orders
+    to: customer
+    from_columns: [customer_id]
+    to_columns: [customer_id]
+  - name: part_of
+    from: lineitem
+    to: orders
+    from_columns: [order_id]
+    to_columns: [order_id]
+metrics:
+  - name: revenue
+    datatype: Decimal
+    expression:
+      nonportable_dialects: [{ dialect: BIGQUERY, expression: SUM(orders.net_amount) }]
 YAML
 ```
 
@@ -1004,57 +1045,95 @@ classDiagram
     party <|-- supplier
 ```
 
-Add the `supplier` binding to the `analytical` profile. `party` binds nothing —
-it has no table — so each subtype's own binding supplies the `name` column that
-its `party` label reads. Rewrite the profile to include `supplier`:
+Add the `supplier` binding to both profiles. `party` binds nothing, since it has no
+table. Each subtype's own binding supplies the column behind the `name` field that
+its `party` label reads. A named profile binds every concrete entity, so the
+`operational` profile from step 4 needs `supplier` too. Rewrite both profiles:
 
 ```bash
-cat > catalog/EntryGroups/$DATASET/sales.profiles/analytical.yaml <<YAML
-version: "0.2.0.dev0/google"
-semantic_model:
-  - name: sales
-    deployment_target: $TARGET
-    entities:
-      - name: orders
-        source: $PROJECT.$DATASET.orders
-        primary_key: [o_orderkey]
-        fields:
-          - { name: order_id,    expression: o_orderkey }
-          - { name: customer_id, expression: o_custkey }
-          - { name: net_amount,  expression: net_amount }
-      - name: customer
-        source: $PROJECT.$DATASET.customer
-        primary_key: [c_custkey]
-        fields:
-          - { name: customer_id, expression: c_custkey }
-          - { name: name,        expression: c_name }
-      - name: supplier
-        source: $PROJECT.$DATASET.supplier
-        primary_key: [s_suppkey]
-        fields:
-          - { name: supplier_id, expression: s_suppkey }
-          - { name: name,        expression: s_name }
-      - name: lineitem
-        source: $PROJECT.$DATASET.lineitem
-        primary_key: [l_linekey]
-        fields:
-          - { name: line_id,  expression: l_linekey }
-          - { name: order_id, expression: l_orderkey }
-    relationships:
-      - { name: placed_by, from_columns: [o_custkey],  to_columns: [c_custkey] }
-      - { name: part_of,   from_columns: [l_orderkey], to_columns: [o_orderkey] }
+cat > catalog/EntryGroups/$DATASET/sales.profile.analytical.yaml <<YAML
+name: analytical
+entities:
+  - name: orders
+    source: bigquery.googleapis.com/$BQ_DS/tables/orders
+    fields:
+      - name: order_id
+        expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: o_orderkey }] }
+      - name: customer_id
+        expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: o_custkey }] }
+      - name: net_amount
+        expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: net_amount }] }
+  - name: customer
+    source: bigquery.googleapis.com/$BQ_DS/tables/customer
+    fields:
+      - name: customer_id
+        expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: c_custkey }] }
+      - name: name
+        expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: c_name }] }
+  - name: supplier
+    source: bigquery.googleapis.com/$BQ_DS/tables/supplier
+    fields:
+      - name: supplier_id
+        expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: s_suppkey }] }
+      - name: name
+        expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: s_name }] }
+  - name: lineitem
+    source: bigquery.googleapis.com/$BQ_DS/tables/lineitem
+    fields:
+      - name: line_id
+        expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: l_linekey }] }
+      - name: order_id
+        expression: { nonportable_dialects: [{ dialect: BIGQUERY, expression: l_orderkey }] }
+YAML
+
+cat > catalog/EntryGroups/$DATASET/sales.profile.operational.yaml <<YAML
+name: operational
+entities:
+  - name: orders
+    source: spanner.googleapis.com/$SPANNER_DB_NAME/tables/Orders
+    fields:
+      - name: order_id
+        expression: { nonportable_dialects: [{ dialect: SPANNER, expression: OrderId }] }
+      - name: customer_id
+        expression: { nonportable_dialects: [{ dialect: SPANNER, expression: CustomerId }] }
+    fields_exclude: [net_amount]
+  - name: customer
+    source: spanner.googleapis.com/$SPANNER_DB_NAME/tables/Customers
+    fields:
+      - name: customer_id
+        expression: { nonportable_dialects: [{ dialect: SPANNER, expression: CustomerId }] }
+      - name: name
+        expression: { nonportable_dialects: [{ dialect: SPANNER, expression: FullName }] }
+  - name: supplier
+    source: spanner.googleapis.com/$SPANNER_DB_NAME/tables/Suppliers
+    fields:
+      - name: supplier_id
+        expression: { nonportable_dialects: [{ dialect: SPANNER, expression: SupplierId }] }
+      - name: name
+        expression: { nonportable_dialects: [{ dialect: SPANNER, expression: CompanyName }] }
+  - name: lineitem
+    source: spanner.googleapis.com/$SPANNER_DB_NAME/tables/LineItems
+    fields:
+      - name: line_id
+        expression: { nonportable_dialects: [{ dialect: SPANNER, expression: LineId }] }
+      - name: order_id
+        expression: { nonportable_dialects: [{ dialect: SPANNER, expression: OrderId }] }
+metrics_exclude: "*"
 YAML
 ```
 
 ### Create the supplier table
 
-Create the `supplier` table beside the others and load two rows:
+Create the `supplier` table in BigQuery and load two rows, and add an empty `Suppliers` table to the Spanner database:
 
 ```bash
 bq query --use_legacy_sql=false '
 CREATE OR REPLACE TABLE `'"$PROJECT.$DATASET"'.supplier` AS
 SELECT * FROM UNNEST([STRUCT(1 AS s_suppkey, "Northwind" AS s_name),
                       STRUCT(2, "Initech")]);'
+
+gcloud spanner databases ddl update $SPANNER_DB --instance=$SPANNER_INSTANCE \
+  --ddl='CREATE TABLE Suppliers (SupplierId INT64 NOT NULL, CompanyName STRING(MAX)) PRIMARY KEY(SupplierId)'
 ```
 
 ### Deploy and read the labels
@@ -1067,13 +1146,16 @@ reconciles by property name, so the two tables never have to agree on a physical
 column:
 
 ```bash
-kcmd push --no-kc --print
+kcmd push --deployment analytical --print
 ```
+
+Push also prints warnings and the Knowledge Catalog plan, which this output
+leaves out:
 
 ```sql
 Pushing semantic model (BigQuery Graph)...
 -- BigQuery Graph --
--- //bigquery.googleapis.com/projects/$PROJECT/datasets/$DATASET/propertyGraphs/$GRAPH
+-- bigquery.googleapis.com/projects/$PROJECT/datasets/$DATASET/propertyGraphs/$GRAPH
 CREATE OR REPLACE PROPERTY GRAPH `$PROJECT.$DATASET.$GRAPH`
 NODE TABLES (
   ...
@@ -1136,11 +1218,10 @@ Northwind and Initech alone: each subtype keeps its own label as well as the
 shared one.
 
 > **Spanner works the same way.** Inheritance deploys identically to Spanner
-> Graph — the extra labels and the flattened fields are the same on both
-> backends. To include suppliers on the operational Spanner graph from step 4,
-> add a `supplier` binding and a `Supplier` table to the `operational` profile
-> the same way you did here. Spanner carries no measures, as it does for any
-> model.
+> Graph: the extra labels and the flattened fields are the same on both
+> backends. `kcmd push --deployment operational` now deploys `supplier`, with
+> the `party` label, to the step 4 graph. Spanner carries no measures, as it
+> does for any model.
 
 ---
 
@@ -1159,23 +1240,17 @@ Drop the Spanner database from step 4 (its tables and the graph go with it):
 gcloud spanner databases delete $SPANNER_DB --instance=$SPANNER_INSTANCE --quiet
 ```
 
-Remove the Knowledge Catalog entries and entry group via REST. Delete the
-schema-join links first, while their endpoint entries still exist: a link whose
-entries are already gone is orphaned and can no longer be addressed by name.
+Remove the Knowledge Catalog entries and entry group via REST. Deleting the
+model entry deletes the model's other entries with it, and Dataplex deletes a
+link together with any entry it references, so the links go too:
 
 ```bash
 TOKEN=$(gcloud auth application-default print-access-token)
 DATAPLEX=${DATAPLEX_ENDPOINT:-https://dataplex.googleapis.com}
 EG=projects/$PROJECT/locations/$LOCATION/entryGroups/$DATASET
 
-for L in sales-placed-by sales-part-of; do
-  curl -s -X DELETE -H "Authorization: Bearer $TOKEN" \
-    "$DATAPLEX/v1/$EG/entryLinks/$L" >/dev/null
-done
-for E in sales sales.entities.orders sales.entities.customer sales.entities.lineitem sales.metrics.revenue; do
-  curl -s -X DELETE -H "Authorization: Bearer $TOKEN" \
-    "$DATAPLEX/v1/$EG/entries/$E" >/dev/null
-done
+curl -s -X DELETE -H "Authorization: Bearer $TOKEN" \
+  "$DATAPLEX/v1/$EG/entries/sales" >/dev/null
 curl -s -X DELETE -H "Authorization: Bearer $TOKEN" "$DATAPLEX/v1/$EG"
 ```
 

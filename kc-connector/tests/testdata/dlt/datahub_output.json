@@ -1,0 +1,986 @@
+[
+{
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:dlt",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:dlt,shop-dlt)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118826,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataFlowInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "destination": "duckdb",
+                "dataset_name": "retail",
+                "pipelines_dir": "/srv/dlt/pipelines",
+                "working_dir": "/srv/dlt/pipelines/retail_orders"
+            },
+            "name": "retail_orders",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118827,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "dlt Pipeline"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118827,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:dlt,shop-dlt)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:dlt,shop-dlt)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118827,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),customers)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:dlt",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:dlt,shop-dlt)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118828,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),customers)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "write_disposition": "merge",
+                "schema_name": "shop_api",
+                "resource_name": "customers"
+            },
+            "name": "customers",
+            "type": {
+                "string": "COMMAND"
+            },
+            "flowUrn": "urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD)",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118828,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),customers)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "dlt Resource"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118828,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),customers)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInputOutput",
+    "aspect": {
+        "json": {
+            "inputDatasets": [],
+            "outputDatasets": [
+                "urn:li:dataset:(urn:li:dataPlatform:duckdb,shop_warehouse.retail.customers,PROD)"
+            ],
+            "fineGrainedLineages": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118829,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),customers)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:dlt,shop-dlt)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:dlt,shop-dlt)"
+                },
+                {
+                    "id": "urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD)",
+                    "urn": "urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118829,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),products)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:dlt",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:dlt,shop-dlt)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118829,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),products)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "write_disposition": "replace",
+                "schema_name": "shop_api",
+                "resource_name": "products"
+            },
+            "name": "products",
+            "type": {
+                "string": "COMMAND"
+            },
+            "flowUrn": "urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD)",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118830,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),products)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "dlt Resource"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118830,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),products)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInputOutput",
+    "aspect": {
+        "json": {
+            "inputDatasets": [],
+            "outputDatasets": [
+                "urn:li:dataset:(urn:li:dataPlatform:duckdb,shop_warehouse.retail.products,PROD)"
+            ],
+            "fineGrainedLineages": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118830,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),products)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:dlt,shop-dlt)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:dlt,shop-dlt)"
+                },
+                {
+                    "id": "urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD)",
+                    "urn": "urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118830,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),orders)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:dlt",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:dlt,shop-dlt)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118831,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),orders)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "write_disposition": "append",
+                "schema_name": "shop_api",
+                "resource_name": "orders"
+            },
+            "name": "orders",
+            "type": {
+                "string": "COMMAND"
+            },
+            "flowUrn": "urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD)",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118831,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),orders)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "dlt Resource"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118831,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),orders)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInputOutput",
+    "aspect": {
+        "json": {
+            "inputDatasets": [],
+            "outputDatasets": [
+                "urn:li:dataset:(urn:li:dataPlatform:duckdb,shop_warehouse.retail.orders,PROD)"
+            ],
+            "fineGrainedLineages": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118832,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),orders)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:dlt,shop-dlt)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:dlt,shop-dlt)"
+                },
+                {
+                    "id": "urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD)",
+                    "urn": "urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118832,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),orders__items)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:dlt",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:dlt,shop-dlt)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118886,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),orders__items)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "write_disposition": "append",
+                "schema_name": "shop_api",
+                "parent_table": "orders"
+            },
+            "name": "orders__items",
+            "type": {
+                "string": "COMMAND"
+            },
+            "flowUrn": "urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD)",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118887,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),orders__items)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "dlt Resource"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118887,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),orders__items)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInputOutput",
+    "aspect": {
+        "json": {
+            "inputDatasets": [],
+            "outputDatasets": [
+                "urn:li:dataset:(urn:li:dataPlatform:duckdb,shop_warehouse.retail.orders__items,PROD)"
+            ],
+            "fineGrainedLineages": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118887,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),orders__items)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:dlt,shop-dlt)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:dlt,shop-dlt)"
+                },
+                {
+                    "id": "urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD)",
+                    "urn": "urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118887,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:85be38d1d13e21a4df3be7453e10e2c9",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {},
+            "name": "retail_orders_1796458931.6824524",
+            "type": "BATCH_SCHEDULED",
+            "created": {
+                "time": 1796458932313,
+                "actor": "urn:li:corpuser:datahub"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118888,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:85be38d1d13e21a4df3be7453e10e2c9",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRelationships",
+    "aspect": {
+        "json": {
+            "parentTemplate": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),shop_api)",
+            "upstreamInstances": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118889,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:85be38d1d13e21a4df3be7453e10e2c9",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:dlt",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:dlt,shop-dlt)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118889,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:85be38d1d13e21a4df3be7453e10e2c9",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+        "json": {
+            "timestampMillis": 1796458932313,
+            "partitionSpec": {
+                "partition": "FULL_TABLE_SNAPSHOT",
+                "type": "FULL_TABLE"
+            },
+            "status": "STARTED"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118889,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:85be38d1d13e21a4df3be7453e10e2c9",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+        "json": {
+            "timestampMillis": 1796458932313,
+            "partitionSpec": {
+                "partition": "FULL_TABLE_SNAPSHOT",
+                "type": "FULL_TABLE"
+            },
+            "status": "COMPLETE",
+            "result": {
+                "type": "SUCCESS",
+                "nativeResultType": "dlt"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118889,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:53251465d395f86a0f57abd7aee57609",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {},
+            "name": "retail_orders_1796458928.7470737",
+            "type": "BATCH_SCHEDULED",
+            "created": {
+                "time": 1796458929399,
+                "actor": "urn:li:corpuser:datahub"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118890,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:53251465d395f86a0f57abd7aee57609",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRelationships",
+    "aspect": {
+        "json": {
+            "parentTemplate": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),shop_api)",
+            "upstreamInstances": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118890,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:53251465d395f86a0f57abd7aee57609",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:dlt",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:dlt,shop-dlt)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118890,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:53251465d395f86a0f57abd7aee57609",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+        "json": {
+            "timestampMillis": 1796458929399,
+            "partitionSpec": {
+                "partition": "FULL_TABLE_SNAPSHOT",
+                "type": "FULL_TABLE"
+            },
+            "status": "STARTED"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118891,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:53251465d395f86a0f57abd7aee57609",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+        "json": {
+            "timestampMillis": 1796458929399,
+            "partitionSpec": {
+                "partition": "FULL_TABLE_SNAPSHOT",
+                "type": "FULL_TABLE"
+            },
+            "status": "COMPLETE",
+            "result": {
+                "type": "SUCCESS",
+                "nativeResultType": "dlt"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118891,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:34d7fa104b0557588a5df85f9943a790",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {},
+            "name": "retail_orders_1796458926.9469633",
+            "type": "BATCH_SCHEDULED",
+            "created": {
+                "time": 1796458927600,
+                "actor": "urn:li:corpuser:datahub"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118891,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:34d7fa104b0557588a5df85f9943a790",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRelationships",
+    "aspect": {
+        "json": {
+            "parentTemplate": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),shop_api)",
+            "upstreamInstances": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118892,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:34d7fa104b0557588a5df85f9943a790",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:dlt",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:dlt,shop-dlt)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118892,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:34d7fa104b0557588a5df85f9943a790",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+        "json": {
+            "timestampMillis": 1796458927600,
+            "partitionSpec": {
+                "partition": "FULL_TABLE_SNAPSHOT",
+                "type": "FULL_TABLE"
+            },
+            "status": "STARTED"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118892,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:34d7fa104b0557588a5df85f9943a790",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+        "json": {
+            "timestampMillis": 1796458927600,
+            "partitionSpec": {
+                "partition": "FULL_TABLE_SNAPSHOT",
+                "type": "FULL_TABLE"
+            },
+            "status": "COMPLETE",
+            "result": {
+                "type": "SUCCESS",
+                "nativeResultType": "dlt"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118892,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118893,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),customers)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118893,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),orders)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118893,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),orders__items)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118893,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(dlt,shop-dlt.retail_orders,PROD),products)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118893,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:34d7fa104b0557588a5df85f9943a790",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118894,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:53251465d395f86a0f57abd7aee57609",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118894,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:85be38d1d13e21a4df3be7453e10e2c9",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796460118894,
+        "runId": "dlt-2026_12_05-08_41_57-dzemlb",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-dlt-shop-dlt"
+    }
+}
+]

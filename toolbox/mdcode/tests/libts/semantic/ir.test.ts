@@ -3,10 +3,12 @@
 import {describe, expect, test} from 'bun:test';
 
 import {
+  coversKey,
   DialectExpression,
   expressionForDialect,
   Field,
   isFieldBound,
+  matchesKey,
   Metric,
   normalizeDataType,
 } from '../../../src/libts/semantic/ir';
@@ -63,13 +65,11 @@ describe('expressionForDialect', () => {
     const withoutDialects: Field = {
       name: 'net_amount',
       expression: 'orders.net_amount',
-      stringForm: true,
     };
     const withEmptyDialects: Metric = {
       name: 'revenue',
       expression: 'SUM(orders.net_amount)',
       dialects: [],
-      stringForm: true,
     };
     const unbound: Field = {
       name: 'unbound_field',
@@ -111,12 +111,44 @@ describe('isFieldBound', () => {
     })).toBe(true);
   });
 
-  test('an empty dialect list, stringForm or importedDialect alone is not', () => {
+  test('an empty dialect list or importedDialect alone is not', () => {
     expect(bound({name: 'a'})).toBe(false);
     expect(bound({name: 'a', dialects: []})).toBe(false);
-    expect(bound({name: 'a', stringForm: true})).toBe(false);
     expect(bound({name: 'a', importedDialect: 'SNOWFLAKE'})).toBe(false);
   });
+});
+
+// coversKey accepts a join on any key, a superset counting; matchesKey, which
+// a BigQuery graph edge needs, accepts only the primary key's own columns.
+describe('coversKey and matchesKey', () => {
+  const pk = ['c_id', 'c_region'];
+  const uks = [['c_email']];
+
+  test.each([
+    [['c_id', 'c_region']],
+    [['c_region', 'c_id']],
+    [['C_ID', '`c_region`']],
+  ])('%j covers and matches the primary key', to => {
+    expect({covers: coversKey(to, pk, uks), matches: matchesKey(to, pk)})
+        .toEqual({covers: true, matches: true});
+  });
+
+  test.each([
+    [['c_email']],
+    [['c_id', 'c_region', 'c_email']],
+    [['c_id', 'c_region', 'C_ID']],
+  ])('%j covers a key without matching the primary key', to => {
+    expect({covers: coversKey(to, pk, uks), matches: matchesKey(to, pk)})
+        .toEqual({covers: true, matches: false});
+  });
+
+  test('part of the primary key, or an empty one, neither covers nor matches it',
+       () => {
+         expect(coversKey(['c_id'], pk, [])).toBe(false);
+         expect(matchesKey(['c_id'], pk)).toBe(false);
+         expect(coversKey([], [], [])).toBe(false);
+         expect(matchesKey([], [])).toBe(false);
+       });
 });
 
 describe('normalizeDataType', () => {
@@ -132,88 +164,88 @@ describe('normalizeDataType', () => {
     'DateTimeTz',
   ] as const;
 
-  test('0.2.0.dev0 accepts all nine exact-case canonical names', () => {
+  test('vanilla Ossie accepts all nine exact-case canonical names', () => {
     for (const name of CANONICAL) {
-      expect(normalizeDataType(name, '0.2.0.dev0')).toEqual({
+      expect(normalizeDataType(name, 'ossie')).toEqual({
         ok: true,
         type: name,
       });
     }
   });
 
-  test('0.2.0.dev0 rejects non-canonical casing and unknown types', () => {
-    expect(normalizeDataType('integer', '0.2.0.dev0')).toEqual({ok: false});
-    expect(normalizeDataType('STRING', '0.2.0.dev0')).toEqual({ok: false});
-    expect(normalizeDataType('opaque', '0.2.0.dev0')).toEqual({ok: false});
-    expect(normalizeDataType('VARCHAR', '0.2.0.dev0')).toEqual({ok: false});
+  test('vanilla Ossie rejects non-canonical casing and unknown types', () => {
+    expect(normalizeDataType('integer', 'ossie')).toEqual({ok: false});
+    expect(normalizeDataType('STRING', 'ossie')).toEqual({ok: false});
+    expect(normalizeDataType('opaque', 'ossie')).toEqual({ok: false});
+    expect(normalizeDataType('VARCHAR', 'ossie')).toEqual({ok: false});
   });
 
-  test('0.2.0.dev0 normalizes Opaque and undefined to type: undefined', () => {
-    expect(normalizeDataType('Opaque', '0.2.0.dev0')).toEqual({
+  test('vanilla Ossie normalizes Opaque and undefined to type: undefined', () => {
+    expect(normalizeDataType('Opaque', 'ossie')).toEqual({
       ok: true,
       type: undefined,
     });
-    expect(normalizeDataType(undefined, '0.2.0.dev0')).toEqual({
+    expect(normalizeDataType(undefined, 'ossie')).toEqual({
       ok: true,
       type: undefined,
     });
   });
 
-  test('0.2.0.dev0/google accepts any casing and returns the canonical spelling', () => {
+  test('the Google flavor accepts any casing and returns the canonical spelling', () => {
     for (const name of CANONICAL) {
-      expect(normalizeDataType(name, '0.2.0.dev0/google')).toEqual({
+      expect(normalizeDataType(name, 'google')).toEqual({
         ok: true,
         type: name,
       });
-      expect(normalizeDataType(name.toLowerCase(), '0.2.0.dev0/google'))
+      expect(normalizeDataType(name.toLowerCase(), 'google'))
           .toEqual({
             ok: true,
             type: name,
           });
-      expect(normalizeDataType(name.toUpperCase(), '0.2.0.dev0/google'))
+      expect(normalizeDataType(name.toUpperCase(), 'google'))
           .toEqual({
             ok: true,
             type: name,
           });
     }
-    expect(normalizeDataType('datetime', '0.2.0.dev0/google')).toEqual({
+    expect(normalizeDataType('datetime', 'google')).toEqual({
       ok: true,
       type: 'DateTime',
     });
-    expect(normalizeDataType('datetimetz', '0.2.0.dev0/google')).toEqual({
+    expect(normalizeDataType('datetimetz', 'google')).toEqual({
       ok: true,
       type: 'DateTimeTz',
     });
-    expect(normalizeDataType('DATETIMETZ', '0.2.0.dev0/google')).toEqual({
+    expect(normalizeDataType('DATETIMETZ', 'google')).toEqual({
       ok: true,
       type: 'DateTimeTz',
     });
   });
 
-  test('0.2.0.dev0/google normalizes Opaque in any casing and undefined to type: undefined', () => {
-    expect(normalizeDataType('Opaque', '0.2.0.dev0/google')).toEqual({
+  test('the Google flavor normalizes Opaque in any casing and undefined to type: undefined', () => {
+    expect(normalizeDataType('Opaque', 'google')).toEqual({
       ok: true,
       type: undefined,
     });
-    expect(normalizeDataType('opaque', '0.2.0.dev0/google')).toEqual({
+    expect(normalizeDataType('opaque', 'google')).toEqual({
       ok: true,
       type: undefined,
     });
-    expect(normalizeDataType('OPAQUE', '0.2.0.dev0/google')).toEqual({
+    expect(normalizeDataType('OPAQUE', 'google')).toEqual({
       ok: true,
       type: undefined,
     });
-    expect(normalizeDataType(undefined, '0.2.0.dev0/google')).toEqual({
+    expect(normalizeDataType(undefined, 'google')).toEqual({
       ok: true,
       type: undefined,
     });
   });
 
-  test('0.2.0.dev0/google rejects unknown physical types', () => {
-    expect(normalizeDataType('VARCHAR', '0.2.0.dev0/google')).toEqual({
+  test('the Google flavor rejects unknown physical types', () => {
+    expect(normalizeDataType('VARCHAR', 'google')).toEqual({
       ok: false,
     });
-    expect(normalizeDataType('INT64', '0.2.0.dev0/google')).toEqual({
+    expect(normalizeDataType('INT64', 'google')).toEqual({
       ok: false,
     });
   });

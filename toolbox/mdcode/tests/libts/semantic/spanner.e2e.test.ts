@@ -4,11 +4,11 @@
 // Mirrors bigquery.e2e.test.ts. For every fixture below, the complete generated
 // DDL plus the emitted warnings are compared byte-for-byte against a committed
 // `<fixture>.spanner.golden.sql`. The goldens are the reviewable "big picture":
-// open a `.yaml` next to its `.spanner.golden.sql` to see the full input and
-// output. Note the corpus is shared with the BigQuery suite, so the two goldens
-// side by side show exactly how the same model lowers to each backend --
-// including what Spanner drops (measures, per-element OPTIONS) and how it
-// references bare table names.
+// open `fixtures/ossie03/<fixture>.yaml` alongside its
+// `fixtures/<fixture>.spanner.golden.sql` to see the full input and output.
+// The corpus is shared with the BigQuery suite, so the two goldens side by side
+// show how the same model lowers to each backend, including what Spanner drops
+// (measures, per-element OPTIONS) and how it references bare table names.
 //
 //   Regenerate goldens after an intentional generator change:
 //     UPDATE_GOLDENS=1 npx bun test ./tests/libts/semantic/spanner.e2e.test.ts
@@ -36,13 +36,8 @@ const CORPUS = [
 ];
 
 function loadFixture(fixture: string, load: LoadOptions = {}) {
-  const text = fs.readFileSync(path.join(FIXTURES, fixture), 'utf8');
-  return loadModels(text, {
-    defaultProject: 'sqlgen-testing',
-    defaultDataset: 'demo',
-    allowLegacyBareSource: true,
-    ...load,
-  });
+  const text = fs.readFileSync(path.join(FIXTURES, 'ossie03', fixture), 'utf8');
+  return loadModels(text, load);
 }
 
 function build(fixture: string, load: LoadOptions = {}) {
@@ -64,7 +59,6 @@ function render(fixture: string): string {
 const goldenPath = (fixture: string) =>
     path.join(FIXTURES, fixture.replace(/\.yaml$/, '.spanner.golden.sql'));
 
-
 describe(
     'golden DDL: each corpus fixture generates its exact expected Spanner property graph',
     () => {
@@ -85,7 +79,6 @@ describe(
       }
     });
 
-
 describe('Spanner Graph drops what it cannot express', () => {
   test('model-level metrics are not emitted, and each is warned', () => {
     // Spanner Graph has no MEASURE, so the star fixture's two metrics are
@@ -96,16 +89,17 @@ describe('Spanner Graph drops what it cannot express', () => {
     expect(genWarnings)
         .toContain(
             'metric \'total_revenue\' is not emitted: Spanner Graph has no ' +
-            'MEASURE, so model-level metrics have no home in it');
+            'MEASURE, so metrics have no home in it');
     expect(genWarnings)
         .toContain(
             'metric \'order_count\' is not emitted: Spanner Graph has no ' +
-            'MEASURE, so model-level metrics have no home in it');
+            'MEASURE, so metrics have no home in it');
   });
 
   test('no per-element OPTIONS clause is emitted', () => {
-    // BigQuery attaches description/synonyms as OPTIONS on labels/properties;
-    // Spanner Graph has no such clause, so none appears.
+    // BigQuery attaches description, synonyms and AI context extensions as
+    // OPTIONS on labels and properties. Spanner Graph has no such clause, so
+    // none appears.
     const {ddl} = build('star_orders_customer.yaml');
     expect(ddl).not.toContain('OPTIONS(');
   });

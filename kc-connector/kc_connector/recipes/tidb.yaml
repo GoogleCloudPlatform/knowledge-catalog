@@ -1,0 +1,93 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: TiDB.
+#
+# A recipe tells the extractor how to reach TiDB and what to extract. Copy
+# this file, adjust the values marked CHANGE, and pass the copy to the
+# connector with --recipe.
+#
+# The host, user name, and password come from the environment variables
+# TIDB_HOST, TIDB_USERNAME, and TIDB_PASSWORD. Never write a password into this
+# file. If one of the variables is not set, the run stops before it connects.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: tidb
+  config:
+    # CHANGE. Host and port of a TiDB server, or of the load balancer in front
+    # of the TiDB servers. TiDB listens on port 4000 by default.
+    host_port: "${TIDB_HOST}:4000"
+    username: "${TIDB_USERNAME}"
+    password: "${TIDB_PASSWORD}"
+    # CHANGE. Enables TLS with CA certificate verification by default. Point
+    # `ca` to your TiDB server's CA bundle. Remove the `options` block only for
+    # local testing without TLS.
+    options:
+      connect_args:
+        ssl:
+          ca: /path/to/ca.pem
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names the TiDB server. It is part of every entry ID
+    # (instance/shop-prod/...), so choose it once and keep it. It must match
+    # ^[a-z0-9][a-z0-9_-]{0,62}$ and is never the host name.
+    platform_instance: shop-prod
+    # Part of the extractor's identifiers during the extraction only. Nothing
+    # of it is recorded in Knowledge Catalog.
+    env: PROD
+
+    # ---- What to extract -----------------------------------------------------
+    database_pattern:
+      allow:
+        # CHANGE. The databases to extract, as regular expressions.
+        - "^shop$"
+      # The databases of TiDB itself. The connector leaves them out in any
+      # case; with these lines the extractor does not read them either.
+      deny:
+        - "^INFORMATION_SCHEMA$"
+        - "^METRICS_SCHEMA$"
+        - "^PERFORMANCE_SCHEMA$"
+        - "^mysql$"
+        - "^sys$"
+    table_pattern:
+      # Regular expressions on DATABASE.TABLE, for example
+      # ["^shop\\.tmp_.*$"]. CAUTION: the import deletes the entry of a table
+      # that was imported before and is filtered out now.
+      deny: []
+    view_pattern:
+      # Regular expressions on DATABASE.VIEW. The same caution applies.
+      deny: []
+    include_tables: true
+    include_views: true
+
+    # ---- What the connector does not import ---------------------------------
+    # Must stay false. The connector imports no lineage; with it on, the
+    # extractor also writes the SQL of every view as a query.
+    include_view_lineage: false
+    # Must stay false. The connector imports no usage statistics.
+    include_usage_statistics: false
+    profiling:
+      # Must stay false. Profiling reads the rows of every table.
+      enabled: false
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-tidb-shop-prod

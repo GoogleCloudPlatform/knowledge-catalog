@@ -1,0 +1,14 @@
+# Repository CODEOWNERS file ownership (KC team)
+/.github/CODEOWNERS @nikhilk @libei
+
+# Normative Semantic Model specification (Apache Ossie & Ossie/Google) and JSON Schema
+/toolbox/mdcode/docs/semantic-model/model_spec.md @libei @dlychagin-gg @feixufeixu
+/toolbox/mdcode/docs/semantic-model/ossie-google-schema-0.3.json @libei @dlychagin-gg @feixufeixu
+
+# Vendored vanilla Apache Ossie (0.3.0.dev0) core JSON Schema
+/toolbox/mdcode/tests/libts/semantic/fixtures/ossie/ossie-schema.json @libei @dlychagin-gg @feixufeixu
+
+# Knowledge Catalog connector
+/kc-connector/ @sumedhdk22 @barshes-crypto @sapank-sys @harmonisha-wq @eeshadutta1408
+/.github/workflows/kc-connector-ci.yml @sumedhdk22 @barshes-crypto @sapank-sys @harmonisha-wq @eeshadutta1408
+/.github/workflows/kc-connector-sca.yml @sumedhdk22 @barshes-crypto @sapank-sys @harmonisha-wq @eeshadutta1408

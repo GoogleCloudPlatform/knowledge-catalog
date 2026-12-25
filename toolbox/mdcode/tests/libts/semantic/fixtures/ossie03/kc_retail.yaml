@@ -1,0 +1,21 @@
+version: "0.3.0.dev0/google"
+name: retail
+entities:
+  - name: orders
+    source: bigquery.googleapis.com/projects/acme/datasets/retail/tables/orders
+    primary_key: [order_id]
+    fields:
+      - {name: order_id, datatype: Integer, expression: {sql: o_id, nonportable_dialects: [{dialect: BIGQUERY, expression: o_id}]}}
+      - {name: buyer_id, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: o_cust_id}]}}
+      - {name: amount, datatype: Decimal, display_name: Sales Amount, extended_metadata: {default_aggregation: sum, group_labels: [Revenue]}, expression: {sql: o_amount, nonportable_dialects: [{dialect: BIGQUERY, expression: o_amt_bq}]}}
+    metrics:
+      - {name: total_amount, datatype: Decimal, display_name: Total Amount, extended_metadata: {desired_direction: higher_is_better, group_labels: [Revenue]}, expression: {sql: "SUM(amount)"}}
+  - name: customers
+    source: bigquery.googleapis.com/projects/acme/datasets/retail/tables/customers
+    primary_key: [customer_id]
+    fields: [{name: customer_id, datatype: Integer, expression: {sql: c_id, nonportable_dialects: [{dialect: BIGQUERY, expression: c_id}]}}]
+relationships:
+  - {name: orders_to_customer, from: orders, to: customers, from_columns: [buyer_id], to_columns: [customer_id], cardinality: ManyToOne}
+  - {name: customer_orders, from: customers, to: orders, from_columns: [customer_id], to_columns: [buyer_id], cardinality: OneToMany}
+metrics:
+  - {name: order_count, datatype: Integer, display_name: Order Count, extended_metadata: {desired_direction: neutral, hidden: false}, expression: {sql: "COUNT(orders.order_id)", nonportable_dialects: [{dialect: BIGQUERY, expression: "COUNT(orders.order_id)"}]}}

@@ -1,106 +1,157 @@
 # What push and pull preserve
 
-Your model document is the source of truth. Pushing it — to Knowledge Catalog
-and to a property graph in BigQuery or Spanner — and pulling it back are each
+Your model document is the source of truth. Pushing it (to Knowledge Catalog
+and to a property graph in BigQuery or Spanner) and pulling it back are each
 **lossy in specific ways**. The catalog keeps metadata, the graph keeps what it
 can query, and `pull` can only return what the catalog was given. This page is
 the one authoritative map of what survives each direction. Keep your authored
 document.
 
-Which backend a push deploys to — BigQuery or Spanner — is set by the model's
-deployment target, or by the binding profile you select; it is not a
-command-line flag. What reaches Knowledge Catalog depends on the push as well: a
-catalog-only or purely logical push records the whole model, while a push that
-also deploys a graph records only the part the graph binds — and whichever way
-you push, only one binding is recorded, even when the model defines several. All
-three are detailed under [To Knowledge Catalog](#to-knowledge-catalog).
+Which backend a push deploys to (BigQuery or Spanner) is set by each entry's
+`target` in `deployments`, and which binding feeds it is set by that entry's
+`profile`; neither is a backend flag on the command line (see
+[Reference: push](reference.md#push) for `--deployment` and
+`--no-deployment`). Each destination has its own section below, starting with
+[To Knowledge Catalog](#to-knowledge-catalog).
 
 ## The round-trip matrix
 
 Rows are what you authored; columns are its fate in each direction. `✓` = comes
-back as authored; `—` = not present in that destination. Footnotes carry the
+back as authored, in the normal forms that
+[What pull recovers](#what-pull-recovers) lists; `—` = not present in that
+destination. Footnotes carry the
 nuances that don't fit a cell. BigQuery and Spanner each get a column; they
 agree on every structural row and differ only where a Spanner target has no
-`MEASURE` and no `OPTIONS` metadata, and in which SQL text a field reads — see
-[To Spanner](#to-spanner).
+`MEASURE` and no `OPTIONS` metadata, and in which SQL text a field reads (see
+[To Spanner](#to-spanner)).
 
 | Authored element                                               | → Knowledge Catalog             | Recovered by `pull`                            | → BigQuery                                                           | → Spanner                                                            |
 |----------------------------------------------------------------|---------------------------------|------------------------------------------------|----------------------------------------------------------------------|----------------------------------------------------------------------|
 | Entity (name, `source`)                                        | `semantic-entity` entry¹⁰       | ✓                                              | `NODE TABLE`                                                         | `NODE TABLE`                                                         |
-| Field                                                          | `schema` aspect column          | ✓ (type collapses²)                            | column on the node table¹                                            | column on the node table¹                                            |
-| Field `label`                                                  | `schema` per-field annotation   | ✓                                              | into `OPTIONS(description)`                                          | — dropped                                                            |
-| Field expression (canonical SQL)                               | only with `--emit-expressions`  | only if pushed with it                         | builds the DDL                                                       | builds the DDL                                                       |
-| Field dimension role (`is_time`)                               | only with `--emit-expressions`³ | only if pushed with it³                        | noted in `OPTIONS(description)`                                      | — dropped                                                            |
-| Primary key                                                    | `schema.primaryKey`             | ✓                                              | `KEY(...)` on the node table                                         | `KEY(...)` on the node table                                         |
-| Unique keys                                                    | `schema.uniqueConstraints`      | ✓                                              | — dropped (only PK emitted)                                          | — dropped (only PK emitted)                                          |
-| Metric                                                         | `semantic-metric` entry         | name, entity, description, instructions, type⁵ | `MEASURE`⁴                                                           | — dropped (no `MEASURE`)                                             |
-| Relationship (1:1 / 1:N)                                       | `schema-join` link¹⁵            | ✓ (name normalized⁶)                           | `EDGE TABLE`                                                         | `EDGE TABLE`                                                         |
-| Relationship (M:N / `association`)                             | — not stored                    | —                                              | `EDGE TABLE` (via junction table)                                    | `EDGE TABLE` (via junction table)                                    |
-| Entity `extends`                                               | — not modelled                  | —                                              | `LABEL` clauses + flattened fields                                   | `LABEL` clauses + flattened fields                                   |
+| Field                                                          | `schema` aspect field           | ✓ (type²)                                      | column on the node table¹                                            | column on the node table¹                                            |
+| Field `label`                                                  | `schema` per-field annotation   | ✓                                              | `OPTIONS(extensions=[("label", ...)])`                               | — dropped                                                            |
+| Field / metric `display_name` and `extended_metadata`          | — not stored yet (rejected on push)¹⁶ | —¹⁶                                            | — dropped                                                            | — dropped                                                            |
+| Field expression (`sql` and `nonportable_dialects`)            | `sql-expressions` aspect³       | ✓³                                             | builds the DDL                                                       | builds the DDL                                                       |
+| Field dimension role (`is_time`)                               | `schema` per-field `semantic`³  | ✓³                                             | `OPTIONS(extensions=[("is_time", "true")])`                          | — dropped                                                            |
+| Primary key (field names)                                      | `semantic-entity.primaryKey`    | ✓                                              | `KEY(...)` on the node table                                         | `KEY(...)` on the node table                                         |
+| Unique keys (field names)                                      | `semantic-entity.uniqueConstraints` | ✓                                          | — dropped                                                            | — dropped                                                            |
+| Metric (model-level or entity-scoped)                          | `semantic-metric` entry         | ✓ (type⁵)                                      | `MEASURE`⁴                                                           | — dropped (no `MEASURE`)                                             |
+| Relationship                                                   | `semantic-relationship` entry¹⁵ | ✓⁶                                             | `EDGE TABLE`                                                         | `EDGE TABLE`                                                         |
+| Relationship `cardinality`                                     | — not stored yet (rejected on push)¹⁵ | —¹⁵                                            | drives `EDGE TABLE` and join checks¹⁵                                | drives `EDGE TABLE` and join checks¹⁵                                |
+| Entity `extends`                                               | `semantic-entity.extends`       | ✓                                              | `LABEL` clauses + flattened fields                                   | `LABEL` clauses + flattened fields                                   |
 | Action                                                         | `semantic-action` entry¹²       | ✓¹²                                            | — not deployed¹²                                                     | — not deployed¹²                                                     |
 | Constraint                                                     | `semantic-constraint` entry¹³   | ✓¹³                                            | — not deployed¹³                                                     | — not deployed¹³                                                     |
-| `description` (entity / metric / field / relationship)         | entry description / aspect      | ✓                                              | `OPTIONS(description)`                                               | — dropped                                                            |
-| `ai_context.synonyms`                                          | — not stored                    | —                                              | `OPTIONS(synonyms=[...])`                                            | — dropped                                                            |
-| `ai_context.instructions`                                      | `guidelines` aspect⁷            | ✓⁷                                             | into `OPTIONS(description)`                                          | — dropped                                                            |
-| `ai_context.examples`                                          | — not stored                    | —                                              | into `OPTIONS(description)` (`Examples:` line)                       | — dropped                                                            |
+| `description` (entity / metric / field / relationship)         | entry description / `schema`    | ✓                                              | `OPTIONS(description)`                                               | — dropped                                                            |
+| `ai_context.synonyms`                                          | `semantic-*` aspect / `schema`  | ✓                                              | `OPTIONS(synonyms=[...])`                                            | — dropped                                                            |
+| `ai_context.instructions`                                      | `guidelines` aspect⁷            | ✓⁷                                             | `OPTIONS(extensions=[("instructions", ...)])`                        | — dropped                                                            |
+| `ai_context.examples`                                          | `overview` aspect               | ✓                                              | `OPTIONS(extensions=[("examples", ...)])`                            | — dropped                                                            |
 | Model-level `description` / `instructions`                     | on the model entry              | ✓⁸                                             | — dropped⁸                                                           | — dropped⁸                                                           |
-| Model-level `ai_context.synonyms` / `examples`                 | — not stored                    | —                                              | — dropped                                                            | — dropped                                                            |
-| Deployment target                                              | recorded on the model entry     | ✓                                              | names the graph                                                      | names the graph                                                      |
-| Binding profile (alternate physical binding)                   | — only the selected one¹⁴       | —¹⁴                                            | one graph per BigQuery-bound profile                                 | one graph per Spanner-bound profile                                  |
-| Vendor-dialect `expression` variant (non-canonical `dialects[]` entry)¹¹ | — not stored          | —                                              | — not used; a field or metric with only vendor text is left out     | fallback — builds the DDL only when no canonical `expression` exists |
-| `custom_extensions` from a vendor other than GOOGLE            | — not stored                    | —⁹                                             | — not in graph                                                       | — not in graph                                                       |
+| Model-level `ai_context.synonyms` / `examples`                 | `semantic-model` / `overview`   | ✓                                              | — dropped                                                            | — dropped                                                            |
+| `deployments` (`name`, `target`, `profile`)                    | recorded on the model entry     | ✓                                              | names the graph                                                      | names the graph                                                      |
+| Binding profile (`<model>.profile.<name>.yaml`)                | on the model's entries¹⁴        | ✓¹⁴                                            | one graph per BigQuery deployment                                    | one graph per Spanner deployment                                     |
+| Portable `sql` (`OSSIE_SQL_2026`) or vendor-dialect `nonportable_dialects[]` entry¹¹ | `sql-expressions` aspect | ✓                                              | — not used directly; translate with `kcmd import --transpile`        | — not used directly; translate `sql` with `kcmd import --transpile`  |
+| `nonportable_extensions` from a vendor other than GOOGLE       | `semantic-extensions` aspect⁹   | ✓⁹                                             | — not in graph                                                       | — not in graph                                                       |
 
 1. **Field type source.** The graph uses the source column's own type; a
    field's authored `datatype` is not carried.
-2. **Field type collapse.** Field types round-trip except one collapse:
-   `String` → un-typed. A field with no type and a `String` field both store
-   `dataType STRING` (with `metadataType` `OTHER` and `STRING` respectively),
-   and `pull` writes no `datatype` for either, so only `String` is lost.
-3. **Dimension role.** The default push omits the per-field `semantics` block,
-   so the dimension role is written only with `--emit-expressions` — and then
-   comes back as a bare `dimension: {}` marker (without `is_time`, and so on). A
-   default push drops the marker entirely.
-4. **Metric shape.** A metric must resolve to exactly one entity (otherwise the
-   push is rejected) and reduce to one supported aggregate — `SUM` / `AVG` /
-   `COUNT` / `MIN` / `MAX` — over one operand (otherwise it is skipped with a
-   warning).
-5. **Metric type.** A metric's expression is gated behind `--emit-expressions`;
-   its data type round-trips only for a concrete type (e.g. `Decimal`) — an
-   untyped, `String`, or `Opaque` metric comes back un-typed.
-6. **Relationship name.** Relationship names come back lowercased
-   (`Places_Order` → `places_order`) — the catalog stores the name only in the
-   link id. See [Writer-side follow-up](#writer-side-follow-up).
-7. **Guidelines aspect.** The `guidelines` aspect exists only for the model,
-   entities, and metrics — not fields or relationships, so field- and
-   relationship-level `ai_context.instructions` has no Knowledge Catalog home (a
-   relationship's instructions still reach BigQuery, folded into the edge's
-   `OPTIONS(description)`).
+2. **Field type.** Every concrete type round-trips. Push stores a field with
+   no `datatype` as `dataType` `Opaque`, and `pull` writes no `datatype` for an
+   `Opaque` field, so a field typed `Opaque` comes back untyped.
+3. **Expressions and dimension role.** Push stores each field's portable `sql`
+   (with no dialect) and `nonportable_dialects` entries in its entity's
+   `sql-expressions` aspect, and its dimension role and `is_time` in the
+   `schema` aspect, and `pull` rebuilds both from there.
+4. **Metric shape.** Both entity-scoped and model-level metrics must resolve to
+   exactly one concrete leaf entity for a BigQuery graph, or the push is
+   rejected. Each metric must also read every field inside `SUM`, `AVG`,
+   `COUNT`, `MIN` or `MAX`, each over one operand, and scalar SQL may combine
+   them, as in `SUM(orders.amount) / COUNT(orders.order_id)`. Otherwise the push
+   is rejected. A model-level metric calling `AGG(entity.metric)` expands its
+   entity-scoped metric when transpiled with `kcmd import --transpile`.
+5. **Metric type.** A metric's data type round-trips as a field's does (see
+   footnote 2): an untyped or `Opaque` metric comes back untyped.
+6. **Relationship name.** A relationship's name is the last segment of its
+   entry id, `<model>/relationships/<relationship>`, so it comes back as
+   written.
+7. **Guidelines aspect.** The `guidelines` aspect holds the
+   `ai_context.instructions` and the custom `ai_context` members of the model,
+   an entity, a field, a metric or a relationship. A field's `guidelines`
+   aspect sits on its entity's entry at `Schema.<field>`. Push leaves out a
+   custom member whose value Knowledge Catalog cannot store as written, such as
+   `.inf`, and warns.
 8. **Model-level metadata.** Neither graph has a home for statement-level
-   metadata — BigQuery silently drops graph-statement `OPTIONS`, and Spanner
-   carries no `OPTIONS` at all — so the model's `description` and
+   metadata: BigQuery silently drops graph-statement `OPTIONS`, and Spanner
+   carries no `OPTIONS` at all. The model's `description` and
    `ai_context.instructions` are carried into Knowledge Catalog instead.
-9. **Other custom extensions.** A `custom_extensions` block from a vendor other
-   than GOOGLE is inert on push and has no catalog entry or aspect of its own;
-   `pull` returns it from the stored copy of the model file, and leaves it out
-   only when rebuilding from the catalog metadata. The OWL importer emits none:
-   it is import-only (see [Importing an OWL ontology](owl-import.md)).
+9. **Other nonportable extensions.** A `nonportable_extensions` block from a
+   vendor other than GOOGLE goes into the `semantic-extensions` aspect of the
+   model, entity, field, metric or relationship that declares it (stored as JSON
+   text), and `pull` writes it back as a plain YAML mapping. A stored record
+   with an empty vendor name, a stored record whose data is not valid JSON of a
+   mapping, or a stored `GOOGLE` record on any of those objects stops the pull.
+   The graphs leave it out. The OWL importer emits none: it is import-only (see
+   [Importing an OWL ontology](owl-import.md)).
 10. **Logical (unbound) model.** A model with no bindings still publishes to
-    Knowledge Catalog: each entity's `source` is recorded empty (`resources: []`)
-    because there is no table behind it, and a relationship that carries no join
-    columns is skipped with a warning. When the same push also deploys a graph,
-    the catalog entries are first pruned to what the graph binds — see
-    [To Knowledge Catalog](#to-knowledge-catalog).
-11. **Vendor-dialect fallback.** What you author is the `expression.dialects[]`
-    list. `importedExpression` / `importedDialect` are not authored keys — the
-    loader *derives* them from a non-canonical dialect entry (for example the
-    MAQL or Snowflake form a metric was imported from). A BigQuery graph reads
-    a field's or metric's `BIGQUERY` entry, else its `ANSI_SQL` one, else the
-    SQL `push --transpile` translated from the vendor text. It never emits the
-    vendor text. A field with none of these is left out of its node table with
-    a warning. A metric with none, or one that aggregates such a field, is
-    skipped with a warning. A Spanner graph builds from the canonical
-    (BigQuery/ANSI) variant and uses the vendor text verbatim when no canonical
-    variant exists. See
+    Knowledge Catalog. An entity with no `source` gets an entry whose
+    `semantic-entity` aspect records no source, and a relationship with no join
+    fields still gets its entry and its links.
+11. **Portable `sql` and vendor-dialect fallback.** What you author is an
+    `expression` object with portable `sql` (`OSSIE_SQL_2026`),
+    `nonportable_dialects[]` entries from the nine closed SQL dialects, or both
+    (see [Model spec §2.5](model_spec.md#25-expressions)).
+    `importedExpression` / `importedDialect` are not authored keys: the loader
+    *derives* them from a non-canonical dialect entry (for example the
+    `SNOWFLAKE` or `DATABRICKS` form a metric was imported from). In a model
+    file, `kcmd import --transpile` adds a `BIGQUERY` entry to
+    `nonportable_dialects` for a top-level `sql`, vendor-only, or double-quoted
+    `ANSI_SQL` expression when it can translate the text, and adds a `SPANNER`
+    entry (after `BIGQUERY`) for a top-level `sql` expression (skipping an
+    existing `SPANNER` or unquoted `ANSI_SQL` entry). In each profile, it adds
+    `BIGQUERY` when all bound tables are in BigQuery or BigLake, and `SPANNER`
+    (from top-level `sql` only) when all bound tables are in Spanner GoogleSQL.
+    Without the translation, kcmd warns about untranslatable or double-quoted
+    text on a BigQuery or verified Spanner GoogleSQL table. Spanner, MySQL
+    and Databricks also read a double-quoted name as text, so kcmd warns about
+    that kind on their tables, apart from a Spanner table in a
+    PostgreSQL-dialect database, which push, `kcmd profiles` and import judge as
+    `POSTGRES` once they read its database's dialect.
+    On a table in another database, it warns about a field or metric with no
+    text that table runs. Push rejects a missing engine or `ANSI_SQL` entry on
+    any binding used by a deployment: every bound field on a deployed binding,
+    every unexcluded metric on a BigQuery deployment (inline or named profile),
+    and every kept metric on a deployed named profile. On a deployed inline
+    AlloyDB binding, push rejects missing-dialect fields and warns on
+    missing-dialect metrics. On undeployed inline bindings (for example a
+    catalog-only push of a portable `sql`-only model) and undeployed named
+    profiles, push warns and still succeeds. `kcmd import` runs the same dialect
+    check on AlloyDB tables and on Cloud SQL, Spanner, and third-party tables
+    whose dialect it can read. On a deployed binding, `kcmd import --input
+    first-party` rejects missing dialect text with push's error, whereas default
+    third-party `kcmd import` reports it as a warning and writes the output
+    file. On an undeployed binding, `kcmd import` warns in either mode. When
+    import cannot read a table's dialect, it warns and skips the checks that
+    need it.
+    For their runtime warnings, `kcmd skills-generate` and `kcmd profiles
+    --print-store` do not look up a third-party table's dialect. When a model in
+    the scope can receive `--transpile` advice, they read each Spanner
+    database's dialect from Spanner and use that verified dialect; otherwise, or
+    when a Spanner database read fails, they assume `SPANNER` and withhold
+    Spanner `--transpile` advice for unread Spanner databases. The check
+    `--print-store` runs on the named profiles reads each table's dialect as
+    push does.
+    Import reads a Cloud SQL table it cannot look up as MySQL when the name has
+    no schema. On any
+    other table whose dialect a command has not looked up, kcmd warns only about
+    a field or metric with no text in any dialect the table's name allows. A
+    BigQuery
+    graph reads a field's or metric's `BIGQUERY` entry, else its `ANSI_SQL` one. It never emits the
+    vendor text or top-level `sql` directly. Push rejects a field or unexcluded
+    metric with neither on any BigQuery deployment (on undeployed bindings, push
+    warns instead; printing DDL directly outside `kcmd push` leaves out such a
+    field or metric, or a metric that aggregates such a field, with a warning).
+    A Spanner graph reads a field's `SPANNER` entry, else its `ANSI_SQL` one:
+    push rejects a field with neither on any Spanner deployment, while printing
+    DDL directly outside `kcmd push` leaves it out with a warning. See
     [Model spec §2.5](model_spec.md#25-expressions).
 12. **Actions.** An action reaches Knowledge Catalog only, as one
     `semantic-action` entry under the model entry, and `pull` reads it back from
@@ -120,76 +171,74 @@ agree on every structural row and differ only where a Spanner target has no
     all that push does with a constraint; what settles one is a run, and the
     runtime an application embeds is what puts each guard to a judge before the
     write.
-14. **Binding profiles.** A model may define several physical realizations, one
-    per binding profile. `--all-profiles` deploys a graph for every profile that
-    declares a deployment target, each to the backend its own target names; a
-    profile without one is skipped, and two profiles claiming the same graph are
-    rejected before anything deploys. Knowledge Catalog still records a single
-    binding — the one named by `--profile`, else the default binding, which is
-    what an `--all-profiles` run always records, the two flags being mutually
-    exclusive. See [Binding profiles](profiles.md).
-15. **Relationships with no link.** Knowledge Catalog keeps one `schema-join`
-    link between two entries, so when several relationships join the same two
-    entities, push links the first one it can publish and skips the rest with
-    a warning. Knowledge Catalog does not support a relationship from an entity
-    to itself, so push skips it with a warning. The catalog metadata holds no
-    link for a skipped relationship. `pull` still returns it from the stored
-    copy of the model file, and leaves it out only when it rebuilds the file
-    from the metadata.
+14. **Binding profiles and deployments.** A model may define several physical
+    realizations in sibling `<model>.profile.<name>.yaml` files and reference
+    them from `deployments` (see [Binding profiles](profiles.md) and
+    [Reference: push](reference.md#push)); two deployments claiming the same
+    target are rejected before anything deploys. Push records each named
+    profile and what it binds on the model's entries, and `pull` rebuilds one
+    profile file per named profile from them. The catalog stores no profile's
+    actions, so a pulled profile file keeps the actions the local one binds.
+    A named profile may also declare `entities_exclude` to exclude concrete
+    entities. Knowledge Catalog does not store `entities_exclude` yet.
+    `kcmd push` (including `--deployment` and `--no-deployment`) and
+    `kcmd import --input first-party` (with or without `--transpile`, writing
+    no files) reject any named profile with non-empty `entities_exclude`.
+    `kcmd profiles` prints the profile coverage along with `push rejects:`
+    and exits non-zero. `kcmd skills-generate` and
+    `kcmd profiles --print-store` accept non-empty `entities_exclude`.
+    Empty `entities_exclude: []` is accepted as a no-op everywhere.
+15. **Relationship entries, cardinality, and links.** Each relationship gets
+    its own `semantic-relationship` entry holding its endpoints and join fields.
+    A `semantic-link` joins each ordered `(from, to)` pair of distinct related
+    entities (including opposite-direction relationships, excluding
+    self-relationships) and lists their relationships in declaration order, so
+    several relationships in the same direction between the same two entities
+    share one link. A `reference` link runs from each relationship's entry to
+    each of its two entities (one `reference` link for a self-relationship).
+    `kcmd` parses and validates relationship `cardinality` (`ManyToOne`,
+    `OneToMany`, `OneToOne`), which drives graph DDL and join checks. Knowledge
+    Catalog does not store `cardinality` yet. `kcmd push`, `kcmd profiles`, and
+    `kcmd import --input first-party` reject models that declare `cardinality`.
+    Default third-party `kcmd import` warns and writes the output file, and
+    `kcmd skills-generate` and `kcmd profiles --print-store` skip the Knowledge
+    Catalog aspect check.
+    `kcmd pull` reads each relationship from its entry and reads no link.
+    `kcmd pull` and an overwrite `kcmd push` over a stored 0.3.0 model reject
+    any stored 0.3.0 `semantic-relationship` entry carrying a recognized
+    `cardinality`.
+16. **Display name and extended metadata.** `kcmd` parses and validates
+    `display_name` and `extended_metadata` on fields, entity-scoped metrics, and
+    model-level metrics. Neither BigQuery nor Spanner graph DDL carries them.
+    Knowledge Catalog does not store them yet. `kcmd push`, `kcmd profiles`, and
+    `kcmd import --input first-party` reject models that declare them. Default
+    third-party `kcmd import` warns and writes the output file, and
+    `kcmd skills-generate` and `kcmd profiles --print-store` skip the Knowledge
+    Catalog aspect check.
+    `kcmd pull` reads no `display_name` or `extended_metadata` from Knowledge
+    Catalog.
 
 ## To Knowledge Catalog
 
-The catalog holds the model's metadata and a copy of each model file and profile
-file. Every resource type it uses is a built-in system type under
-`dataplex-types/global`, apart from the custom `semantic-action`,
-`semantic-constraint` and `semantic-model-file` pairs that `kcmd init`
+The catalog holds the model's metadata. Every resource type it uses is a
+built-in system type under `dataplex-types/global`, apart from the custom
+`semantic-action` and `semantic-constraint` pairs that `kcmd init`
 provisions. A push references those types and never creates them (see
 [Reference → What gets created in Knowledge Catalog](reference.md#what-gets-created-in-knowledge-catalog)).
 
-What is recorded depends on the push. A catalog-only push (`--no-profile`), or a
-purely logical model with no bindings, records the whole model: every entity,
-metric, and relationship the document declares, apart from the relationships in
-footnote 15. A push that also deploys a graph
-first prunes the model to what that graph binds, so an unbound field — and any
-entity, metric, or relationship that depends on it — is left out of the catalog
-entries too. A pull still returns the authored model file from its stored copy.
-Only a model file that pull rebuilds from the catalog metadata comes back as the
-bound view.
+Every push publishes the model file as written to Knowledge Catalog: every
+entity, metric, and relationship the document declares. A `pull` rebuilds the
+model and profile files from that metadata alone, and changes a local file only
+where it differs (see [What pull recovers](#what-pull-recovers)).
 
-A logical model still produces complete entries. Each entity's `source` is
-recorded empty (`resources: []`) because there is no table behind it, and a
-relationship that carries no join columns is skipped with a warning.
+A logical model still produces complete entries (footnote 10).
 
-**One binding, not all of them.** A model may define several physical
-realizations — an analytical binding onto BigQuery and an operational one onto
-Spanner, say — and `kcmd push --all-profiles` deploys a graph for each. The
-catalog leg does not fan out with it: it runs once, against the profile named by
-`--profile`, otherwise the default binding. So a bare `kcmd push` and a
-`kcmd push --all-profiles` write the same entries and differ only in how many
-graphs they deploy.
-
-Nor do successive pushes accumulate. Entry ids are derived from logical names
-alone — model, entity, metric — with no profile component, so pushing a second
-profile reconciles the catalog to *that* binding rather than adding to what the
-first one wrote: shared elements have their `source` swapped to the new profile's
-tables, and — on a push that deploys a graph, and so prunes — an entity or metric
-the new binding cannot answer is deleted rather than left behind. The catalog
-therefore describes one physical realization at a time. It records that binding's
-deployment target and tables, but never the profile's name, and never that the
-other profiles exist. A `pull` returns whichever was written last. Keep the
-profile files — the catalog is not their store.
-
-By default the catalog does **not** store the SQL expressions: the published
-system-type templates do not yet carry a per-field `semantics` block or a
-`semantic-metric.expression` field, so the default push omits them. Pass
-`--emit-expressions` to write the canonical GoogleSQL/ANSI expression once the
-templates gain the fields. The catalog never stores `ai_context.synonyms` /
-`examples`, field-level `ai_context` (only model, entity, and metric
-`instructions` have a home, in the `guidelines` aspect), or the original vendor
-SQL (`importedExpression` — for example the MAQL or Snowflake form a metric was
-imported from). Those stay in your authored document. The expressions build the
-graph SQL. The vendor SQL builds only Spanner graph SQL, when no canonical
-expression exists.
+**Model file and sibling profile files.** A model may define several physical
+realizations (such as an analytical binding onto BigQuery in
+`<model>.profile.analytical.yaml` and an operational one onto Spanner in
+`<model>.profile.operational.yaml`) and list both in `deployments`. Push records
+each named profile in the catalog metadata, and `pull` rebuilds the profile
+files from it (footnote 14; see [Reference: push](reference.md#push)).
 
 **Actions** follow the same one-entry-per-element rule as everything else: each
 becomes a `semantic-action` entry under the model entry, carrying its executor,
@@ -200,51 +249,42 @@ from a field round-trips as the projection it was authored as: the aspect
 stores `concept` and `field` alongside the resolved scalar `type`, and a pull
 writes the projection back out without the type, so re-loading resolves it from
 the same field and arrives at the same parameter. Two things about a projection
-do not survive the trip. Its `label` and `ai_context` are dropped — the aspect
-has nowhere to put them, so a pull recovers the parameter's `description` and
-not those two. And the wording a pull does recover comes back as the
+do not survive the trip. Its `label` and `ai_context` are dropped because the
+aspect has nowhere to put them, so a pull recovers the parameter's `description`
+and not those two. And the wording a pull does recover comes back as the
 parameter's own: the loader resolves an inherited `description` into the
 parameter when the model loads, and nothing downstream can tell that apart from
 one the author typed, so a pulled document states it where the original left it
 to the field. Re-loading gives the same parameter, but the field and the
 parameter now each hold a copy, and changing the field no longer moves it.
-A projection whose field is not in the pulled document — pruning drops an
-entity no binding reaches — comes back as a declared parameter carrying the
-resolved `type` instead, since emitting a `concept`/`field` pair that resolves
-to nothing would write a document that will not load. A `sql` executor
+A projection whose field is not in the pulled document comes back as a
+declared parameter carrying the resolved `type` instead, since emitting a
+`concept`/`field` pair that resolves to nothing would write a document that will
+not load. A `sql` executor
 round-trips its `statements` with the rest: they are the
 write, not a note about it, so a catalog that dropped them would describe an
 action nobody could re-deploy. The entry type is custom, so `kcmd init` creates
 it; a model that declares no action never needs it.
 
 What an action affects round-trips as a fact, not as the text it was authored
-in. The two authored shapes — the bare name and the record — are one shape in
+in. The two authored shapes (the bare name and the record) are one shape in
 the model, so a record carrying nothing but a concept (`- concept: Account`)
 comes back as the bare `Account`, which says the same thing. Everything after
 that first pass is byte-for-byte stable.
 
 `affects` stores only what the author wrote, which is why it survives a partial
 pull intact. Whether a `concept` is an entity or an edge is not recorded, so
-nothing about it has to be re-resolved — and nothing can go stale. That matters
-most for a many-to-many relationship, which never reaches the catalog at all: a
-pull recovers relationships from the schema-join entry links, which carry the
-foreign-key edges only, so a concept naming an M:N edge would look unresolvable
-on a model that is perfectly well-formed. It comes back untouched instead.
+nothing about it has to be re-resolved, and nothing can go stale.
 
 **Constraints** publish the same way: each becomes a `semantic-constraint` entry
-under the model entry, with the rule and any `instructions` in a
+under the model entry, with the `judgment` rule and any `instructions` in a
 `semantic-constraint` aspect and the `description` as the entry's own summary.
-Name, description, `on_violation`, `severity`, instructions, and whichever body
-states the rule — `expression` or `judgment` — round-trip losslessly through
-`pull`. A constraint that declares neither routing word comes back without them
-rather than with a default filled in. The aspect also carries a derived
-`evaluation` field, `deterministic` or `judged`, which a pull recomputes from
-the body rather than reading, so it can never come back disagreeing with the
-rule beside it; it is not written into the authored document, because a derived
-value in an authored file is a value that can go stale. An entry that states
-both bodies, or neither, is skipped with a warning rather than pulled into a
-model that would then fail its own push. That entry type is custom too, and a
-model that declares no constraint never needs it.
+Name, description, `on_violation`, `severity`, instructions, and `judgment`
+round-trip losslessly through `pull`. A constraint that declares no `severity`
+comes back without one rather than with a default filled in. An entry in the
+catalog that holds an old `expression` body or no `judgment` is skipped with a
+warning rather than pulled into a model that would fail push. That entry type
+is custom too, and a model that declares no constraint never needs it.
 
 ## To BigQuery
 
@@ -253,107 +293,624 @@ to it. The structure becomes the node tables, edge tables, and measures; the
 descriptive metadata is written into each element's `OPTIONS(...)` in the graph
 (visible with `--print`).
 
-BigQuery's graph `OPTIONS` give an element a `description` string and a `synonyms`
-array. `synonyms` is the only part with a dedicated option, so it carries across
-structurally, as its own array. The rest — `description`, `instructions`,
-`examples`, and a field's `label` — share the single `description` string, so
-they are combined into it (examples as an `Examples: …` line). Their content is
-preserved; their separate structure is not.
+BigQuery's graph `OPTIONS` give an element a `description` string, a `synonyms`
+array, and an `extensions` array of `(key, value)` string pairs. `synonyms`
+carries across structurally as `synonyms=[...]`. `ai_context.instructions` and
+`ai_context.examples` carry across in `extensions=[...]` as
+`("instructions", "...")` and `("examples", "[...]")`, with `examples`
+serialized as a JSON array string. Custom `ai_context` members stay out of the
+DDL. A field's `label` carries across in `extensions=[...]` as
+`("label", "...")`. A field that is a time dimension gets `("is_time", "true")`.
+`OPTIONS(description)` holds only the element's own `description`.
 
 The model's own statement-level metadata has nowhere to go: BigQuery silently
-drops graph-statement `OPTIONS`, so the model's `description` / `ai_context` are
-not in the graph — the `description` and `ai_context.instructions` are carried
-into Knowledge Catalog instead. Unique keys beyond the primary key are also
-dropped (only the primary key is emitted). The imported vendor SQL is never
-emitted. The graph builds each field and metric from its `BIGQUERY` entry, else
-its `ANSI_SQL` one, else the SQL `push --transpile` translated from the vendor
-SQL. A field with none of these is left out of its node table with a warning. A
-metric with none, or one that aggregates such a field, is skipped with a
-warning.
+drops graph-statement `OPTIONS`, so the model's `description` and `ai_context`
+are not in the graph. The `description` and `ai_context.instructions` are
+carried into Knowledge Catalog instead. Of an entity's keys only its primary key
+is emitted as `KEY(...)`; `unique_keys` are dropped. Neither `display_name` nor
+`extended_metadata` is emitted. The imported vendor SQL and portable `sql` are
+never emitted directly. `kcmd import --transpile` adds a `BIGQUERY` entry under
+`nonportable_dialects` in a model file (and in each BigQuery/BigLake profile)
+for a top-level `sql`, vendor-only, or double-quoted `ANSI_SQL` expression when
+it can translate the text.
+The graph builds each field and metric from its `BIGQUERY` entry, else its
+`ANSI_SQL` one. Push rejects a field or unexcluded metric with neither on any
+BigQuery deployment (on undeployed bindings, push warns instead). Printing DDL
+directly outside `kcmd push` leaves out such a field or metric, or a metric
+that aggregates such a field, with a warning.
+
+### What import translates to BigQuery
+
+`kcmd import --transpile` sees only the SQL text. So it translates only common
+SQL that gives the same value in BigQuery for ordinary data, whatever the
+column types are. It translates aggregates, CASE, COALESCE and other NULL
+handling, arithmetic beside a number or a SUM, COUNT or AVG, most comparisons,
+basic casts, and a few string and date functions. Its warning about any other
+text names the first part it does not translate. It names a function and a
+date part as the author wrote them, such as `CHAR_LENGTH` or `DATEPART` with
+part `w`. A column name that BigQuery cannot read without quotes, such as
+`straße` or `extract`, gets backticks. An `OSSIE_SQL_2026` text follows its
+own rules, in
+[How import translates OSSIE_SQL_2026](#how-import-translates-ossie_sql_2026).
+
+It reads each database's SQL under that database's default settings:
+PostgreSQL, MySQL, SQL Server and Databricks in UTC, Snowflake in
+America/Los_Angeles with TIMESTAMP read as TIMESTAMP_NTZ, and Spanner in
+America/Los_Angeles. A database set up another way can need its `BIGQUERY`
+entries edited by hand.
+
+It translates a date or time plus or minus an amount of one unit. The value
+can be a column, a cast to DATE, a DATE literal, the current date, the current
+timestamp, a cast to a timestamp type where the list below names one, or,
+where the list allows, another such sum. MIN or MAX of such a value gets what
+the value gets, as does Snowflake's DATE_TRUNC, whose value keeps the type of
+its date. Each way a database writes the same sum gets the same BigQuery
+value and type: `+` or `-` with an INTERVAL, a function such as DATE_ADD,
+ADDDATE, DATEADD or TIMESTAMPADD with any unit name the database documents, or
+a whole number of days. The amount is a whole number. In a function and in
+MySQL's INTERVAL it can also be an expression, such as a column, which import
+writes as it is. BigQuery rejects an amount that is not an INT64, where the
+database may round it. In MySQL's INTERVAL, an expression that may not be a
+whole number, such as `n * 1.5` or AVG(n), stays untranslated. An amount
+that is visibly an INTERVAL, such as `3 * INTERVAL 1 DAY` in Databricks'
+date_add, stays untranslated, as the database rejects it. SQL Server's
+DATEADD reads a string of a whole number, such as '1', as the number. A column
+can be a DATE, a DATETIME or a TIMESTAMP in BigQuery, so import adds to a column
+only the units that keep the value and type of each. It also adds months,
+quarters and years to a column, which BigQuery rejects for a TIMESTAMP column.
+From MySQL, Snowflake, Databricks and SQL Server it adds a week to a column as
+7 days, which BigQuery's DATE_ADD also adds to a TIMESTAMP. An amount n of weeks
+that is an expression becomes `7 * (n)` days. These are the units it adds, by
+database. Milliseconds and microseconds go wherever seconds go in PostgreSQL,
+Snowflake and Databricks, which name both, and in MySQL, which names
+microseconds.
+
+- MySQL: every unit from seconds to years to a column and to a value it can
+  see is a DATE, such as the current date.
+  It writes NOW(), CURRENT_TIMESTAMP, LOCALTIMESTAMP and LOCALTIME as
+  DATETIME_TRUNC(CURRENT_DATETIME('UTC'), SECOND), a DATETIME in whole seconds
+  as in MySQL, and adds every unit from seconds to years to it.
+  A date or a time it can see, such as the current date, a date function or
+  date arithmetic on any value, stays untranslated where MySQL uses it as a
+  number or as text. That is in `+`, `-` or `*`, such as `CURDATE() + 1`,
+  negated, or compared with a number or text, also in BETWEEN, IN and CASE,
+  such as `CURDATE() = YEAR(d)` or `CURDATE() = '20240105'`. MySQL turns the
+  date into its digits beside a number, such as 20240101, and reads text
+  beside it as a date by its own rules. With `=`, `<` and the like, and as
+  the bounds of a date in BETWEEN, a string of a date that exists, written
+  YYYY-MM-DD beside a date, or with HH:MM:SS and up to six digits of a
+  fraction beside only DATETIME values, reads as the same value in BigQuery,
+  so `CURDATE() >= '2024-01-01'` is translated as written. IN and CASE stay
+  untranslated with such a string, since MySQL matches strings with each
+  other as text. NULLIF with a date first, a date among number or text
+  results of one COALESCE, IFNULL, IF or CASE, and a string beside an
+  INTERVAL, such as `'2024-01-31' + INTERVAL 1 DAY`, stay untranslated too,
+  since MySQL gives text there. So does NULLIF with a date second, since the
+  first value may be a date, a number or text. A value whose type import
+  cannot see, such as a column or `d + 1`, does not count, so `IF(flag,
+  CURDATE(), d + 1)` is translated as written.
+  A sum that names its INTERVAL first adds it to all that follows, as MySQL
+  does, so `INTERVAL 1 MONTH + CURDATE() - INTERVAL 1 DAY` subtracts the day
+  first. A compound unit, such as HOUR_MINUTE in `INTERVAL '1:30'
+  HOUR_MINUTE`, becomes one INTERVAL per part, read from a number or a string
+  by MySQL's rules: fewer numbers fill the smallest parts, and the digits of
+  microseconds are a fraction of a second. The parts are then added as a sum
+  of INTERVALs is, below.
+- PostgreSQL: every unit to a column, to a DATE and to a DATE plus an
+  INTERVAL, and to the current timestamp, which stays a TIMESTAMP. A cast to
+  timestamp gets what a DATE plus an INTERVAL gets, and a cast to timestamptz
+  what the current timestamp gets. A DATE plus an INTERVAL gives a DATETIME,
+  as it gives a timestamp in PostgreSQL. Months
+  and years go to the current timestamp as a DATETIME in UTC, which BigQuery
+  reads back as a TIMESTAMP: `NOW() + INTERVAL '1 month'` becomes
+  `TIMESTAMP(DATETIME(CURRENT_TIMESTAMP(), 'UTC') + INTERVAL 1 MONTH, 'UTC')`.
+  An INTERVAL string can name several units, such as '1 day 2 hours', and
+  decades, centuries and millennia, which count as 10, 100 and 1000 years. A
+  cast to INTERVAL with fields, such as `'90 minutes'::interval hour`, and
+  `INTERVAL '90 minutes' HOUR` become the INTERVAL PostgreSQL computes, here
+  `INTERVAL 1 HOUR`.
+- Snowflake: every unit from seconds to years to a column and to a DATE. It
+  writes CURRENT_TIMESTAMP as CURRENT_DATETIME('America/Los_Angeles') and adds
+  days, weeks, months, quarters and years to it. An INTERVAL string
+  names at most days, and DATEADD names any unit. A cast to TIMESTAMP or
+  TIMESTAMP_NTZ, and a value plus hours, minutes or seconds, is a
+  TIMESTAMP_NTZ, a DATETIME in BigQuery, and gets every unit.
+  TRY_CAST to TIMESTAMP or TIMESTAMP_NTZ stays untranslated. Snowflake's
+  TRY_CAST reads date and time formats that BigQuery's SAFE_CAST does not,
+  such as '05-Mar-2016', '03/05/2016 10:00:00' or a number of seconds since
+  1970, so BigQuery would give NULL where Snowflake gives a value.
+- Databricks: days, weeks, months and years to a column and to a DATE.
+  date_add, date_sub and two-argument dateadd give a DATE, as in Databricks.
+  timestampadd, and three-argument dateadd and date_add, such as
+  `dateadd(HOUR, 3, d)`, add every unit to a DATE or the current timestamp,
+  which they read as a TIMESTAMP, and nothing to a column, which can keep its
+  TIMESTAMP_NTZ type. timestampdiff, and three-argument datediff and
+  date_diff, count days and smaller units, and weeks of 7 days, as BigQuery's
+  TIMESTAMP_DIFF does between TIMESTAMP(x) values. They count months, quarters
+  and years by the calendar as Databricks does: whole months to the end's day
+  of the month, where the end counts a day nearer the start when its time of
+  day has not reached the start's. Two-argument datediff and date_diff count
+  the days from their second value to their first, as `DATE_DIFF(end, start,
+  DAY)` does. A DATE stays as it is. A column, the current timestamp or a
+  string of a date, with or without a time of day, is read as its date with
+  `CAST(CAST(x AS DATETIME) AS DATE)`, as date_add reads it. BigQuery rejects
+  a string that Databricks reads in another form, such as '2024-02'.
+  Seconds, minutes and hours go to TIMESTAMP(x) of a DATE, its midnight in
+  UTC, which gives a TIMESTAMP as in Databricks. It adds seconds, minutes,
+  hours, days and weeks to the current timestamp, a TIMESTAMP, and months and
+  years to it as a DATETIME in UTC, as from PostgreSQL.
+  Databricks reads the amount of its date functions, and a whole number added
+  to a DATE, as an INT. It wraps a larger amount, such as 4294967301 as 5, or
+  rejects it, where BigQuery adds the whole amount. So a number outside the
+  INT range stays untranslated. An amount of microseconds, milliseconds,
+  seconds or minutes that is not a number stays untranslated too, since 2^31
+  minutes, about 4083 years, can still move a date to one in the years 1 to
+  9999. 2^31 hours cannot, and BigQuery rejects such an amount of hours or
+  longer units.
+- SQL Server: days, weeks, months, quarters and years to a column and to a
+  date, such as a cast to date or CURRENT_DATE, and minutes and hours to a
+  column, which BigQuery rejects for a DATE column, as SQL Server rejects them
+  for a date. Seconds stay untranslated on a column, since SQL Server ignores
+  -30 to 29 seconds added to a smalldatetime. It writes GETDATE() and
+  CURRENT_TIMESTAMP as CURRENT_DATETIME('UTC'), a DATETIME as in SQL Server,
+  and adds every unit from seconds to years to it. A number added to it counts
+  days, as in SQL Server. Its fraction becomes the hours, minutes, seconds or
+  milliseconds it holds, so `GETDATE() + 1.25` adds 30 hours. A fraction that
+  is not whole hundredths of a second stays untranslated, since SQL Server
+  rounds it to 1/300 of a second. DATEADD of milliseconds or smaller units
+  stays untranslated, since a datetime rounds them to 1/300 of a second.
+
+From PostgreSQL, Snowflake and Databricks, a whole number added to a DATE
+counts as days. Added to a DATE that COALESCE, IF or CASE gives, such as
+`COALESCE(d, CURRENT_DATE) + 1`, it stays as written. A column plus a whole
+number, such as `(d + 1) + INTERVAL '1 day'`, gets an INTERVAL as a DATE does.
+None of the three adds an INTERVAL to a number or a whole number to a
+timestamp, and BigQuery does neither. Import translates no date arithmetic
+from ANSI_SQL, since the databases an ANSI_SQL
+text runs on add a unit as different types. It also leaves NULLIF of a date
+or a time in an ANSI_SQL text untranslated, since MySQL gives it as text. From
+a SPANNER text it keeps DATE_ADD, DATE_SUB, TIMESTAMP_ADD and TIMESTAMP_SUB,
+and weeks, days, hours and
+minutes added with `+` or `-`, which BigQuery adds as Spanner does. A week is
+7 days in both. The amount is a whole number or an expression, such as
+`INTERVAL (1+1) DAY`. EXTRACT takes an INTERVAL of any unit, or a sum,
+difference or negation of them, since Spanner and BigQuery give its parts the
+same way. So do a comparison, BETWEEN, IN and a
+CASE with a value, since both compare a month as 30 days and a day as 24
+hours. Months, quarters and years added with `+` or `-` stay untranslated,
+since Spanner adds them to no TIMESTAMP and adds no INTERVAL to a DATE. From
+the other databases, import leaves any other date arithmetic untranslated,
+such as an INTERVAL of a fraction.
+PostgreSQL's DATE_TRUNC of a column plus an INTERVAL stays untranslated, since
+DATE_TRUNC gives a timestamptz for a date column and a timestamp for a
+timestamp column. COALESCE, IF or CASE of a column and a DATE plus an INTERVAL
+stays untranslated, since the column can give it another type. A Databricks
+TIMESTAMP_NTZ column, for one, keeps its type where a DATE plus hours becomes
+a TIMESTAMP.
+
+From PostgreSQL and Databricks, import also translates a sum or difference of
+INTERVALs, such as `INTERVAL '1 day' + INTERVAL '2 hours'`, and an INTERVAL
+times an amount. Alone, it becomes BigQuery's INTERVAL sum as written. Added
+to a value, it gets the form and type that its smallest unit gets in the list
+above. Where that form is `+`, import keeps the sum as written, and each of
+its units must be one the list adds to the result. A sum with months or years
+on the current timestamp goes to its DATETIME in UTC as a whole. BigQuery then
+adds months first, then days, then time, as PostgreSQL and Databricks do.
+Where that form is DATE_ADD, the INTERVALs must add up to one amount of their
+smallest unit, so they must all be months and years, or all be weeks and
+smaller units. An INTERVAL times a whole number adds the product. Times
+another amount n, the sum is an expression of n, such as `(-36 + (n))` months,
+which BigQuery rejects unless n is an INT64. An amount that may not be a
+whole number, such as 1.5, '2', NULL, AVG(n) or n / 2, stays untranslated,
+since BigQuery multiplies an INTERVAL only by an INT64. Databricks multiplies
+weeks and smaller units into seconds, so `current_date() + 3 * INTERVAL 1 DAY`
+gives a TIMESTAMP and becomes `TIMESTAMP(CURRENT_DATE) + 3 * INTERVAL 1 DAY`.
+Databricks' `CURRENT_DATE + (INTERVAL 1 MONTH + INTERVAL 1 YEAR)` becomes
+`DATE_ADD(CURRENT_DATE, INTERVAL 13 MONTH)`. A Databricks sum joins months and
+years, or weeks and smaller units, as Databricks does. A single INTERVAL,
+alone or compared, becomes BigQuery's INTERVAL. BigQuery compares a month as
+30 days and a day as 24 hours, as PostgreSQL does. Databricks compares no
+INTERVAL of months or years with one of smaller units, so that comparison
+stays untranslated. So does AVG of an INTERVAL and an INTERVAL divided
+by a number, since BigQuery rounds them down to whole microseconds. PostgreSQL
+and Databricks round to the nearest microsecond, and Databricks gives a
+year-month INTERVAL in whole months. BigQuery's NULLIF takes no INTERVAL when
+the query runs, though a dry run accepts it, so NULLIF with an INTERVAL
+becomes `IF(a = b, NULL, a)`, also from Spanner.
+
+From PostgreSQL and Databricks, a DATE or a DATETIME that import can see
+beside a TIMESTAMP, compared with it or as a result of one COALESCE, IF or
+CASE, gets TIMESTAMP(x), its midnight or wall-clock time in UTC, as those
+databases read it: `CURRENT_DATE - 7 < NOW()` becomes
+`TIMESTAMP(DATE_SUB(CURRENT_DATE, INTERVAL 7 DAY)) < CURRENT_TIMESTAMP()`.
+
+From PostgreSQL and Databricks, a difference of two dates or times that import
+can see, one of them a timestamp or a timestamptz, is an INTERVAL of days and a
+time of day with one sign, such as `1 day 23:00:00`. BigQuery gives the
+difference of two TIMESTAMPs in hours, here `47:00:00`, so import writes
+`JUSTIFY_HOURS(TIMESTAMP(a) - TIMESTAMP(b))`, which moves each whole 24 hours
+into days as those databases do. `CURRENT_DATE - NOW()` becomes
+`JUSTIFY_HOURS(TIMESTAMP(CURRENT_DATE) - TIMESTAMP(CURRENT_TIMESTAMP()))`. A
+difference with a column stays untranslated, since the column's type is not
+visible: a PostgreSQL date column minus a date is a number of days.
+Arithmetic on such a difference stays untranslated too.
+
+PostgreSQL's EXTRACT of an INTERVAL that import can see, such as
+`INTERVAL '25 hours'` or such a difference, gives each part as a numeric, and
+its DATE_PART gives a double. BigQuery's EXTRACT gives the same parts, since
+both keep the months, days and time of an INTERVAL apart: the hours of
+`INTERVAL '25 hours'` are 25 in both. Import casts the part to NUMERIC, or to
+FLOAT64 for DATE_PART. It writes seconds, milliseconds and microseconds from
+BigQuery's whole seconds and their microseconds, and a quarter, decade, century
+or millennium from the months or years. It writes the epoch with a year of
+365.25 days and a month of 30 days, as PostgreSQL counts it. Databricks'
+EXTRACT of an INTERVAL stays untranslated, since Databricks keeps a day and
+time INTERVAL as one count of microseconds: the hours of `INTERVAL 25 HOURS`
+are 1 there and 25 in BigQuery.
+
+BigQuery rejects IN and a CASE with a value over an INTERVAL when the query
+runs, though a dry run accepts them. From PostgreSQL, Databricks and Spanner,
+IN, NOT IN and a CASE with a value over an INTERVAL become the equalities they
+compare by, where each value is an INTERVAL literal, a sum, difference or
+negation of them, a column or NULL: `x IN (a, b)` becomes `(x = a OR x = b)`,
+and `CASE x WHEN a` becomes `CASE WHEN x = a`. They give the same truth values,
+also for NULL. With any
+other value, such as `INTERVAL '1 day' * 2` or a difference of dates, they stay
+untranslated. An equality with a NULL is NULL whatever the other value is, and
+BigQuery's `=` takes no literal NULL, so it becomes a NULL of type BOOL, such
+as `CAST(NULL AS BOOLEAN)`.
+
+BigQuery rejects a translated field when a column's BigQuery type is not the
+one the expression needs, such as a DATETIME column compared with PostgreSQL's
+NOW(), a TIMESTAMP column compared with MySQL's NOW(), or a TIMESTAMP column
+plus a month. Then edit that field's `BIGQUERY` entry.
+
+The BigQuery value can differ from the source's value in these cases:
+
+- A decimal, boolean or timestamp column joined into text takes BigQuery's
+  text format, such as '12.5' for 12.50.
+- A MySQL date column plus a number gives a date in BigQuery where MySQL gives
+  a number.
+- A DATE literal or a cast of a date string to DATE, compared with a column,
+  becomes the plain string. Snowflake, Databricks and SQL Server compare a
+  text column with a date as a date, so a text column holding
+  '2024-01-01 10:00:00' matches the date 2024-01-01 there and not in BigQuery.
+  A Databricks CAST to DATE stays SAFE_CAST instead, which BigQuery refuses
+  beside a text or TIMESTAMP column.
+- A Snowflake TIMESTAMP_LTZ or TIMESTAMP_TZ column plus or minus days or weeks
+  can be an hour off across a daylight saving change. Snowflake adds a day in
+  its default time zone, America/Los_Angeles, where BigQuery adds 24 hours.
+- A MySQL TIMESTAMP column plus or minus a unit of a week or less gives a
+  DATETIME in MySQL and a TIMESTAMP in BigQuery, with the same value in UTC.
+- SQL Server's GETDATE() counts 1/300 of a second, where CURRENT_DATETIME
+  counts microseconds. A comparison with a time less than 1/300 of a second away
+  can then give the other result.
+- MySQL, SQL Server and PostgreSQL compare text by a collation. Text that
+  differs only in letter case, accents or trailing spaces can give another
+  value. PostgreSQL also ignores spaces and punctuation when it sorts text.
+- A Snowflake or Databricks division or average can differ after the sixth
+  decimal place.
+- On a Snowflake FLOAT or PostgreSQL double precision column, an average or a
+  Snowflake division can differ slightly from the source's. FLOOR or CEIL of it
+  can then differ by one at a whole number, and a comparison of it can give the
+  other result.
+
+Spanner's default time zone, America/Los_Angeles, is written into the date and
+time functions of a `SPANNER` text. A Spanner database created with another
+`default_time_zone` reads those functions in its own time zone, so the
+translated text can give other dates and hours than the database does. For such
+a database, edit by hand the translated `BIGQUERY` entries of the fields and
+metrics that read it, so that they name its time zone.
+Snowflake's default time zone is written into the current date and time
+functions of a `SNOWFLAKE` text, and UTC into the current timestamp of a
+`MYSQL` or `SQLSERVER` text.
+
+### How import translates OSSIE_SQL_2026
+
+`kcmd import --transpile` reads a top-level `sql` (`OSSIE_SQL_2026`) expression
+with kcmd's parser of Apache Ossie's expression grammar. In a model file, it
+adds both `BIGQUERY` and `SPANNER` entries (`BIGQUERY` first) under
+`nonportable_dialects` for every field and metric with top-level `sql`, skipping
+any node that already has that target dialect or an unquoted `ANSI_SQL` entry.
+In a sibling profile file or vanilla `GOOGLE` block profile, it adds `BIGQUERY`
+when all bound tables are in BigQuery or BigLake, and `SPANNER` when all bound
+tables are in Spanner GoogleSQL. On entity-scoped metrics, `source.<column>`
+resolves to the backing-table column unless the entity declares or inherits a
+field named `source` or a field with the same name as `<column>` (ignoring case)
+that is unbound, excluded, or bound to a different column or expression (in the
+model when it binds that target or has no active profile for that target that
+keeps the metric, or in an active BigQuery or Spanner profile whose
+`entities_exclude` and `metrics_exclude` keep the metric), in which case
+`--transpile` leaves the metric untranslated with a warning; a same-named field
+bound directly to that same column still translates. `kcmd import --input
+first-party` currently rejects any named profile with non-empty
+`entities_exclude` and writes no files. On model-level metrics,
+`AGG(entity.metric)` expands to the entity-scoped metric's translated `sql` for
+the active target (failing with a warning when the referenced metric is missing,
+lacks top-level `sql`, references no field of its entity, or has untranslatable
+`sql`). A text that holds a construct with no direct form stays untranslated,
+and the warning names the construct. On Spanner GoogleSQL, import uses explicit
+UTC semantics for date and timestamp constructs, casts string arguments in date
+functions, rewrites `LEFT` and `RIGHT` to `SUBSTRING` forms, propagates `DATE`,
+`TIMESTAMP`, and `STRING` types across `DATE_TRUNC`, `DATEADD`, `||`, string
+functions, `CASE`, `MIN`, `MAX`, and conditional functions, and refuses
+constructs Spanner GoogleSQL lacks (including `TIME`, `TIMESTAMP_NTZ`,
+`CURRENT_TIME`, parameterized `DECIMAL` and `NUMERIC` casts, window functions,
+percentiles, `STDDEV_POP`, and `VAR_POP`).
+
+These are the places where the translated SQL can differ from the source. On
+both BigQuery and Spanner (naming BigQuery/`BIGQUERY` or Spanner/`SPANNER` for
+the target), import's report adds a reminder line for `SPLIT_PART`, `SUBSTRING`
+with a constant start below 1, `REGEXP_EXTRACT` with a literal pattern holding a
+capturing group, `CAST` or `TRY_CAST` to `VARCHAR(n)` or `STRING(n)`, and
+`EXTRACT(SECOND)` or `DATE_PART('second')`. On BigQuery, import also adds a
+reminder line for `MEDIAN`, `PERCENTILE_CONT`, and `PERCENTILE_DISC` without
+`OVER` (Spanner refuses percentiles).
+
+On Spanner, import also adds a reminder line when translating a non-literal
+value whose column type is not visible in the SQL text:
+
+- `DATE_TRUNC` by `DAY` or longer (`YEAR`, `QUARTER`, `MONTH`, `WEEK`, `DAY`):
+  Spanner's `DATE_TRUNC` accepts only `DATE`, so the `SPANNER` entry assumes
+  `DATE`. If the column is a `TIMESTAMP`, the reminder advises writing
+  `TIMESTAMP_TRUNC(value, part, 'UTC')` in the `SPANNER` entry instead.
+- `DATEADD` by `DAY` or `WEEK`: Spanner's `DATE_ADD` accepts only `DATE`, so the
+  `SPANNER` entry assumes `DATE`. If the column is a `TIMESTAMP`, the reminder
+  advises writing `TIMESTAMP_ADD(value, INTERVAL n DAY)` in the `SPANNER` entry
+  instead, with a week as 7 days.
+- `DATEADD` by `MONTH`, `QUARTER`, or `YEAR`: Spanner's `DATE_ADD` accepts only
+  `DATE`, and Spanner's `TIMESTAMP_ADD` accepts no part longer than `DAY`. If
+  the column is a `TIMESTAMP`, the reminder advises writing the `SPANNER` entry
+  by hand, for example `DATE_ADD(DATE(value, 'UTC'), INTERVAL n MONTH)` where a
+  date is enough.
+- `EXTRACT`, `DATE_PART`, or standalone `YEAR`, `QUARTER`, `MONTH`, `DAY`, or
+  `DAYOFYEAR` for `DAY` or longer (`YEAR`, `QUARTER`, `MONTH`, `WEEK`, `DAY`,
+  `DAYOFWEEK`, `DAYOFYEAR`): the `SPANNER` entry reads the value as a `DATE`.
+  If the column is a `TIMESTAMP`, Spanner reads it in the database's default
+  time zone unless `'UTC'` is passed, so the reminder advises writing
+  `EXTRACT(part FROM value AT TIME ZONE 'UTC')` in the `SPANNER` entry instead.
+- `CAST` or `TRY_CAST` to `DATE`, one-argument `TO_DATE`, and calendar-part
+  `DATEDIFF` (`YEAR`, `QUARTER`, `MONTH`, `WEEK`, `DAY`): if the column is a
+  `TIMESTAMP`, Spanner's `CAST` (or `SAFE_CAST`) reads it in the database's
+  default time zone. The reminder advises writing `DATE(value, 'UTC')` in the
+  `SPANNER` entry instead.
+- `CAST` or `TRY_CAST` to `TIMESTAMP`, and comparing or combining an unseen
+  value with a visible `TIMESTAMP` (in comparisons, `BETWEEN`, `IN`,
+  `IS [NOT] DISTINCT FROM`, `CASE`, `COALESCE`, `IFNULL`, `NVL`, `GREATEST`,
+  `LEAST`, `IF`, `IFF`, `NVL2`, or `NULLIF`): if the column is a `DATE` or text
+  without a time zone, Spanner's `CAST` (or `SAFE_CAST`) reads it in the
+  database's default time zone. The reminder advises writing
+  `TIMESTAMP(value, 'UTC')` in the `SPANNER` entry instead.
+- `TO_CHAR`: the `SPANNER` entry casts the value to `TIMESTAMP` and formats it
+  in the database's default time zone. The reminder advises writing
+  `FORMAT_DATE(format, value)` if the column is a `DATE`, or
+  `FORMAT_TIMESTAMP(format, value, 'UTC')` if it is a `TIMESTAMP`.
+- Comparing an unseen value with a visible `DATE` when no visible `TIMESTAMP` is
+  present (in comparisons, `BETWEEN`, `IN`, `IS [NOT] DISTINCT FROM`, or simple
+  `CASE`): the `SPANNER` entry reads the value as a `DATE` via
+  `TIMESTAMP(value, 'UTC')`. If the column is a `TIMESTAMP` or text that names
+  its time zone, the reminder advises writing `CAST(value AS TIMESTAMP)` in the
+  `SPANNER` entry instead.
+
+Behavior differences between `OSSIE_SQL_2026` and translated GoogleSQL:
+
+- `SPLIT_PART(s, d, n)` becomes `SPLIT(s, d)[SAFE_ORDINAL(n)]`, which gives
+  NULL past the last part and for a negative part, where Snowflake, Databricks
+  and PostgreSQL give `''` past the last part and count a negative part from
+  the end.
+- `SPLIT_PART` with an empty delimiter splits the text into single
+  characters, while Snowflake and PostgreSQL give the whole text.
+- `SUBSTRING` reads a start of 0 as 1 and counts a negative start from the
+  end, so `SUBSTRING('abcdef', 0, 3)` is `'abc'` and ANSI SQL:2003 gives
+  `'ab'` instead.
+- `CAST` or `TRY_CAST` to `VARCHAR(n)` or `STRING(n)` becomes
+  `SUBSTRING(CAST(x AS STRING), 1, n)` or `SUBSTRING(SAFE_CAST(x AS STRING), 1, n)`
+  (on Spanner, a visible `TIMESTAMP` uses `STRING(x, 'UTC')` or
+  `SAFE.STRING(x, 'UTC')`). This cuts the text of any value to `n` characters,
+  whereas ANSI SQL:2003 raises an error (or `TRY_CAST` gives `NULL`) for a
+  longer value that is not a string.
+- `EXTRACT(SECOND FROM x)` and `DATE_PART('second', x)` give whole seconds,
+  whereas ANSI SQL:2003 keeps the fraction.
+- `EXTRACT(WEEK FROM x)` and `DATE_PART('week', x)` give the ISO 8601 week,
+  GoogleSQL's `ISOWEEK`, so 2021-01-01 is in week 53, and a week starts on
+  Monday in `DATE_TRUNC` and `DATEDIFF` too.
+- `EXTRACT(DAYOFWEEK FROM x)` and `DATE_PART('dayofweek', x)` translate to
+  `MOD(EXTRACT(DAYOFWEEK FROM x) + 5, 7) + 1` (with `AT TIME ZONE 'UTC'` on
+  Spanner timestamps), matching Ossie's ISO 8601 numbering (Monday as 1 to
+  Sunday as 7) with no day-numbering reminder line (on Spanner, a column whose
+  type is not visible in the SQL text still gets the `EXTRACT` time-zone
+  reminder above).
+- On BigQuery, `MEDIAN`, `PERCENTILE_CONT`, and `PERCENTILE_DISC` without `OVER`
+  become `APPROX_QUANTILES`, an approximate value of the exact percentile the
+  source gives (Spanner GoogleSQL refuses percentile functions).
+- On BigQuery, `APPROX_QUANTILES` gives one of the values without interpolating,
+  so the median of 1, 2, 3, and 4 is 2, whereas the source gives 2.5.
+- `REGEXP_EXTRACT(s, p)` gives the match of the capturing group when `p` has
+  one, where Ossie gives the whole first match, and BigQuery and Spanner refuse
+  a pattern with two or more groups in `REGEXP_EXTRACT` and `REGEXP_COUNT`.
+- `REGEXP_LIKE(s, p)` becomes `REGEXP_CONTAINS(s, p)`, which is true when `p`
+  matches any part of `s`, as in Databricks and PostgreSQL, while Snowflake
+  matches `p` only against the whole of `s`.
+- A cast to `DECIMAL` or `NUMERIC` without a precision keeps 9 decimal places,
+  so `CAST(2.75 AS DECIMAL)` is 2.75, where ANSI SQL:2003 gives such a cast a
+  scale of 0.
+- A cast reads a string by GoogleSQL's rules, so `CAST('12.5' AS INTEGER)`
+  raises an error, while ANSI SQL:2003 reads the number the string holds.
+- A cast of a `BOOLEAN` to `VARCHAR` gives `'true'` or `'false'` in lower
+  case, and ANSI SQL:2003 writes them in upper case.
+- A cast of an exact number to `VARCHAR` writes no trailing zeros after the
+  decimal point. On BigQuery, `CAST(CAST(12.5 AS DECIMAL(5, 2)) AS VARCHAR)`
+  gives `'12.5'`, whereas ANSI SQL:2003 gives `'12.50'`. Spanner GoogleSQL
+  refuses parameterized `DECIMAL` and `NUMERIC` casts, and BigQuery refuses
+  `TRY_CAST` to parameterized `DECIMAL` and `NUMERIC`.
+- A number with an exponent beside a `NUMERIC` value becomes a `NUMERIC` with
+  9 decimal places, so `v * 1e-10` is 0 for a `NUMERIC` value of 1, where
+  Ossie keeps the number as a `DOUBLE`.
+- A decimal literal such as `0.075` is a `FLOAT64`, so arithmetic with it is
+  approximate, and `ROUND(qty * 0.075, 2)` gives 0.07 for a qty of 1 and
+  `qty * 0.1 = 0.3` is false for a qty of 3, where Ossie's exact numbers give
+  0.08 and true.
+- `NULLIF` of a `DATE` and a `TIMESTAMP` gives a `TIMESTAMP` on both BigQuery
+  and Spanner, and on BigQuery `NULLIF` of a `DATE` and a `DATETIME` gives a
+  `DATETIME`. ANSI SQL:2003 keeps the type of the first value.
+- `LIKE` reads a backslash in its pattern as an escape character, which
+  Ossie's `LIKE` does not have.
+- A `TIMESTAMP` is a GoogleSQL point in time read in UTC (on Spanner, kcmd
+  passes `'UTC'` explicitly on date and timestamp constructs), whereas ANSI
+  SQL:2003's `TIMESTAMP` has no time zone.
+- On BigQuery, kcmd casts a `DATE` or `DATETIME` beside a visible `TIMESTAMP` to
+  `TIMESTAMP`, and compares a visible `DATE` or `DATETIME` with an unseen column
+  as `DATETIME`. `created_at >= DATE '2024-01-01'` runs on a `DATE`,
+  `DATETIME`, or `TIMESTAMP` column and reads a `TIMESTAMP` at its wall-clock
+  time in UTC.
+- Spanner GoogleSQL has no `DATETIME` type. Beside a visible `TIMESTAMP`, kcmd
+  converts a visible `DATE` with `TIMESTAMP(value, 'UTC')`, converts a visible
+  string in UTC when zoneless (using `CAST(value AS TIMESTAMP)` for a zoned
+  literal, or `COALESCE(SAFE.TIMESTAMP(value, 'UTC'), CAST(value AS TIMESTAMP))`
+  for a non-literal string), and casts an unseen column with
+  `CAST(value AS TIMESTAMP)` alongside the `CAST` to `TIMESTAMP` reminder.
+  Comparing an unseen column with a visible `DATE` when no visible `TIMESTAMP`
+  is present assumes `DATE` and writes
+  `TIMESTAMP(created_at, 'UTC') >= TIMESTAMP(DATE '2024-01-01', 'UTC')`,
+  emitting the comparison reminder that advises `CAST(value AS TIMESTAMP)` if
+  the column holds a `TIMESTAMP` or zoned text.
+- `DATEDIFF(part, start, end)` counts unit boundaries crossed for every temporal
+  type. On BigQuery, import wraps each non-null operand in `DATE_TRUNC`
+  (`DATE_DIFF(DATE_TRUNC(end, part), DATE_TRUNC(start, part), part)`), leaving a
+  bare literal `NULL` unwrapped, promoting a visible `DATE` paired with a
+  visible `DATETIME` to `DATETIME`, and using `ISOWEEK` for `week`. On Spanner,
+  calendar parts (`year` through `day`) use `DATE_DIFF` (leaving visible `DATE`
+  values as written, converting visible `TIMESTAMP` values with
+  `DATE(value, 'UTC')`, and casting unseen columns with `CAST(value AS DATE)`
+  alongside the `CAST` to `DATE` reminder), and sub-day parts (`hour`, `minute`,
+  `second`) use `TIMESTAMP_DIFF` over `TIMESTAMP_TRUNC(..., 'UTC')` values
+  (converting visible `DATE` operands with `TIMESTAMP(value, 'UTC')`).
+  `millisecond` is outside `OSSIE_SQL_2026`'s eight `DATEDIFF` parts (`year`
+  through `second`), so top-level `sql` rejects `DATEDIFF(millisecond, ...)` at
+  load time.
+- BigQuery and Spanner GoogleSQL refuse some translated forms for certain column
+  types, and push or query execution then fails. On BigQuery, examples include a
+  `DATE` column beside a `TIMESTAMP` column, a part shorter than a day of a
+  `DATE`, a week or longer of a `TIMESTAMP` column in `DATEADD` and `DATEDIFF`,
+  a `TIME` in `DATE_TRUNC`, `DATEADD`, and `DATEDIFF`, `%` and `MOD()` of a
+  `FLOAT64`, and `PARTITION BY` a `FLOAT64`. On Spanner, examples include
+  `DATE_TRUNC` or `DATE_ADD` on an unseen `TIMESTAMP` column, a `DATE` column
+  beside a `TIMESTAMP` column, a part shorter than a day of a `DATE` column, and
+  `%` or `MOD()` of a `FLOAT64`.
 
 ## To Spanner
 
 A Spanner target keeps the queryable **structure** and drops the descriptive
 metadata. The node tables, edge tables, and labels (including the `extends`
 hierarchy, with fields flattened down) deploy exactly as they do for BigQuery,
-but with bare table and graph names. Two things do not make the trip, both by
+but with bare table and graph names. Three things do not make the trip, all by
 design:
 
-- **Metrics.** Spanner has no `MEASURE`, so every model-level metric is
-  dropped with a warning. The BigQuery-only rule that a metric resolve to one
-  entity does not apply. Author your metrics as usual — a BigQuery target still
-  emits them, and Knowledge Catalog still records each `semantic-metric` entry —
-  they simply have no home in the Spanner graph.
+- **Metrics.** Spanner has no `MEASURE`, so a Spanner deployment uses a profile
+  that excludes every metric, and push rejects one that leaves a metric
+  available. The BigQuery-only rule that a metric resolve to one entity does not
+  apply. Author your metrics as usual: a BigQuery target still emits them, and
+  Knowledge Catalog still records each `semantic-metric` entry; they simply have
+  no home in the Spanner graph.
 - **`OPTIONS` metadata.** Spanner carries no per-element `OPTIONS`, so
-  `description`, `synonyms`, `instructions`, `examples`, and field `label` are not
-  written into the Spanner DDL. They still reach Knowledge Catalog on the same
-  push (the model's / entities' / metrics' descriptions and `instructions` land
-  on their entries and the `guidelines` aspect), so the descriptive layer lives in
-  the catalog rather than in the Spanner graph. This mirrors how BigQuery drops
-  its graph-*statement* `OPTIONS` while keeping per-element ones.
+  `description`, `synonyms`, `instructions`, `examples`, a field's `label` and
+  time role, `display_name`, and `extended_metadata` are not written into the
+  Spanner DDL. `description`, `synonyms`, `instructions`, `examples`, and a
+  field's `label` and time role still reach Knowledge Catalog on the same push,
+  so the descriptive layer lives in the catalog rather than in the Spanner
+  graph. Knowledge Catalog does not store `display_name` or `extended_metadata`
+  yet (footnote 16). This mirrors how BigQuery drops its graph-*statement*
+  `OPTIONS` while keeping per-element ones.
+- **Another engine's SQL.** A field reads its `SPANNER` expression, else its
+  `ANSI_SQL` one. Push rejects a field with neither on a Spanner deployment
+  (printing DDL directly outside `kcmd push` leaves it out with a warning). Use
+  `kcmd import --transpile` to add a `SPANNER` entry under
+  `nonportable_dialects` from portable top-level `sql` (`OSSIE_SQL_2026`).
 
-Everything else — keys, relationships, the label hierarchy — matches the
-**→ BigQuery** column above.
+Everything else (keys, relationships, and the label hierarchy) matches the
+**BigQuery** column above.
 
 **Actions and constraints** reach neither graph. They are published to
 Knowledge Catalog as one `semantic-action` or `semantic-constraint` entry each
-and round-trip losslessly through `pull` — see
-[To Knowledge Catalog](#to-knowledge-catalog).
+and round-trip losslessly through `pull` (see
+[To Knowledge Catalog](#to-knowledge-catalog)).
 
 ## What pull recovers
 
-Push stores a copy of the model file and of each profile file it reads, and
-`pull` writes those copies back unchanged. What follows describes the catalog
-metadata itself, which is what `pull` rebuilds the model file from when the
-model has no `kcmd-push-id` label and no stored copy, such as a model an older
-`kcmd` pushed. It also rebuilds the model file when no stored copy is named
-after the model. [Pull](README.md#pull) says when `pull` refuses the catalog
-instead.
+`pull` rebuilds the model file from the catalog metadata that the rest of this
+section describes. It changes a local model or profile file only where its
+content differs from the catalog's: pull compares the file it would write for
+the local file with the one it writes for the catalog, so a difference that is
+only one of the normal forms below changes nothing. Each value the catalog holds
+as the file says keeps its text, comments, key order and formatting, and a file
+that holds what the catalog holds stays byte for byte. A changed string keeps
+its quoting or block style, and other changed values are written in pull's form.
+A changed block scalar keeps the indentation of its lines and its indentation
+indicator. A block more than 9 columns deeper than its key that comes to need an
+indicator is double-quoted, since the indicator stops at 9. A double-quoted
+string whose lines would read back as other text, such as a line of one space,
+is written on one line. A string that comes to hold DEL, a C1 control or a line
+or paragraph separator is double-quoted, with those characters written as
+escapes.
+When the catalog reorders a list whose order counts, such as an entity's fields,
+an item that moves, or an item it moves past, can be written in pull's form too.
+The `data` mapping of an entry in `nonportable_extensions` (such as a vanilla
+model's `GOOGLE` block holding `deployments` and `profiles`, or another
+vendor's block) is a plain YAML mapping and changes the same way: unchanged
+keys keep their formatting and comments, and changed values update in place.
+Pull writes a file whole,
+with none of its comments, key order or formatting, when there is no local
+file, when the local file does not load or is not valid UTF-8, and when
+changing only those values would not give what the catalog holds.
+[Pull](README.md#pull) says when `pull` refuses the catalog instead.
+A file changed locally since the last sync is kept as it is when the catalog's
+model did not change, and kept with the catalog's copy saved beside it when both
+changed (see [Local edits, catalog changes and
+conflicts](README.md#local-edits-catalog-changes-and-conflicts)).
 
-`pull` returns what push wrote — the **Recovered by `pull`** column above is the
-summary. When the push deployed a graph, what push wrote was already pruned to
-the bound view (see [To Knowledge Catalog](#to-knowledge-catalog)), so pull
-returns that view. Two things about *how* it comes back:
+Pull reads the second-generation types. It rebuilds the model file, profile
+files and overview sidecars from the metadata. A model file it writes whole
+places each entity-scoped metric under its entity's `metrics:` list (with no
+`entity:` key) and states each model-level metric's entity as `entity:` (inside
+a `GOOGLE` `nonportable_extensions` block under vanilla `0.3.0.dev0`),
+declared or derived. See [Reference](reference.md#the-second-generation-types).
+A model an older `kcmd` pushed with the first-generation types is left out with
+a warning.
 
-**Normalized** — the content survives, the form changes:
+`pull` returns what push wrote: the model and every named profile. Push does
+not prune the model to a deployment's profile first.
 
-- Relationship *names* come back lowercased (`Places_Order` →
-  `places_order`); the catalog stores the name only in the link id. See
-  [Writer-side follow-up](#writer-side-follow-up).
-- Field types round-trip except one collapse: a field authored as `String`
-  comes back un-typed (both no type and `String` store `dataType STRING`, and
-  `pull` writes no `datatype` for either; see footnote ²). A metric's data
-  type round-trips only for a concrete type (e.g. `Decimal`); an untyped,
-  `String`, or `Opaque` metric comes back un-typed, because the metric aspect
-  stores a data type but no metadata type to mark it `Opaque`.
-- A field's dimension role (present only if pushed with `--emit-expressions`)
-  comes back as a bare `dimension: {}` marker, without its detail (`is_time`, and
-  so on).
-- Ordering: field order within each entity is preserved, but the order of
-  entities and metrics is not — they come back in the catalog's own order, not
-  the authored one. Comments in the original YAML are not preserved.
+**Normalized** (the content survives, while the form changes):
 
-**So a file rebuilt from the metadata is not your original file.** Treat a
-rebuilt document as a faithful copy of the catalog metadata rather than of the
-authored model, and keep the authored document as the source of truth.
+- A field or metric typed `Opaque` comes back with no `datatype`, since push
+  stores one with no type as `Opaque` too.
+- A `datatype` written in another letter case comes back in its canonical
+  case, such as `Integer` for `integer`.
+- A Google-flavor model that names its entities under `datasets:` comes back
+  with `entities:`.
+- A description comes back without the spaces and line breaks at its start and
+  end, since push stores it trimmed. A `description: |` block of more than one
+  line comes back as `|-`, and a one-line block as a plain string. An action
+  parameter's own description is stored as written and comes back unchanged.
+- `ai_context` comes back in the object form, and its custom members come
+  back sorted by name. A number in a custom member comes back in its JSON form,
+  since that is how the catalog stores it. `1.0` comes back as `1`, and `2.50`
+  as `2.5`.
+- In a vanilla model, the `GOOGLE` blocks on an object come back as one block
+  under `nonportable_extensions` with vendor name `GOOGLE` and a plain YAML
+  mapping `data`, after other vendors' blocks.
+- A profile's `metrics_exclude` comes back as a list in name order (`<metric>`
+  and `<entity>.<metric>`). When it excludes every metric, it comes back as
+  `"*"`, unless the local file writes that profile's `metrics_exclude` as a
+  list.
+- Entities, entity-scoped metrics within each entity, relationships,
+  model-level metrics, actions, and constraints come back sorted by name. Field
+  order within each entity is kept.
 
-## Writer-side follow-up
+**So a file pull writes whole is not your original file.** Treat a rebuilt
+document as a faithful copy of the catalog metadata rather than of the authored
+model, and keep the authored document as the source of truth.
 
-One reduction above is a limit of what push currently *writes* rather than of
-what pull can recover. It is recorded here as a write-side follow-up; the reader
-(pull) already returns everything the catalog holds.
-
-- **Relationship names.** The `schema-join` aspect type's `metadataTemplate` has
-  no field for the relationship name, so push cannot store it and pull recovers
-  it from the link id — which is lowercased, with each underscore written as a
-  hyphen (the entry-link id format forbids both). Pull reads each hyphen back
-  as an underscore, but the original casing is lost. Returning the name verbatim
-  requires adding a name field to the built-in `schema-join` aspect type in
-  Knowledge Catalog (server-side), after which the client write/read is trivial;
-  it is the same class of gap as the `semantics` field that gates
-  `--emit-expressions`.
-
-(A deployment target in no supported form is **not** a pull gap. A graph push
-rejects it at the validation gate before anything is written; see
-[Validation](reference.md#validation). A catalog-only push (`--no-profile`)
-stores it on the model entry, and pull returns it.)
+(A deployment target in no supported form is **not** a pull gap. Every push
+rejects it at the validation gate before anything is written, a catalog-only
+push (`--no-deployment`) too; see [Validation](reference.md#validation).)

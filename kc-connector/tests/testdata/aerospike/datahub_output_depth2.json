@@ -1,0 +1,1032 @@
+[
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:9d6b964d29d36070a8a7af8eb43225a1",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "platform": "aerospike",
+                "instance": "app-prod",
+                "env": "PROD",
+                "namespace": "store"
+            },
+            "name": "store",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628030748,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:9d6b964d29d36070a8a7af8eb43225a1",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:aerospike",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:aerospike,app-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628030749,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:9d6b964d29d36070a8a7af8eb43225a1",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Namespace"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628030749,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:9d6b964d29d36070a8a7af8eb43225a1",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:aerospike,app-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:aerospike,app-prod)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628030749,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:aerospike,app-prod.store.customers,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:aerospike",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:aerospike,app-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628031699,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:aerospike,app-prod.store.customers,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "customers",
+            "platform": "urn:li:dataPlatform:aerospike",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "",
+            "platformSchema": {
+                "com.linkedin.schema.Schemaless": {}
+            },
+            "fields": [
+                {
+                    "fieldPath": "name",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "address.city",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "address.geo",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.RecordType": {}
+                        }
+                    },
+                    "nativeDataType": "map",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "address",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.RecordType": {}
+                        }
+                    },
+                    "nativeDataType": "map",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "orders.id",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "orders.total",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "double",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "orders",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.ArrayType": {}
+                        }
+                    },
+                    "nativeDataType": "list",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "tags",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.ArrayType": {}
+                        }
+                    },
+                    "nativeDataType": "list",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "PK",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.UnionType": {}
+                        }
+                    },
+                    "nativeDataType": "mixed",
+                    "recursive": false,
+                    "isPartOfKey": false
+                }
+            ],
+            "primaryKeys": [
+                "PK"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628031700,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:aerospike,app-prod.store.customers,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "record_count": "10",
+                "data_used_bytes": "2080",
+                "schema.truncated": "True",
+                "schema.totalDepth": "3"
+            },
+            "name": "customers",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628031701,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:aerospike,app-prod.store.customers,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:9d6b964d29d36070a8a7af8eb43225a1"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628031702,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:aerospike,app-prod.store.customers,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:aerospike,app-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:aerospike,app-prod)"
+                },
+                {
+                    "id": "urn:li:container:9d6b964d29d36070a8a7af8eb43225a1",
+                    "urn": "urn:li:container:9d6b964d29d36070a8a7af8eb43225a1"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628031702,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:aerospike,app-prod.store.dup_path,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:aerospike",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:aerospike,app-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628032852,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:aerospike,app-prod.store.dup_path,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "dup_path",
+            "platform": "urn:li:dataPlatform:aerospike",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "",
+            "platformSchema": {
+                "com.linkedin.schema.Schemaless": {}
+            },
+            "fields": [
+                {
+                    "fieldPath": "a.b",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "integer",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "a",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.RecordType": {}
+                        }
+                    },
+                    "nativeDataType": "map",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "PK",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.UnionType": {}
+                        }
+                    },
+                    "nativeDataType": "mixed",
+                    "recursive": false,
+                    "isPartOfKey": false
+                }
+            ],
+            "primaryKeys": [
+                "PK"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628032853,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:aerospike,app-prod.store.dup_path,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "record_count": "1",
+                "data_used_bytes": "80"
+            },
+            "name": "dup_path",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628032853,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:aerospike,app-prod.store.dup_path,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:9d6b964d29d36070a8a7af8eb43225a1"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628032854,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:aerospike,app-prod.store.dup_path,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:aerospike,app-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:aerospike,app-prod)"
+                },
+                {
+                    "id": "urn:li:container:9d6b964d29d36070a8a7af8eb43225a1",
+                    "urn": "urn:li:container:9d6b964d29d36070a8a7af8eb43225a1"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628032854,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:aerospike,app-prod.store.map_keys,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:aerospike",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:aerospike,app-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628034069,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:aerospike,app-prod.store.map_keys,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "map_keys",
+            "platform": "urn:li:dataPlatform:aerospike",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "",
+            "platformSchema": {
+                "com.linkedin.schema.Schemaless": {}
+            },
+            "fields": [
+                {
+                    "fieldPath": "m.1",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "m.2",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "m.",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "m.*star",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "m.@at",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "m.a.b",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "m.plain",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "m",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.RecordType": {}
+                        }
+                    },
+                    "nativeDataType": "map",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "PK",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.UnionType": {}
+                        }
+                    },
+                    "nativeDataType": "mixed",
+                    "recursive": false,
+                    "isPartOfKey": false
+                }
+            ],
+            "primaryKeys": [
+                "PK"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628034070,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:aerospike,app-prod.store.map_keys,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "record_count": "1",
+                "data_used_bytes": "128"
+            },
+            "name": "map_keys",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628034071,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:aerospike,app-prod.store.map_keys,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:9d6b964d29d36070a8a7af8eb43225a1"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628034071,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:aerospike,app-prod.store.map_keys,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:aerospike,app-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:aerospike,app-prod)"
+                },
+                {
+                    "id": "urn:li:container:9d6b964d29d36070a8a7af8eb43225a1",
+                    "urn": "urn:li:container:9d6b964d29d36070a8a7af8eb43225a1"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628034071,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:aerospike,app-prod.store.special_types,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:aerospike",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:aerospike,app-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628037108,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:aerospike,app-prod.store.special_types,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+        "json": {
+            "schemaName": "special_types",
+            "platform": "urn:li:dataPlatform:aerospike",
+            "version": 0,
+            "created": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            },
+            "hash": "",
+            "platformSchema": {
+                "com.linkedin.schema.Schemaless": {}
+            },
+            "fields": [
+                {
+                    "fieldPath": "b_bytes",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.BytesType": {}
+                        }
+                    },
+                    "nativeDataType": "blob",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "b_bytearray",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.BytesType": {}
+                        }
+                    },
+                    "nativeDataType": "blob",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "geo",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.RecordType": {}
+                        }
+                    },
+                    "nativeDataType": "GeoJSON",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "flag",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.BooleanType": {}
+                        }
+                    },
+                    "nativeDataType": "boolean",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "ordered.k1",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "integer",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "ordered.k2",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "integer",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "ordered",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.RecordType": {}
+                        }
+                    },
+                    "nativeDataType": "map",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "num",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.NumberType": {}
+                        }
+                    },
+                    "nativeDataType": "integer",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "sometimes",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.StringType": {}
+                        }
+                    },
+                    "nativeDataType": "string",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "hll",
+                    "nullable": false,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.BytesType": {}
+                        }
+                    },
+                    "nativeDataType": "HyperLogLog",
+                    "recursive": false,
+                    "isPartOfKey": false
+                },
+                {
+                    "fieldPath": "PK",
+                    "nullable": true,
+                    "type": {
+                        "type": {
+                            "com.linkedin.schema.UnionType": {}
+                        }
+                    },
+                    "nativeDataType": "mixed",
+                    "recursive": false,
+                    "isPartOfKey": false
+                }
+            ],
+            "primaryKeys": [
+                "PK"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628037109,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:aerospike,app-prod.store.special_types,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "record_count": "4",
+                "data_used_bytes": "1696"
+            },
+            "name": "special_types",
+            "tags": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628037110,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:aerospike,app-prod.store.special_types,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:9d6b964d29d36070a8a7af8eb43225a1"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628037110,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:aerospike,app-prod.store.special_types,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:aerospike,app-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:aerospike,app-prod)"
+                },
+                {
+                    "id": "urn:li:container:9d6b964d29d36070a8a7af8eb43225a1",
+                    "urn": "urn:li:container:9d6b964d29d36070a8a7af8eb43225a1"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628037110,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:9d6b964d29d36070a8a7af8eb43225a1",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628037873,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:aerospike,app-prod.store.customers,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628037873,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:aerospike,app-prod.store.dup_path,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628037874,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:aerospike,app-prod.store.map_keys,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628037874,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:aerospike,app-prod.store.special_types,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796628037876,
+        "runId": "aerospike-2026_12_07-07_20_28-evmsil",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-aerospike-app-prod"
+    }
+}
+]

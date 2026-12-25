@@ -1,0 +1,82 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: Amazon Kinesis.
+#
+# A recipe tells the extractor which AWS region to scan for Kinesis Data
+# Streams and (optionally) which AWS Glue Schema Registry to query for stream
+# schemas. Copy this file, adjust the values marked CHANGE, and pass the copy
+# to the connector with --recipe.
+#
+# Credentials come from the standard AWS credential chain (environment
+# variables AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN,
+# IAM role, or SSO profile). Never write AWS access keys into this file.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: kinesis
+  config:
+    aws_config:
+      # CHANGE. AWS region to extract. Recorded in `source-metadata.region` on
+      # every entry and in Knowledge Catalog fully qualified names.
+      aws_region: us-east-1
+      # Uncomment to assume an IAM role instead of using the ambient identity:
+      # aws_role: "arn:aws:iam::123456789012:role/kc-kinesis-reader"
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names this Kinesis account and region in Knowledge
+    # Catalog. It is part of every entry ID (cluster/shop-kinesis/...), so
+    # choose it once and keep it. It must match ^[a-z0-9][a-z0-9_-]{0,62}$.
+    platform_instance: shop-kinesis
+    # Part of the extractor's identifiers during the extraction only. Nothing
+    # of it is recorded in Knowledge Catalog.
+    env: PROD
+
+    # ---- What to extract ----------------------------------------------------
+    include_streams: true
+    # Must stay false: Amazon Data Firehose delivery streams are not supported
+    # by this connector.
+    include_firehose: false
+    stream_pattern:
+      allow:
+        # CHANGE. Streams to extract, as regular expressions.
+        - "^shop-.*"
+      # Optional. Streams to leave out, as regular expressions.
+      # deny:
+      #   - "^shop-test-.*"
+    extract_tags: true
+
+    # ---- AWS Glue Schema Registry (optional) --------------------------------
+    # CHANGE. If you do not use AWS Glue Schema Registry, delete this whole
+    # glue_schema_registry block. Do not only set enabled to false: the
+    # extractor refuses enabled: false while the other settings remain.
+    glue_schema_registry:
+      enabled: true
+      registry_name: shop-registry
+      # Look up a Glue schema whose name equals the stream name when no
+      # explicit mapping is listed in stream_schema_map.
+      use_naming_convention: true
+      # CHANGE (optional). Explicit stream -> Glue schema name overrides.
+      stream_schema_map:
+        shop-shipments: shipment-proto-v1
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-kinesis-shop-kinesis

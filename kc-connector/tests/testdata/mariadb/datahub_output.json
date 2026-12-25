@@ -1,0 +1,2863 @@
+[
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:b1f46fec035f945dc737cb24ebfec7db",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "platform": "mariadb",
+                "instance": "shop-prod",
+                "env": "PROD",
+                "database": "Inventory"
+            },
+            "name": "Inventory",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897729543,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:b1f46fec035f945dc737cb24ebfec7db",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897729544,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:b1f46fec035f945dc737cb24ebfec7db",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:mariadb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897729544,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:b1f46fec035f945dc737cb24ebfec7db",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Database"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897729544,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:b1f46fec035f945dc737cb24ebfec7db",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897729544,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.Inventory.stock,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:b1f46fec035f945dc737cb24ebfec7db"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897732889,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.Inventory.stock,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "stock",
+                        "description": "Stock by warehouse.",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "Inventory.stock",
+                        "platform": "urn:li:dataPlatform:mariadb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "warehouse",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "CHAR(3)",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "sku",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR(20)",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "quantity",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER(11)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ],
+                        "foreignKeys": [
+                            {
+                                "name": "fk_stock_product",
+                                "foreignFields": [
+                                    "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.products,PROD),sku)"
+                                ],
+                                "sourceFields": [
+                                    "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.Inventory.stock,PROD),sku)"
+                                ],
+                                "foreignDataset": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.products,PROD)"
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897732889,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.Inventory.stock,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:mariadb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897732890,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.Inventory.stock,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897732890,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.Inventory.stock,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:b1f46fec035f945dc737cb24ebfec7db",
+                    "urn": "urn:li:container:b1f46fec035f945dc737cb24ebfec7db"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897732891,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:937e3c8f4b719b36a6eff30ca0eecf76",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "platform": "mariadb",
+                "instance": "shop-prod",
+                "env": "PROD",
+                "database": "archive"
+            },
+            "name": "archive",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897736236,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:937e3c8f4b719b36a6eff30ca0eecf76",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897736237,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:937e3c8f4b719b36a6eff30ca0eecf76",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:mariadb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897736237,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:937e3c8f4b719b36a6eff30ca0eecf76",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Database"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897736237,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:937e3c8f4b719b36a6eff30ca0eecf76",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897736238,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "platform": "mariadb",
+                "instance": "shop-prod",
+                "env": "PROD",
+                "database": "shop"
+            },
+            "name": "shop",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897736657,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897736657,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:mariadb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897736657,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Database"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897736657,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "container",
+    "entityUrn": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897736658,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.CustomerNotes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897736867,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.CustomerNotes,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "CustomerNotes",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "shop.CustomerNotes",
+                        "platform": "urn:li:dataPlatform:mariadb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "NoteId",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER(11)",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "Body",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "TEXT",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897736868,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.CustomerNotes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:mariadb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897736869,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.CustomerNotes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897736869,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.CustomerNotes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5",
+                    "urn": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897736869,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.audit_log,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897737078,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.audit_log,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "audit_log",
+                        "description": "Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of every change. Audit trail of eve",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "shop.audit_log",
+                        "platform": "urn:li:dataPlatform:mariadb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "id",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "BIGINT(20)",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "change_kind",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR(20)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897737079,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.audit_log,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:mariadb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897737080,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.audit_log,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897737080,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.audit_log,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5",
+                    "urn": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897737080,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.caf\u00e9,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897737292,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.caf\u00e9,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "caf\u00e9",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "shop.caf\u00e9",
+                        "platform": "urn:li:dataPlatform:mariadb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "id",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER(11)",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "cr\u00e8me",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR(20)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897737293,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.caf\u00e9,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:mariadb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897737293,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.caf\u00e9,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897737293,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.caf\u00e9,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5",
+                    "urn": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897737294,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.events.v2,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897737503,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.events.v2,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "events.v2",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "shop.events.v2",
+                        "platform": "urn:li:dataPlatform:mariadb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "id",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "BIGINT(20)",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "price@eur",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "DECIMAL(8, 2)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897737504,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.events.v2,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:mariadb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897737504,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.events.v2,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897737505,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.events.v2,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5",
+                    "urn": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897737505,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.order items,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897737716,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.order items,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "order items",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "shop.order items",
+                        "platform": "urn:li:dataPlatform:mariadb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "order_id",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER(11)",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "line_no",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "SMALLINT(6)",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "sku",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR(20)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "quantity",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER(11)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "unit price",
+                                "nullable": false,
+                                "description": "Price of one unit, in EUR",
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "DECIMAL(10, 2)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ],
+                        "foreignKeys": [
+                            {
+                                "name": "fk_items_order",
+                                "foreignFields": [
+                                    "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.orders,PROD),id)"
+                                ],
+                                "sourceFields": [
+                                    "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.order items,PROD),order_id)"
+                                ],
+                                "foreignDataset": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.orders,PROD)"
+                            },
+                            {
+                                "name": "fk_items_product",
+                                "foreignFields": [
+                                    "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.products,PROD),sku)"
+                                ],
+                                "sourceFields": [
+                                    "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.order items,PROD),sku)"
+                                ],
+                                "foreignDataset": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.products,PROD)"
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897737717,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.order items,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:mariadb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897737718,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.order items,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897737718,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.order items,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5",
+                    "urn": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897737718,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897737928,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.orders,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "orders",
+                        "description": "Placed orders.",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "shop.orders",
+                        "platform": "urn:li:dataPlatform:mariadb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "id",
+                                "nullable": false,
+                                "description": "Order number",
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER(11)",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "customer",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR(100)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "total",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "DECIMAL(10, 2)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "paid",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "TINYINT(1)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "status",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.EnumType": {}
+                                    }
+                                },
+                                "nativeDataType": "ENUM('new','paid','shipped')",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "tags",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "SET('gift','express')",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "placed_at",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.TimeType": {}
+                                    }
+                                },
+                                "nativeDataType": "DATETIME",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "updated_at",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.TimeType": {}
+                                    }
+                                },
+                                "nativeDataType": "TIMESTAMP",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "ship_time",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.TimeType": {}
+                                    }
+                                },
+                                "nativeDataType": "TIME",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "ship_date",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.DateType": {}
+                                    }
+                                },
+                                "nativeDataType": "DATE",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "fiscal_year",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NullType": {}
+                                    }
+                                },
+                                "nativeDataType": "YEAR(4)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "flags",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.BytesType": {}
+                                    }
+                                },
+                                "nativeDataType": "BIT(8)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "doc",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "photo",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.BytesType": {}
+                                    }
+                                },
+                                "nativeDataType": "BLOB",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "token",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.BytesType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARBINARY(16)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "location",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NullType": {}
+                                    }
+                                },
+                                "nativeDataType": "BLOB",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "route",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NullType": {}
+                                    }
+                                },
+                                "nativeDataType": "null",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "ip",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NullType": {}
+                                    }
+                                },
+                                "nativeDataType": "null",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "ref",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "UUID",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "price.eur",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "DECIMAL(8, 2)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "amount",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "BIGINT(20) UNSIGNED",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897737930,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:mariadb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897737931,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897737932,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5",
+                    "urn": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897737932,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.products,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897738143,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.products,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "products",
+                        "description": "Products on sale.",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "shop.products",
+                        "platform": "urn:li:dataPlatform:mariadb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "sku",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR(20)",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "title",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR(200)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897738144,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.products,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:mariadb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897738144,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.products,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897738145,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.products,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5",
+                    "urn": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897738145,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.refunds,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897738357,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.refunds,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "refunds",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "shop.refunds",
+                        "platform": "urn:li:dataPlatform:mariadb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "order_id",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER(11)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "reason",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR(200)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897738357,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.refunds,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:mariadb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897738358,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.refunds,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897738358,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.refunds,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5",
+                    "urn": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897738358,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.type_samples,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897739197,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.type_samples,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {},
+                        "name": "type_samples",
+                        "description": "One column of each type family.",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "shop.type_samples",
+                        "platform": "urn:li:dataPlatform:mariadb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "id",
+                                "nullable": false,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER(11)",
+                                "recursive": false,
+                                "isPartOfKey": true
+                            },
+                            {
+                                "fieldPath": "c_tinyint",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "TINYINT(4)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_smallint",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "SMALLINT(6)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_mediumint",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "MEDIUMINT(9)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_int",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER(11)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_bigint",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "BIGINT(20)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_int_unsigned",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER(10) UNSIGNED",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_decimal",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "DECIMAL(12, 4)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_numeric",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "DECIMAL(6, 0)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_float",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "FLOAT",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_double",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "DOUBLE",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_boolean",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "TINYINT(1)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_bit1",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.BytesType": {}
+                                    }
+                                },
+                                "nativeDataType": "BIT(1)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_bit64",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.BytesType": {}
+                                    }
+                                },
+                                "nativeDataType": "BIT(64)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_char",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "CHAR(3)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_varchar",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR(255)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_tinytext",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "TINYTEXT",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_text",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "TEXT",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_mediumtext",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "MEDIUMTEXT",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_longtext",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "LONGTEXT",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_binary",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.BytesType": {}
+                                    }
+                                },
+                                "nativeDataType": "BINARY(16)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_varbinary",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.BytesType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARBINARY(64)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_tinyblob",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.BytesType": {}
+                                    }
+                                },
+                                "nativeDataType": "TINYBLOB",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_blob",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.BytesType": {}
+                                    }
+                                },
+                                "nativeDataType": "BLOB",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_mediumblob",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.BytesType": {}
+                                    }
+                                },
+                                "nativeDataType": "MEDIUMBLOB",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_longblob",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.BytesType": {}
+                                    }
+                                },
+                                "nativeDataType": "LONGBLOB",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_date",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.DateType": {}
+                                    }
+                                },
+                                "nativeDataType": "DATE",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_time",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.TimeType": {}
+                                    }
+                                },
+                                "nativeDataType": "TIME(3)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_datetime",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.TimeType": {}
+                                    }
+                                },
+                                "nativeDataType": "DATETIME(6)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_timestamp",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.TimeType": {}
+                                    }
+                                },
+                                "nativeDataType": "TIMESTAMP(6)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_year",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NullType": {}
+                                    }
+                                },
+                                "nativeDataType": "YEAR(4)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_enum",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.EnumType": {}
+                                    }
+                                },
+                                "nativeDataType": "ENUM('a','b')",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_set",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "SET('x','y')",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_json",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_geometry",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NullType": {}
+                                    }
+                                },
+                                "nativeDataType": "BLOB",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_point",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NullType": {}
+                                    }
+                                },
+                                "nativeDataType": "BLOB",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_linestring",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NullType": {}
+                                    }
+                                },
+                                "nativeDataType": "BLOB",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_polygon",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NullType": {}
+                                    }
+                                },
+                                "nativeDataType": "BLOB",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_multipoint",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NullType": {}
+                                    }
+                                },
+                                "nativeDataType": "null",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_multilinestring",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NullType": {}
+                                    }
+                                },
+                                "nativeDataType": "null",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_multipolygon",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NullType": {}
+                                    }
+                                },
+                                "nativeDataType": "null",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_geometrycollection",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NullType": {}
+                                    }
+                                },
+                                "nativeDataType": "null",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_inet4",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NullType": {}
+                                    }
+                                },
+                                "nativeDataType": "null",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_inet6",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NullType": {}
+                                    }
+                                },
+                                "nativeDataType": "null",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "c_uuid",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "UUID",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897739200,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.type_samples,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:mariadb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897739202,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.type_samples,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "Table"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897739203,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.type_samples,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5",
+                    "urn": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897739203,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.open_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+        "json": {
+            "container": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897739413,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "proposedSnapshot": {
+        "com.linkedin.pegasus2avro.metadata.snapshot.DatasetSnapshot": {
+            "urn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.open_orders,PROD)",
+            "aspects": [
+                {
+                    "com.linkedin.pegasus2avro.common.Status": {
+                        "removed": false
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.dataset.DatasetProperties": {
+                        "customProperties": {
+                            "is_view": "True",
+                            "view_definition": "CREATE ALGORITHM=UNDEFINED DEFINER=`root`@`localhost` SQL SECURITY DEFINER VIEW `open_orders` AS select `orders`.`id` AS `id`,`orders`.`customer` AS `customer`,`orders`.`total` AS `total` from `orders` where `orders`.`status` <> 'shipped'"
+                        },
+                        "name": "open_orders",
+                        "tags": []
+                    }
+                },
+                {
+                    "com.linkedin.pegasus2avro.schema.SchemaMetadata": {
+                        "schemaName": "shop.open_orders",
+                        "platform": "urn:li:dataPlatform:mariadb",
+                        "version": 0,
+                        "created": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "lastModified": {
+                            "time": 0,
+                            "actor": "urn:li:corpuser:unknown"
+                        },
+                        "hash": "",
+                        "platformSchema": {
+                            "com.linkedin.pegasus2avro.schema.MySqlDDL": {
+                                "tableSchema": ""
+                            }
+                        },
+                        "fields": [
+                            {
+                                "fieldPath": "id",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "INTEGER(11)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "customer",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.StringType": {}
+                                    }
+                                },
+                                "nativeDataType": "VARCHAR(100)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            },
+                            {
+                                "fieldPath": "total",
+                                "nullable": true,
+                                "type": {
+                                    "type": {
+                                        "com.linkedin.pegasus2avro.schema.NumberType": {}
+                                    }
+                                },
+                                "nativeDataType": "DECIMAL(10, 2)",
+                                "recursive": false,
+                                "isPartOfKey": false
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897739414,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.open_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:mariadb",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897739414,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.open_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+        "json": {
+            "typeNames": [
+                "View"
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897739415,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.open_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "viewProperties",
+    "aspect": {
+        "json": {
+            "materialized": false,
+            "viewLogic": "CREATE ALGORITHM=UNDEFINED DEFINER=`root`@`localhost` SQL SECURITY DEFINER VIEW `open_orders` AS select `orders`.`id` AS `id`,`orders`.`customer` AS `customer`,`orders`.`total` AS `total` from `orders` where `orders`.`status` <> 'shipped'",
+            "viewLanguage": "SQL"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897739415,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+},
+{
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:mariadb,shop-prod.shop.open_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:mariadb,shop-prod)"
+                },
+                {
+                    "id": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5",
+                    "urn": "urn:li:container:43bd77d5ecfbdd15f03d5146abf45ce5"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1796897739415,
+        "runId": "mariadb-2026_12_10-10_15_22-m8n115",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-mariadb-shop-prod"
+    }
+}
+]

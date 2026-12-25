@@ -18,7 +18,8 @@ EDGE TABLES (
     KEY(order_id)
     SOURCE KEY(order_id) REFERENCES `Order`(order_id)
     DESTINATION KEY(group_fk) REFERENCES `Group`(group_id)
+    NO PROPERTIES
 );
 
 -- warnings --
--- metric 'range' is not emitted: Spanner Graph has no MEASURE, so model-level metrics have no home in it
+-- metric 'range' is not emitted: Spanner Graph has no MEASURE, so metrics have no home in it

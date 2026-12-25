@@ -1,0 +1,67 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: kc-connector SCA (OSV-Scanner)
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "kc-connector/pyproject.toml"
+      - "kc-connector/uv.lock"
+      - ".github/workflows/kc-connector-sca.yml"
+  push:
+    branches: ["main"]
+    paths:
+      - "kc-connector/pyproject.toml"
+      - "kc-connector/uv.lock"
+      - ".github/workflows/kc-connector-sca.yml"
+  schedule:
+    # Weekly Monday 06:00 UTC scan of locked dependencies.
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  scan-scheduled:
+    if: github.event_name != 'pull_request'
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+    with:
+      # Pass explicit -L to scan the locked dependencies directly.
+      scan-args: |-
+        -L
+        kc-connector/uv.lock
+      upload-sarif: ${{ github.repository == 'GoogleCloudPlatform/knowledge-catalog' }}
+      fail-on-vuln: true
+
+  scan-pr:
+    if: github.event_name == 'pull_request'
+    # osv-scanner-reusable.yml statically declares these permissions; setting
+    # upload-sarif: false prevents SARIF upload so fork PRs run cleanly.
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+    with:
+      scan-args: |-
+        -L
+        kc-connector/uv.lock
+      upload-sarif: false
+      fail-on-vuln: true

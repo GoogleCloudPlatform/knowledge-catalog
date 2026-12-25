@@ -1,0 +1,156 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: Teradata.
+#
+# A recipe tells the extractor how to reach Teradata and what to extract. Copy
+# this file, adjust the values marked CHANGE, and pass the copy to the
+# connector with --recipe.
+#
+# The host, user name, and password come from the environment variables
+# TERADATA_HOST, TERADATA_USERNAME, and TERADATA_PASSWORD. Never write a
+# password into this file. If one of the variables is not set, the run stops
+# before it connects.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: teradata
+  config:
+    # CHANGE. Host and port of the Teradata Vantage / Teradata Database system.
+    # Teradata listens on port 1025 by default. Set TERADATA_HOST in the
+    # environment (for example "teradata.example.com").
+    host_port: "${TERADATA_HOST}:1025"
+    username: "${TERADATA_USERNAME}"
+    password: "${TERADATA_PASSWORD}"
+
+    # ---- TLS / encryption ---------------------------------------------------
+    # Active TLS with full certificate verification and encrypted data transfer.
+    # In teradatasqlalchemy, `:1025` in `host_port` sets `dbs_port` (the non-TLS
+    # port), whereas `sslmode: verify-full` connects over HTTPS/TLS on
+    # `https_port` (default 443; set `https_port` under `options.connect_args`
+    # if your Teradata TLS gateway uses a non-default port).
+    # CHANGE sslca to the PEM certificate authority bundle for your Teradata
+    # server. For local or tunneled non-TLS development instances only, set
+    # `sslmode: disable` and remove `sslca` (optionally keeping
+    # `encryptdata: true`); removing `sslmode` alone falls back to `PREFER`, not
+    # `DISABLE`.
+    options:
+      connect_args:
+        sslmode: verify-full
+        sslca: /path/to/teradata-ca.pem
+        encryptdata: true
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names the Teradata system. It is part of every entry ID
+    # (instance/warehouse-prod/...), so choose it once and keep it. It must
+    # match ^[a-z0-9][a-z0-9_-]{0,62}$ and is never the host name.
+    platform_instance: warehouse-prod
+    # Part of the extractor's identifiers during the extraction only. Nothing
+    # of it is recorded in Knowledge Catalog.
+    env: PROD
+
+    # ---- What to extract -----------------------------------------------------
+    database_pattern:
+      allow:
+        # CHANGE. The databases to extract, as regular expressions.
+        - "^sales$"
+      # The databases of Teradata itself. The connector leaves them out in any
+      # case; listing them here also prevents the extractor from scanning them
+      # when database_pattern.allow is widened (for example `[".*"]`).
+      deny:
+        - "^All$"
+        - "^Crashdumps$"
+        - "^DBC$"
+        - "^Default$"
+        - "^DemoNow_Monitor$"
+        - "^EXTUSER$"
+        - "^External_AP$"
+        - "^GLOBAL_FUNCTIONS$"
+        - "^LockLogShredder$"
+        - "^PUBLIC$"
+        - "^SQLJ$"
+        - "^SYSBAR$"
+        - "^SYSJDBC$"
+        - "^SYSLIB$"
+        - "^SYSSPATIAL$"
+        - "^SYSUDTLIB$"
+        - "^SYSUIF$"
+        - "^SysAdmin$"
+        - "^SysBar$"
+        - "^Sys_Calendar$"
+        - "^SystemFe$"
+        - "^TDBCMgmt$"
+        - "^TDMaps$"
+        - "^TDPUSER$"
+        - "^TDQCD$"
+        - "^TDStats$"
+        - "^TD_ANALYTICS_DB$"
+        - "^TD_MLDB$"
+        - "^TD_OTFDB$"
+        - "^TD_SERVER_DB$"
+        - "^TD_SYSAI$"
+        - "^TD_SYSDEBUG$"
+        - "^TD_SYSFNLIB$"
+        - "^TD_SYSGPL$"
+        - "^TD_SYSXML$"
+        - "^TD_VAL$"
+        - "^TDaaS_BAR$"
+        - "^TDaaS_DB$"
+        - "^TDaaS_Maint$"
+        - "^TDaaS_Monitor$"
+        - "^TDaaS_Support$"
+        - "^TDaaS_TDBCMgmt1$"
+        - "^TDaaS_TDBCMgmt2$"
+        - "^console$"
+        - "^dbc$"
+        - "^dbcmngr$"
+        - "^mldb$"
+        - "^tapidb$"
+        - "^tdwm$"
+    table_pattern:
+      # Regular expressions on DATABASE.TABLE, for example
+      # ["^sales\\.tmp_.*$"]. CAUTION: the import deletes the entry of a table
+      # that was imported before and is filtered out now.
+      deny: []
+    view_pattern:
+      # Regular expressions on DATABASE.VIEW. The same caution applies.
+      deny: []
+    include_tables: true
+    include_views: true
+
+    # ---- What the connector does not import ---------------------------------
+    # Must stay false. The connector imports no lineage; with it on, the
+    # extractor also writes the SQL of every view as a query.
+    include_view_lineage: false
+    # Must stay false. The connector imports no column-level lineage.
+    include_view_column_lineage: false
+    # Must stay false. The connector imports no table lineage from DBQL.
+    include_table_lineage: false
+    # Must stay false. The connector imports no usage statistics from DBQL.
+    include_usage_statistics: false
+    # Must stay false. Ownership aspects are not imported.
+    extract_ownership: false
+    profiling:
+      # Must stay false. Profiling reads the rows of every table.
+      enabled: false
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-teradata-warehouse-prod

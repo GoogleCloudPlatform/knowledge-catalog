@@ -1,0 +1,54 @@
+# Test fixture -- Apache Ossie 0.3.0 Google flavor (0.3.0.dev0/google).
+#
+# Exercises Google-flavor loader paths: a model-level `deployments` list,
+# per-field `datatype`, and an entity `unique_keys` set.
+# Expressions use the BIGQUERY dialect (the loader's default target), exercising
+# pickDialect's target-dialect-present path rather than the ANSI_SQL fallback.
+
+version: "0.3.0.dev0/google"
+name: sales_typed
+description: Sales orders with typed fields and a deployment target
+deployments:
+  - name: default
+    target: bigquery.googleapis.com/projects/demo/datasets/sales/propertyGraphs/sales_graph
+entities:
+  - name: orders
+    source: bigquery.googleapis.com/projects/demo/datasets/sales/tables/orders
+    primary_key: [o_orderkey]
+    unique_keys:
+      - [o_orderkey]
+      - [o_ordernumber]
+    fields:
+      - name: o_orderkey
+        datatype: Integer
+        expression:
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: o_orderkey
+      - name: o_ordernumber
+        datatype: String
+        expression:
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: o_ordernumber
+      - name: o_orderdate
+        datatype: Date
+        expression:
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: o_orderdate
+        dimension:
+          is_time: true
+      - name: o_totalprice
+        datatype: Decimal
+        expression:
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: o_totalprice
+metrics:
+  - name: total_revenue
+    datatype: Decimal
+    expression:
+      nonportable_dialects:
+        - dialect: BIGQUERY
+          expression: SUM(orders.o_totalprice)

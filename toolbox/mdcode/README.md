@@ -44,17 +44,17 @@ aliases:
 
 snapshot:
   entries:
-    - bigquery-table
-    - bigquery-view
-    - entry-group
+    - dataplex-types.global.bigquery-dataset
+    - dataplex-types.global.bigquery-table
+    - dataplex-types.global.bigquery-view
   aspects:
-    - overview
-    - descriptions
+    - dataplex-types.global.overview
+    - dataplex-types.global.descriptions
 
 publishing:
   aspects:
-    - overview
-    - descriptions
+    - dataplex-types.global.overview
+    - dataplex-types.global.descriptions
 ```
 
 ## Entry YAML File
@@ -95,14 +95,14 @@ links:
 
 ### Library
 
-You can use the `kcmd` library to programmatically interact with the catalog metadata.
+You can use the `@google-cloud/kcmd` library to programmatically interact with the catalog metadata.
 
 ```bash
-npm install kcmd
+npm install @google-cloud/kcmd
 ```
 
 ```typescript
-import * as kcmd from 'kcmd';
+import * as kcmd from '@google-cloud/kcmd';
 
 // Creating a catalog manifest from scratch
 const manifest = new kcmd.CatalogManifest(...);
@@ -132,7 +132,7 @@ else {
 
 ### CLI
 
-The package provides the `kcmd` CLI tool. This is distributed as a standalone binary.
+The package provides the `kcmd` CLI tool, which runs on Node.js 22.12 or later.
 
 ```bash
 # Initialize a new catalog snapshot for a bigquery dataset
@@ -141,75 +141,78 @@ kcmd init --bigquery-dataset <projectId>.<datasetId>
 # Initialize a new catalog snapshot for multiple bigquery datasets
 kcmd init --bigquery-dataset <projectId>.<datasetId1> --bigquery-dataset <projectId>.<datasetId2>
 
-# Initialize a new catalog snapshot for a bigquery dataset with specific types
-kcmd init --bigquery-dataset <projectId>.<datasetId> \
-  --entry bigquery-table --entry bigquery-view \
-  --aspect overview --aspect description
-
 # Initialize a new catalog snapshot for a custom EntryGroup
 kcmd init --entry-group <projectId>.<locationId>.<entryGroupId>
 
-# Initialize a new catalog snapshot for a locally-authored Semantic Model.
-# The scope names the EntryGroup the model belongs to; the model is authored as
-# a single Apache Ossie document at
-# catalog/EntryGroups/<entryGroupId>/<model>.yaml.
-kcmd init --semantic-model <projectId>.<locationId>.<entryGroupId>
+# Initialize a combined Context Set workspace (an OSI+G semantic model under
+# catalog/EntryGroups/<entryGroupId>/ plus an OKF bundle under bundle/).
+# Creates the entry group with type: context-set (requires
+# roles/dataplex.contentCreator on the project, and roles/dataplex.contentEditor
+# on the group for teammates and CI).
+kcmd init --context-set <projectId>.<locationId>.<entryGroupId>
 
-# Pull the latest catalog snapshot from the Knowledge Catalog service
-# Reports any conflicts if there are pending changes that have not been
-# pushed to the catalog.
+# Initialize an OKF workspace for an EntryGroup (or --kb): the entries are kept
+# as an Open Knowledge Format bundle under bundle/, with entry links in
+# bundle/_links.yaml. init records `layout: okf` in catalog.yaml, and pull and
+# push read it, so they take no flag. The entry group may not exist yet;
+# `kcmd push` creates it as a context set.
+kcmd init --entry-group <projectId>.<locationId>.<entryGroupId> --format okf
+
+# For a scope backed by an entry group (entryGroup or kb), in any layout, the
+# entry group's display name and description live in `entrygroup.yaml`, beside
+# catalog.yaml, as `displayName:` and `description:` (the file takes no other
+# keys). A workspace made with `kcmd init --context-set` keeps them in
+# `context-set.yaml` instead:
+# - Pull sets both from the entry group, keeping the file's comments, and
+#   creates the file when the entry group has a value; a value the entry group
+#   does not set removes its key.
+# - Push writes only the keys whose values differ from the entry group, after
+#   the entries, so the last write wins. An absent key or file, or a key with no
+#   value, is not managed; `description: ""` clears the description, and a
+#   pull keeps an empty value while the entry group sets none.
+# - Write a long description over several lines with `>-`, which joins them
+#   with spaces, or with `|-`, which keeps the line breaks; `|` adds a trailing
+#   newline, which push would send to Knowledge Catalog.
+# - The description holds at most 1,024 characters and the display name 256;
+#   push fails before any write when a value is longer.
+
+# Pull the latest catalog snapshot from the Knowledge Catalog service.
+# In OKF and semantic-model workspaces (and both halves of a context set),
+# `pull` preserves unpushed local edits on entries or model files that did not
+# change remotely, saves incoming remote copies for two-sided conflicts under
+# `.kcmd/conflicts/` (instead of overwriting local files), and records base
+# state in `.kcmd/sync-state.json`. Add `.kcmd/` to `.gitignore` so each
+# workspace keeps its own local sync state.
 # Supports dry run with the --dry-run flag.
+# Pull fetches the aspects each entry's type requires. To pull only some entry
+# types, or other aspects, list them as project.location.type under
+# snapshot.entries and snapshot.aspects in catalog.yaml.
+# kcmd init lists dataplex-types.global.overview under snapshot.aspects for
+# knowledge base, entry group and BigQuery dataset scopes.
 kcmd pull
 
 # Check for local modifications
 kcmd status
 
-# Push local changes to the Knowledge Catalog service. Only pushes changes
-# made since the last pull, and if that metadata has not been modified within
-# catalog in the interim.
+# Push local changes to the Knowledge Catalog service. In OKF and
+# semantic-model workspaces, both `push` and `push --dry-run` compare against
+# `.kcmd/sync-state.json` and refuse to overwrite or delete what changed
+# remotely since the last sync, printing non-destructive pull/merge recovery
+# steps. A context-set push checks both halves before either one writes.
 # Supports dry run with the --dry-run flag.
 kcmd push
 ```
-
-For the semantic-model scope, `kcmd push` deploys the model as a property graph
-(`CREATE OR REPLACE PROPERTY GRAPH`) to the backend named by the model's GOOGLE
-deployment target — **BigQuery Graph** or **Spanner Graph**; the same authored
-model deploys to either, and swapping the target URI switches backends. Pass
-`--validate-only` to print the generated DDL without executing it. For a BigQuery
-target this path additionally reads the target dataset's metadata
-(`bigquery.datasets.get`) to pin the query job's processing location; the call
-degrades gracefully when the permission is absent, so a narrower service account
-still works but falls back to BigQuery's own location inference. A dataset
-`source` that omits its project is qualified with the scope's declared project
-(the `<projectId>` in the init scope), not the ambient `gcloud` project; write a
-fully-qualified `project.dataset.table` source when the tables live elsewhere.
-(A Spanner target names its tables inside one database, so a `source` is reduced
-to its final segment, and Spanner Graph has no `MEASURE`, so metrics are dropped
-with a warning.)
-
-`kcmd push` also deploys the model to Knowledge Catalog (entries for the model,
-its entities and metrics, and `schema-join` links for its relationships). A push
-has two axes: the binding-profile axis picks how many binding profiles the graph
-deploys for (`--no-profile` for none, the default binding, `--profile <name>` for
-one, or `--all-profiles` for every one), and each profile's `deployment_target`
-selects its backend; `--no-kc` skips the Knowledge Catalog leg. Use `--print` to
-dump each destination's generated artifact, and `--force-remove` to delete models
-left in the entry group that the push no longer includes. See
-[docs/semantic-model/](docs/semantic-model/README.md) for the full guide,
-including how re-push reconciles removed entities, metrics, relationships, and
-models.
 
 NOTE: The CLI uses `gcloud` to obtain authentication tokens, so ensure you are authenticated via `gcloud auth application-default login`.
 
 #### Environment variables
 
-Two optional variables override where `kcmd` talks to the catalog. Both default
-to production, so you normally leave them unset.
+An optional variable overrides where `kcmd` talks to the catalog. It defaults to
+production, so you normally leave it unset.
 
 | Variable | Effect |
 |----------|--------|
 | `DATAPLEX_ENDPOINT` | Base URL for the Knowledge Catalog (Dataplex) API. Defaults to `https://dataplex.googleapis.com`. Set it to reach a non-prod host. |
-| `KC_TYPE_PROJECT` | Project the built-in `semantic-*` system types are read from on a semantic-model push. Defaults to `dataplex-types`. |
 
 ### MCP Server
 

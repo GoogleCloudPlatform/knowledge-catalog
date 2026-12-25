@@ -1,0 +1,52 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+# Conformance fixture for the OSSIE_SQL_2026 expression language: every line must be rejected by a
+# parser for it (valid.txt: every line must be accepted). One expression per line; blank lines
+# and lines starting with '#' are skipped.
+
+1 +
+SUM(
+(a
+a b
+CASE WHEN a THEN b
+x BETWEEN 1
+x IN ()
+SELECT a FROM t
+a IS
+'unterminated
+CAST(x AS)
+
+# INTERVAL is not part of OSSIE_SQL_2026, date arithmetic uses DATEADD(part, amount, date_expr)
+order_date + INTERVAL '7 days'
+DATE_ADD(d, INTERVAL 7 DAY)
+
+# DISTINCT needs an argument
+SUM(DISTINCT)
+COUNT(DISTINCT)
+
+# Constructs the grammar has no token or rule for
+x::int
+?
+:start_date
+@start_date
+ARRAY[1, 2]
+x[1]
+{'a': 1}
+x LIKE 'a!%' ESCAPE '!'
+*
+t.*

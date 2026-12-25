@@ -8,21 +8,26 @@
 //
 // BigQuery graph measures bind an aggregate to exactly one table's KEY; the
 // cross-entity rollup happens at query time via GRAPH_EXPAND(...) + AGG(...).
-// A metric therefore lands on whichever single table its aggregate columns
-// reference; a metric whose aggregate genuinely spans multiple tables cannot be
+// A metric therefore lands on whichever single table its aggregates' fields
+// belong to; a metric whose aggregates span multiple tables cannot be
 // expressed as one MEASURE and is skipped (reported in `warnings`).
 //
 // A measure can only aggregate an EXPOSED PROPERTY of its node (not a raw
-// column or an inline expression), so each metric is lowered into a derived
-// operand property plus a MEASURE over it (see placeMetric / exposeOperand).
+// column or an inline expression), so each aggregate's operand is lowered into
+// a derived property, and the metric into one MEASURE over those properties
+// (see placeMetric / exposeOperand).
 //
 // See: https://docs.cloud.google.com/bigquery/docs/graph-measures
 //
 
-import {generateGraphDdl, GenerateResult, GraphEngine, MetricPlacementInput} from './graph_ddl';
-import {AiContext, Entity, expressionForDialect, Field, isFieldBound, isTimeDimension, Metric, SemanticModel,} from './ir';
-import {referencedEntityNames, sqlWithoutComments, stripQualifier} from './sql_expr_utils';
-import {isSimpleIdentifier, quoteIfReserved} from './sql_identifiers';
+import {generateGraphDdl, GenerateResult, GraphEngine, loneColumn, MetricPlacementInput, nodeKey, parseLoneColumn, physicalColumn, PlacedMetrics, quoteExpressionIdentifier} from './graph_ddl';
+import {AiContext, Entity, expressionForDialect, Field, isTimeDimension, Metric, SemanticModel,} from './ir';
+import {entitiesWord, listed} from './loader';
+import {declaredName, QuotedMatch} from './names';
+import {resolveKeyOrJoinField} from './resolve_profiles';
+import {columnReferences, measureAggregates, measureEntities, replacedAggregates, requalified, sqlWithoutComments, standInQualified, withoutQualifier} from './sql_expr_utils';
+import {isSimpleIdentifier, quoteColumnIfReserved, quoteIfReserved} from './sql_identifiers';
+import {soleColumn} from './sql_parser';
 
 export interface GenerateOptions {
   project?: string;    // fills the graph name's project
@@ -32,30 +37,39 @@ export interface GenerateOptions {
 
 export type {GenerateResult};
 
-// Aggregate functions BigQuery accepts inside MEASURE(...). This is the
-// COMPLETE allowed set, not a convenience subset: BigQuery rejects any other
-// aggregate in a measure expression with "Aggregate function <name> is not
-// allowed in a measure expression in BigQuery" (verified live — STDDEV,
-// VARIANCE, COUNTIF, APPROX_COUNT_DISTINCT, ANY_VALUE, LOGICAL_AND/OR,
-// BIT_AND/OR/XOR all rejected). A metric using an aggregate outside this set
-// therefore cannot be a MEASURE and is skipped + warned rather than emitted as
-// DDL BigQuery would reject.
-const SUPPORTED_AGGREGATES = ['SUM', 'AVG', 'COUNT', 'MIN', 'MAX'];
-
 /**
  * Generates the BigQuery property-graph DDL for a semantic model.
  *
  * The generated statement references the entities' existing base tables; it
  * does not create them. Returns the DDL plus any warnings collected while
  * mapping the IR (e.g. metrics that could not be placed on a single table).
+ * It also warns when the graph has more than one node table and no edge
+ * table. BigQuery creates such a graph, and then GRAPH_EXPAND and
+ * BQ.SHOW_GRAPH_EXPAND_SCHEMA fail on it. GQL queries still read its node
+ * properties. When the graph has measures, the warning adds that none of them
+ * can be read, because only GRAPH_EXPAND reads measures.
  *
  * Throws when the model yields no valid node table -- it declares no entities,
- * or every entity lacks a KEY -- since a property graph with an empty NODE
- * TABLES block is invalid DDL that BigQuery would reject.
+ * every entity is abstract or extended by another, or every leaf lacks a KEY
+ * -- since a property graph with an empty NODE TABLES block is invalid DDL
+ * that BigQuery would reject.
  */
 export function generatePropertyGraph(
     model: SemanticModel, opts: GenerateOptions = {}): GenerateResult {
-  return generateGraphDdl(model, bigQueryEngine(opts));
+  const result = generateGraphDdl(model, bigQueryEngine(opts));
+  const nodes = result.elements.filter(e => e.kind === 'node');
+  if (nodes.length > 1 && !result.elements.some(e => e.kind === 'edge')) {
+    const unread = nodes.some(e => e.measures.length) ?
+        ', and its measures cannot be read because only GRAPH_EXPAND reads ' +
+            'them' :
+        '';
+    result.warnings.push(
+        `no relationship joins ${entitiesWord(model)} ${
+            listed(nodes.map(e => `'${e.name}'`))}, so GRAPH_EXPAND and ` +
+        `BQ.SHOW_GRAPH_EXPAND_SCHEMA fail on the graph${unread}; ` +
+        `declare at least one relationship`);
+  }
+  return result;
 }
 
 // The BigQuery engine for the shared generator.
@@ -65,28 +79,47 @@ function bigQueryEngine(opts: GenerateOptions): GraphEngine {
     table: qualifyTable,
     graphName: model => qualifyGraph(model, opts),
     placeMetrics,
-    elementOptions: (description, ai) =>
-        optionsClause(elementDescription(description, ai), ai?.synonyms),
-    fieldOptions: field =>
-        optionsClause(fieldDescription(field), field.aiContext?.synonyms),
+    elementOptions: (description, ai) => optionsClause(
+        elementDescription(description), ai?.synonyms, aiExtensions(ai)),
+    fieldOptions: field => optionsClause(
+        elementDescription(field.description), field.aiContext?.synonyms,
+        fieldExtensions(field)),
     dialect: 'BIGQUERY',
     fieldExpression,
   };
 }
 
-// Places each metric on the single entity its aggregate references, lowering
-// it to a MEASURE over an exposed property (see placeMetric).
+// Places each metric on its owning entity (when entity-scoped) or on the single
+// entity its aggregates reference, lowering it to a MEASURE over exposed
+// properties (see placeMetric).
 function placeMetrics(
     metrics: Metric[], input: MetricPlacementInput,
-    warnings: string[]): Map<string, string[]> {
+    warnings: string[]): Map<string, PlacedMetrics> {
   const loweringByEntity = new Map<string, MeasureLowering>();
-  for (const metric of metrics) {
-    placeMetric(metric, input, loweringByEntity, warnings);
+  const entityMetrics = input.entityMetrics ?? [];
+  // Each metric's and field's name in the graph, and each property
+  // exposeOperand adds. BigQuery gives a property name one type across the
+  // graph, so an operand property takes none of them.
+  const graphNames = new Names([
+    ...entityMetrics.map(({metric}) => metric),
+    ...metrics,
+    ...[...input.entityByName.values()].flatMap(e => e.fields),
+  ].map(({name}) => name));
+  const placedMeasures = new NameMap<string>();
+  for (const {metric, owner} of entityMetrics) {
+    placeMetric(
+        metric, input, graphNames, loweringByEntity, placedMeasures, warnings,
+        owner);
   }
-  // The operand properties come first: the measures aggregate them.
-  const placed = new Map<string, string[]>();
+  for (const metric of metrics) {
+    placeMetric(
+        metric, input, graphNames, loweringByEntity, placedMeasures, warnings);
+  }
+  const placed = new Map<string, PlacedMetrics>();
   for (const [name, lowering] of loweringByEntity) {
-    placed.set(name, [...lowering.derivedProperties, ...lowering.measures]);
+    placed.set(
+        name,
+        {operands: lowering.derivedProperties, measures: lowering.measures});
   }
   return placed;
 }
@@ -102,47 +135,106 @@ function placeMetrics(
 interface MeasureLowering {
   derivedProperties: string[];  // extra property lines to emit on the node
   measures: string[];           // the MEASURE properties placed on the node
-  taken: Set<string>;           // property names already in use on the node
-  fieldNames: Set<string>;      // declared field names (each an exposed property)
-  byLocalExpr: Map<string, string>;  // existing field local-expression -> its
-                                     // property name
-  operandToName:
-      Map<string, string>;  // operand expression -> the property exposing it
+  taken: Names;  // the property names already in use on the node
+  // The names in the graph no operand property takes, shared by every entity
+  // (see placeMetrics). A metric placed on any node becomes a property, so
+  // this holds every metric's name whatever order they come in.
+  graphNames: Names;
+  // Each column a field reads whole under its own name -> that field. These
+  // are the only fields a measure names (see newLowering).
+  byColumn: NameMap<string>;
+  // Key entries and columns read by field SQL. Resolved key fields are already
+  // in `taken`. Unresolved key entries stay seeded here because unvalidated
+  // models emit them verbatim in KEY(...). A synthesized property name skips
+  // these entries so a measure does not collide with a column.
+  columns: Names;
+  operandToName: Map<string, string>;  // an operand's SQL on the node -> the
+                                       // property exposing it
 }
 
-// Builds the lowering state for an entity, seeded with its declared fields so
-// an operand equal to an existing field reuses that property instead of
-// duplicating.
-function newLowering(entity: Entity): MeasureLowering {
-  const taken = new Set<string>();
-  const fieldNames = new Set<string>();
-  const byLocalExpr = new Map<string, string>();
+// Property and column names, compared without regard to case as BigQuery
+// compares them, so `AMOUNT` duplicates `amount`.
+class Names {
+  private readonly lowered = new Set<string>();
+  constructor(names: Iterable<string> = []) {
+    for (const name of names) this.add(name);
+  }
+  has(name: string): boolean {
+    return this.lowered.has(name.toLowerCase());
+  }
+  add(name: string): void {
+    this.lowered.add(name.toLowerCase());
+  }
+}
+
+// A map keyed by property or column name, compared as Names compares them.
+class NameMap<V> {
+  private readonly byLowered = new Map<string, V>();
+  get(name: string): V|undefined {
+    return this.byLowered.get(name.toLowerCase());
+  }
+  has(name: string): boolean {
+    return this.byLowered.has(name.toLowerCase());
+  }
+  set(name: string, value: V): void {
+    this.byLowered.set(name.toLowerCase(), value);
+  }
+}
+
+// Builds the lowering state for an entity, seeded with the fields a measure may
+// name, so an operand that reads one's column reuses that property instead of
+// duplicating it. A field the node table leaves out has no property to reuse.
+//
+// A measure names a field only when the field reads the column of its own name
+// whole, as `amount` bound to `amount` does. A measure that named any other
+// field, such as `amount` bound to `amount_usd`, would also name the table's
+// column `amount` if the table has one, and BigQuery rejects the graph: "Name
+// amount is ambiguous because it exists as both a column and a graph property".
+// The model does not say which columns a table has beyond those it names, so
+// the measure aggregates such a field's SQL through a property of its own
+// instead (see exposeOperand).
+function newLowering(
+    entity: Entity, input: MetricPlacementInput,
+    graphNames: Names): MeasureLowering {
+  const taken = new Names();
+  const byColumn = new NameMap<string>();
+  const columns = new Names(nodeKey(entity).map(k => k.replace(/^`(.*)`$/, '$1')));
   for (const f of entity.fields) {
     taken.add(f.name);
-    fieldNames.add(f.name);
-    const expr = fieldExpression(f);
-    if (expr === undefined) continue;
-    const local = stripQualifier(expr, entity.name);
-    if (!byLocalExpr.has(local)) byLocalExpr.set(local, f.name);
+    const read = input.renderedFieldSql(entity, f);
+    if (!('sql' in read)) continue;
+    // The SQL is local to the table, so `a.b` reads the column `a`.
+    const sql = quoteColumnIfReserved(read.sql);
+    for (const c of columnReferences(sql, 'BIGQUERY') ?? []) {
+      columns.add(c.qualifier ?? c.name);
+    }
+    const column = loneColumn(read.sql);
+    if (column?.toLowerCase() === f.name.toLowerCase() &&
+        !byColumn.has(column)) {
+      byColumn.set(column, f.name);
+    }
   }
   return {
     derivedProperties: [],
     measures: [],
     taken,
-    fieldNames,
-    byLocalExpr,
+    graphNames,
+    byColumn,
+    columns,
     operandToName: new Map()
   };
 }
 
-// Assigns a metric to the node table of the single entity its aggregate
-// references, lowering it to a MEASURE over an exposed property. Records a
-// warning (and skips) when it references zero/multiple entities or is not a
-// single supported aggregate over one operand.
+// Assigns a metric to its owning entity (when entity-scoped) or to the node
+// table of the single entity its aggregates reference, lowering it to a
+// MEASURE over exposed properties. Records a warning and skips when it cannot
+// be placed as a single measure (see measureAggregates).
 function placeMetric(
-    metric: Metric, input: MetricPlacementInput,
-    loweringByEntity: Map<string, MeasureLowering>, warnings: string[]): void {
-  const {entityByName, skipped, ancestorsUsed} = input;
+    metric: Metric, input: MetricPlacementInput, graphNames: Names,
+    loweringByEntity: Map<string, MeasureLowering>,
+    placedMeasures: NameMap<string>, warnings: string[], owner?: Entity): void {
+  const {entityByName, skipped, parents, word} = input;
+  const label = owner ? `${owner.name}.${metric.name}` : metric.name;
   // A measure is emitted from the metric's BigQuery SQL (see
   // metricExpression). A metric with SQL only for other engines is skipped
   // with a warning naming the dialects it lacks, rather than emitting that
@@ -150,64 +242,89 @@ function placeMetric(
   const expression = metricExpression(metric);
   if (expression === undefined) {
     warnings.push(
-        metric.dialects?.length || metric.importedExpression !== undefined ?
-            `metric '${metric.name}' has no 'BIGQUERY' or 'ANSI_SQL' ` +
+        metric.sql !== undefined || metric.dialects?.length ||
+                metric.importedExpression !== undefined ?
+            `metric '${label}' has no 'BIGQUERY' or 'ANSI_SQL' ` +
                 `expression; skipped (nothing to emit as a MEASURE)` :
-            `metric '${metric.name}' has no expression; skipped (nothing ` +
+            `metric '${label}' has no expression; skipped (nothing ` +
                 `to emit as a MEASURE)`);
     return;
   }
 
-  // The entities whose `<name>.` qualifier the expression uses. String literals
-  // are ignored, so a value like 'orders.x' does not reference `orders`.
-  let referenced = referencedEntityNames(expression, [...entityByName.keys()]);
+  const quotedMatch = input.quotedMatchFor?.(metric) ?? 'exact';
+  let entityName: string;
+  let entity: Entity;
+  if (owner) {
+    entityName = owner.name;
+    entity = owner;
+  } else {
+    // The entities whose qualifier the expression writes before a column, as
+    // the SQL parser reads it (see measureEntities), so neither a value like
+    // 'orders.x' nor a function namespace such as `NET.` in `NET.HOST(...)`
+    // references an entity. A qualifier-free aggregate (for example COUNT(*))
+    // names no entity in its expression; it falls back to `metric.entity` when
+    // the IR provides one, so it can still be placed rather than dropped as
+    // "references no entity".
+    const referenced = measureEntities(
+        expression, [...entityByName.keys()], metric.entity, quotedMatch);
 
-  // A qualifier-free aggregate (e.g. COUNT(*)) names no entity in its
-  // expression; fall back to `metric.entity` when the IR provides one (an
-  // authored `entity` in `0.2.0.dev0/google`, an entity inferred from another
-  // dialect entry, or hand-built IR), so it can still be placed rather than
-  // dropped as "references no entity".
-  if (referenced.length === 0 && metric.entity) {
-    referenced = [metric.entity];
-  }
+    if (referenced.length !== 1) {
+      const detail = referenced.length === 0 ?
+          `references no known ${word}` :
+          `spans multiple tables (${referenced.join(', ')})`;
+      warnings.push(`metric '${label}' ${
+          detail}; skipped (cannot be a single MEASURE)`);
+      return;
+    }
 
-  if (referenced.length !== 1) {
-    const detail = referenced.length === 0 ?
-        'references no known entity' :
-        `spans multiple tables (${referenced.join(', ')})`;
-    warnings.push(`metric '${metric.name}' ${
-        detail}; skipped (cannot be a single MEASURE)`);
-    return;
-  }
+    entityName = referenced[0];
 
-  const entityName = referenced[0];
+    // The IR also declares a single attach entity (metric.entity). Placement is
+    // driven by the qualifiers actually present in the expression (that is what
+    // we strip and attach), but a disagreement with the declared entity signals
+    // an inconsistent model, so surface it. Emit this only now that we know the
+    // metric will actually be placed, so a metric that is subsequently dropped
+    // does not carry a contradictory "placing per the expression" note.
+    if (metric.entity && entityName !== metric.entity) {
+      warnings.push(
+          `metric '${label}' declares ${word} '${metric.entity}' but its ` +
+          `expression references '${entityName}'; placing per the expression`);
+    }
 
-  // The IR also declares a single attach entity (metric.entity). Placement is
-  // driven by the qualifiers actually present in the expression (that is what
-  // we strip and attach), but a disagreement with the declared entity signals
-  // an inconsistent model, so surface it. Emit this only now that we know the
-  // metric will actually be placed, so a metric that is subsequently dropped
-  // does not carry a contradictory "placing per the expression" note.
-  if (metric.entity && entityName !== metric.entity) {
-    warnings.push(
-        `metric '${metric.name}' declares entity '${metric.entity}' but its ` +
-        `expression references '${entityName}'; placing per the expression`);
-  }
-
-  const entity = entityByName.get(entityName);
-  if (!entity) {
-    warnings.push(`metric '${metric.name}' references unknown entity '${
-        entityName}'; skipped (cannot be a single MEASURE)`);
-    return;
+    const found = entityByName.get(entityName);
+    if (!found) {
+      warnings.push(`metric '${label}' references unknown ${word} '${
+          entityName}'; skipped (cannot be a single MEASURE)`);
+      return;
+    }
+    entity = found;
   }
   // An abstract entity is a table-less supertype with no node table, so it can
   // carry no MEASURE. Report that specifically -- it is also in `skipped`, so
   // this must precede the generic no-KEY message below to stay accurate.
   if (entity.abstract) {
     warnings.push(
-        `metric '${metric.name}' targets entity '${entityName}', which is ` +
+        `metric '${label}' targets ${word} '${entityName}', which is ` +
         `abstract (a table-less supertype with no node table to carry a ` +
         `MEASURE); metric dropped`);
+    return;
+  }
+  // A measure is allowed only on a LEAF type -- one that no other entity
+  // extends. A metric lowers to a MEASURE on the target's DEFAULT LABEL, and a
+  // supertype has no node table of its own: its label is carried by every
+  // subtype table, and BigQuery forbids a MEASURE on a label carried by more
+  // than one element table (verified live: "defined as MEASURE, but there are
+  // other declarations with the same name"). Drop it with a warning rather
+  // than emit DDL BigQuery rejects. Push validation rejects such a metric
+  // before generation; this guard covers a caller that generates DDL without
+  // validating first. A supertype is also in `skipped`, so this must precede
+  // the no-KEY message below to stay accurate.
+  if (parents.has(entityName)) {
+    warnings.push(
+        `metric '${label}' targets ${word} '${entityName}', which is ` +
+        `not a leaf type (another ${word} extends it); a measure is allowed ` +
+        `only on a leaf type, because a supertype's label is shared across ` +
+        `its subtype tables; skipped`);
     return;
   }
   // A metric can only become a MEASURE on a node table, but an entity that was
@@ -215,237 +332,239 @@ function placeMetric(
   // set already computed, and report the drop directly, instead of letting it
   // fail later with a misleading "aggregate not supported" message.
   if (skipped.has(entityName)) {
-    warnings.push(`metric '${metric.name}' targets entity '${
+    warnings.push(`metric '${label}' targets ${word} '${
         entityName}', which has no KEY and was skipped; metric dropped`);
     return;
   }
-  // A measure is allowed only on a LEAF type -- one that no table-emitting
-  // entity extends. A metric lowers to a MEASURE on the target's DEFAULT LABEL;
-  // when that entity is a supertype its label is shared with every subtype
-  // table, and BigQuery forbids a MEASURE on a label carried by more than one
-  // element table (verified live: "defined as MEASURE, but there are other
-  // declarations with the same name"). Drop it with a warning rather than emit
-  // DDL BigQuery rejects. Push validation rejects such a metric before
-  // generation; this guard covers a caller that generates DDL without
-  // validating first.
-  if (ancestorsUsed.has(entityName)) {
+
+  // A graph measure applies supported aggregates, each over one operand, and
+  // reads every field inside one of them (see measureAggregates); anything
+  // else cannot be a MEASURE. Flag it, with the reason push gives, rather than
+  // emit DDL BigQuery rejects. For a model-level metric, the SQL parser reads
+  // the entity's qualifier renamed to a non-reserved stand-in; an entity-scoped
+  // metric uses bare names and optional struct paths, so it is read verbatim.
+  const standIn = owner ? undefined :
+                          standInQualified(expression, entityName, quotedMatch);
+  const written = standIn ? standIn.text : expression;
+  const shape = measureAggregates(written, 'BIGQUERY', true);
+  if ('problem' in shape) {
+    const shown = owner ?
+        expression :
+        withoutQualifier(expression, entityName, undefined, quotedMatch);
     warnings.push(
-        `metric '${metric.name}' targets entity '${entityName}', which is not ` +
-        `a leaf type (another entity extends it); a measure is allowed only on ` +
-        `a leaf type, because a supertype's label is shared across its ` +
-        `subtype tables; skipped`);
+        `metric '${label}' expression '${shown}' cannot be a measure: ${
+            shape.problem}; skipped`);
     return;
   }
 
-  const body = stripQualifier(expression, entityName);
-
-  // A graph measure must be one supported aggregate wrapping a single operand;
-  // anything else (a non-aggregate, or a compound of aggregates like a ratio)
-  // cannot be a single MEASURE. Flag it rather than emit DDL BigQuery rejects.
-  const agg = extractAggregate(body);
-  if (!agg) {
-    warnings.push(
-        `metric '${metric.name}' expression '${
-            body}' is not a single supported aggregate ` +
-        `(${
-            SUPPORTED_AGGREGATES.join(
-                ', ')}) over one operand; skipped (cannot be a single MEASURE)`);
-    return;
-  }
-
-  const lowering = loweringByEntity.get(entityName) ?? newLowering(entity);
+  const lowering = loweringByEntity.get(entityName) ??
+      newLowering(entity, input, graphNames);
   loweringByEntity.set(entityName, lowering);
 
-  // Resolve the aggregate's operand to an exposed property. COUNT(*) has no
-  // operand column, so it counts the (non-null) key property instead.
-  let operandExpr = agg.operand;
-  if (operandExpr === '*') {
-    // The entity is already known to have a key (checked above), so only the
-    // aggregate itself can disqualify a `*` operand: BigQuery lowers `COUNT(*)`
-    // to a count over the key, but no other aggregate has a `*` form.
-    if (agg.fn.toUpperCase() !== 'COUNT') {
+  // Resolve each aggregate's operand to an exposed property. It is read as
+  // written, qualifiers kept, so readOperand can tell the entity's fields from
+  // its columns. COUNT(*) has no operand column, so it counts the first column
+  // of the node's primary key instead (nodeKey). measureAggregates gives a `*`
+  // operand for COUNT(*) alone. Every operand is read before any is exposed,
+  // so a metric skipped here leaves no property behind.
+  const reads: Array<Exclude<OperandRead, {skip: string}>> = [];
+  for (const agg of shape.aggregates) {
+    const operand = standIn ?
+        requalified(
+            agg.operand, standIn.stand, entityName, undefined, quotedMatch) :
+        agg.operand;
+    let read: OperandRead;
+    if (operand === '*') {
+      // A key names a field, resolved via resolveKeyOrJoinField and read via
+      // readFieldOperand so a reserved field name such as `order` reads that
+      // field's column. In unvalidated generation where the key field is
+      // missing, fall back to the raw key entry to match keyFieldColumns.
+      const key = nodeKey(entity)[0];
+      const name = resolveKeyOrJoinField(
+          key, input.fieldNames(entity), Boolean(input.vanilla));
+      const field = name === undefined ?
+          undefined :
+          entity.fields.find(f => f.name === name);
+      read = field ? readFieldOperand(entity, field, input) : {
+        sql: isSimpleIdentifier(key) ? key : physicalColumn(key),
+        column: key.replace(/^`(.*)`$/, '$1'),
+      };
+    } else {
+      // A field the node table leaves out declares no property, so neither a
+      // measure over it nor a property derived from SQL that names it can
+      // read it.
+      read = readOperand(entity, operand, input, quotedMatch, owner !== undefined);
+    }
+    if ('skip' in read) {
       warnings.push(
-          `metric '${metric.name}': '${agg.fn}(*)' is not supported; skipped ` +
-          `(only COUNT(*) over a keyed node can be lowered)`);
+          `metric '${label}' ${read.skip}; skipped (nothing to emit as ` +
+          `a MEASURE)`);
       return;
     }
-    operandExpr = entity.keys[0];
-  }
-
-  // A field with no BigQuery SQL is left out of the node table, so a measure
-  // over it would aggregate a property the table does not declare.
-  if (entity.fields.some(
-          f => f.name === operandExpr && isFieldBound(f) &&
-              fieldExpression(f) === undefined)) {
-    warnings.push(
-        `metric '${metric.name}' aggregates field '${operandExpr}', which ` +
-        `has no 'BIGQUERY' or 'ANSI_SQL' expression; skipped (nothing to ` +
-        `emit as a MEASURE)`);
-    return;
+    reads.push(read);
   }
 
   // The measure is itself exposed as a node property named `metric.name`, so it
-  // must not collide with a field, a prior measure, or a synthesized operand
-  // property — a duplicate property makes BigQuery reject the whole node table.
-  // A clash with an already-taken name is a model error we cannot paper over by
-  // renaming (the measure name is exactly what a reader selects via
-  // GRAPH_EXPAND + AGG(<label>_<name>)), so skip + warn. Reserve it up front so
-  // the operand lowering below never synthesizes a property with the same name.
+  // must not collide with a field, a prior measure on any entity, or a
+  // synthesized operand property. A clash with an already-taken name cannot be
+  // papered over by renaming, so skip and warn. Reserve it up front so operand
+  // lowering below never synthesizes a property with the same name.
   if (lowering.taken.has(metric.name)) {
     warnings.push(
         `metric '${
-            metric.name}' collides with an existing property of entity ` +
+            label}' collides with an existing property of ${word} ` +
         `'${entityName}'; skipped (rename the metric to avoid a duplicate graph property)`);
     return;
   }
+  const priorMeasure = placedMeasures.get(metric.name);
+  if (priorMeasure !== undefined) {
+    warnings.push(
+        `metric '${label}' collides with existing measure '${
+            priorMeasure}' in the graph; skipped (rename the metric to ` +
+        `avoid a duplicate graph property)`);
+    return;
+  }
   lowering.taken.add(metric.name);
+  placedMeasures.set(metric.name, label);
 
-  const propName = exposeOperand(lowering, operandExpr, metric.name);
-  const aggregate =
-      `${agg.fn}(${agg.distinct ? 'DISTINCT ' : ''}${quoteIfReserved(propName)})`;
+  // The measure is the expression as written with each aggregate rewritten
+  // over its operand's property. measureAggregates leaves no field, and so no
+  // qualifier, outside the aggregates. Backtick niladic datetime property names
+  // so GoogleSQL reads the property rather than the zero-argument datetime
+  // function.
+  const body = replacedAggregates(
+      written, shape.aggregates,
+      (agg, i) => `${agg.fn}(${agg.distinct ? 'DISTINCT ' : ''}${
+          quoteExpressionIdentifier(
+              exposeOperand(lowering, reads[i], metric.name))})`);
 
   const opts = optionsClause(
-      elementDescription(metric.description, metric.aiContext),
-      metric.aiContext?.synonyms);
-  const measure = `MEASURE(${aggregate}) AS ${quoteIfReserved(metric.name)}`;
+      elementDescription(metric.description), metric.aiContext?.synonyms,
+      aiExtensions(metric.aiContext));
+  const measure = `MEASURE(${body}) AS ${quoteIfReserved(metric.name)}`;
   lowering.measures.push(opts ? `${measure} ${opts}` : measure);
 }
 
-// Ensures `operandExpr` is exposed as a node property and returns its property
-// name. Reuses an existing field (or a previously derived property) with the
-// same expression; a bare column is exposed under its own name; any other
-// expression gets a synthesized, unique name derived from the metric.
+// What a metric's aggregate operand reads on `entity`'s node table: `sql`,
+// local to the table, with each field it names as `<entity>.<field>` read
+// through that field's own SQL (see MetricPlacementInput.localSql). When the
+// operand is a field of `entity`, written as `<entity>.<field>` or bare, `sql`
+// is that field's SQL. The operand names a field in any letter case unless it
+// quotes the name (see declaredName). `column` is the column's name without
+// quotes when the SQL is one column of the table: a column no field names,
+// written as `<entity>.<column>` or bare, or the column a field reads whole.
+//
+// `skip` is set instead when the operand reads a field the node table leaves
+// out, and says which.
+type OperandRead = {sql: string; column?: string}|{skip: string};
+function readFieldOperand(
+    entity: Entity, field: Field, input: MetricPlacementInput): OperandRead {
+  const read = input.renderedFieldSql(entity, field);
+  return 'sql' in read ?
+      {sql: read.sql, column: loneColumn(read.sql)} :
+      {skip: `aggregates ${read.reads}`};
+}
+
+function readOperand(
+    entity: Entity, operand: string, input: MetricPlacementInput,
+    quotedMatch: QuotedMatch = 'exact', scoped = false): OperandRead {
+  if (scoped) {
+    const column = soleColumn(operand, 'BIGQUERY');
+    const bare = column !== undefined ?
+        (column.qualifier === undefined ?
+             {name: column.name, quoted: Boolean(column.quotedName)} :
+             undefined) :
+        (() => {
+          const lone = parseLoneColumn(operand);
+          return lone === undefined ?
+              undefined :
+              {name: lone.name, quoted: lone.raw !== undefined};
+        })();
+    if (bare !== undefined) {
+      const name = declaredName(
+          bare.name, bare.quoted, input.fieldNames(entity), quotedMatch);
+      const field = name === undefined ?
+          undefined :
+          entity.fields.find(f => f.name === name);
+      if (field) return readFieldOperand(entity, field, input);
+      return {sql: operand.trim(), column: bare.name};
+    }
+    const read = input.localSql(entity, operand, quotedMatch, true);
+    return 'sql' in read ? {sql: read.sql} : {skip: `reads ${read.reads}`};
+  }
+  // Checked before any column: a field is read through its own SQL, which may
+  // name another column, while a column of the same name may hold something
+  // else. The SQL parser reads the entity's qualifier renamed, as placeMetric
+  // does, since it cannot read one it reserves, as in `Date.days`.
+  const {text, stand} = standInQualified(operand, entity.name, quotedMatch);
+  const column = soleColumn(text, 'BIGQUERY');
+  const own = column !== undefined &&
+      (column.qualifier === undefined ||
+       column.qualifier.toLowerCase() === stand);
+  const name = own ?
+      declaredName(
+          column.name, column.quotedName, input.fieldNames(entity),
+          quotedMatch) :
+      undefined;
+  const field =
+      name === undefined ? undefined : entity.fields.find(f => f.name === name);
+  if (field) return readFieldOperand(entity, field, input);
+  const read = input.localSql(entity, operand, quotedMatch);
+  return 'sql' in read ?
+      {sql: read.sql, column: own ? column.name : undefined} :
+      {skip: `reads ${read.reads}`};
+}
+
+// Ensures the operand `read` is exposed as a node property and returns its
+// property name. A column that a field reads whole under its own name is that
+// field's property (see newLowering). Other SQL reuses a property derived for
+// an earlier operand with the same SQL. A column is exposed under its own name
+// when no field, metric or other property in the graph has that name. Any
+// other SQL gets a synthesized, unique name derived from the metric, which no
+// column the table is known to have takes either.
+//
+// The SQL is a field's own SQL when the operand names a field, never the
+// field's name: `amount_usd AS amount` gives `SUM(amount_usd)`, since
+// `SUM(amount)` names the column `amount` too if the table has one. An alias
+// is illegal inside a property expression, so the operand property cannot
+// read the field either: `amount AS ..._input` names the column `amount`, or
+// BigQuery rejects it with "Unrecognized name".
 function exposeOperand(
-    lowering: MeasureLowering, operandExpr: string,
+    lowering: MeasureLowering, read: Exclude<OperandRead, {skip: string}>,
     metricName: string): string {
-  const existing = lowering.byLocalExpr.get(operandExpr) ??
-      lowering.operandToName.get(operandExpr);
+  const {sql, column} = read;
+  const existing =
+      (column === undefined ? undefined : lowering.byColumn.get(column)) ??
+      lowering.operandToName.get(sql);
   if (existing) return existing;
 
-  // An operand that names a declared field is already an exposed property, so a
-  // MEASURE may aggregate it directly by name -- even when a profile bound that
-  // field to a differently named physical column (the property is
-  // `<column> AS <field>`, and a MEASURE may reference a sibling alias).
-  // Synthesizing an input property here would emit `<field> AS ..._input`, and
-  // an alias is illegal inside a property expression -- BigQuery rejects it with
-  // "Unrecognized name". (A raw column that is not a field still falls through
-  // to be exposed under its own name, which BigQuery requires.)
-  if (lowering.fieldNames.has(operandExpr)) return operandExpr;
-
+  const isFree = (name: string) =>
+      !lowering.taken.has(name) && !lowering.graphNames.has(name);
   let name: string;
-  if (isSimpleIdentifier(operandExpr) && !lowering.taken.has(operandExpr)) {
-    // A bare column not already declared: expose it under its own name.
-    name = operandExpr;
+  if (column !== undefined && isSimpleIdentifier(sql) && isFree(sql)) {
+    // A column not already declared: expose it under its own name.
+    name = sql;
     lowering.derivedProperties.push(quoteIfReserved(name));
   } else {
-    name = uniqueName(`${metricName}_input`, lowering.taken);
-    lowering.derivedProperties.push(`${quoteIfReserved(operandExpr)} AS ${name}`);
+    name = uniqueName(
+        `${metricName}_input`,
+        n => isFree(n) && !lowering.columns.has(n));
+    // Only a column is quoted: a keyword such as TRUE stays a keyword.
+    lowering.derivedProperties.push(
+        `${column !== undefined ? quoteIfReserved(sql) : sql} AS ${name}`);
   }
   lowering.taken.add(name);
-  lowering.operandToName.set(operandExpr, name);
+  lowering.graphNames.add(name);
+  lowering.operandToName.set(sql, name);
   return name;
 }
 
-// Extracts the function name and operand from a single-aggregate expression, or
-// returns null when the body is not exactly one supported aggregate wrapping
-// one operand (a non-aggregate, a compound like `SUM(x)/SUM(y)`, a call with no
-// operand, or a multi-argument call). `COUNT(DISTINCT x)` is recognized,
-// yielding operand `x` with distinct.
-function extractAggregate(body: string):
-    {fn: string; operand: string; distinct: boolean}|null {
-  const s = body.trim();
-  const head = s.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*\(/);
-  if (!head) return null;
-  const fn = head[1];
-  if (!SUPPORTED_AGGREGATES.includes(fn.toUpperCase())) return null;
-
-  // Find the operand bounded by the aggregate's outer parentheses, tracking
-  // string literals and backtick-quoted identifiers and nesting so inner
-  // parens/quotes/backticks don't end it early.
-  let depth = 0, inStr = false, inTick = false, start = -1, end = -1;
-  for (let i = head[0].length - 1; i < s.length; i++) {
-    const c = s[i];
-    if (inStr) {
-      if (c === '\'') inStr = false;
-      continue;
-    }
-    if (inTick) {
-      if (c === '`') inTick = false;
-      continue;
-    }
-    if (c === '\'') {
-      inStr = true;
-      continue;
-    }
-    if (c === '`') {
-      inTick = true;
-      continue;
-    }
-    if (c === '(') {
-      if (depth === 0) start = i + 1;
-      depth++;
-    } else if (c === ')') {
-      if (--depth === 0) {
-        end = i;
-        break;
-      }
-    }
-  }
-  if (start < 0 || end < 0) return null;
-  if (s.slice(end + 1).trim() !== '')
-    return null;  // trailing ops => not a single aggregate
-
-  let operand = s.slice(start, end).trim();
-  let distinct = false;
-  const dm = operand.match(/^DISTINCT(?:\s+(.*))?$/is);
-  if (dm) {
-    distinct = true;
-    operand = (dm[1] ?? '').trim();
-  }
-
-  if (operand === '') return null;  // no operand, as in SUM() or SUM(DISTINCT)
-  if (operand !== '*' && hasTopLevelComma(operand))
-    return null;  // multi-arg aggregate
-  return {fn, operand, distinct};
-}
-
-// True if `expr` contains a comma outside any nested parentheses, string
-// literal, or backtick-quoted identifier (i.e. it is really several arguments,
-// not one operand). A backtick-quoted column like `` `weird,name` `` must not
-// be mistaken for a multi-argument aggregate.
-function hasTopLevelComma(expr: string): boolean {
-  let depth = 0, inStr = false, inTick = false;
-  for (const c of expr) {
-    if (inStr) {
-      if (c === '\'') inStr = false;
-      continue;
-    }
-    if (inTick) {
-      if (c === '`') inTick = false;
-      continue;
-    }
-    if (c === '\'')
-      inStr = true;
-    else if (c === '`')
-      inTick = true;
-    else if (c === '(')
-      depth++;
-    else if (c === ')')
-      depth--;
-    else if (c === ',' && depth === 0)
-      return true;
-  }
-  return false;
-}
-
-
-// Returns `base` if free, else the first `base_2`, `base_3`, ... not in
-// `taken`.
-function uniqueName(base: string, taken: Set<string>): string {
-  if (!taken.has(base)) return base;
+// Returns `base` if free, else the first of `base_2`, `base_3`, ... that is.
+function uniqueName(base: string, isFree: (name: string) => boolean): string {
+  if (isFree(base)) return base;
   for (let i = 2;; i++) {
     const candidate = `${base}_${i}`;
-    if (!taken.has(candidate)) return candidate;
+    if (isFree(candidate)) return candidate;
   }
 }
 
@@ -454,21 +573,15 @@ function uniqueName(base: string, taken: Set<string>): string {
 // else its `ANSI_SQL` one (see expressionForDialect), read as BigQuery with its
 // comments removed. Another engine's vendor SQL is never returned. The DDL puts
 // ` AS <name>` and a comma after the expression on the same line, and a line
-// comment left in would swallow them. The `?? expression` fallback is for the
-// `--transpile` push option, whose pass (./transpile) writes translated
-// BigQuery SQL into `expression` for an item that only had vendor text. Every
-// command loads with the default dialect, BIGQUERY, under which the loader
-// fills `expression` only from a `BIGQUERY` or `ANSI_SQL` entry, so when the
-// list has neither, `expression` can only have come from that pass.
-// Once push drops `--transpile`, the fallback changes nothing.
-function fieldExpression(f: Field): string|undefined {
+// comment left in would swallow them.
+export function fieldExpression(f: Field): string|undefined {
   return bigQuerySql(f);
 }
 function metricExpression(m: Metric): string|undefined {
   return bigQuerySql(m);
 }
 function bigQuerySql(item: Field|Metric): string|undefined {
-  const text = expressionForDialect(item, 'BIGQUERY') ?? item.expression;
+  const text = expressionForDialect(item, 'BIGQUERY');
   return text === undefined ? undefined : sqlWithoutComments(text);
 }
 
@@ -525,62 +638,65 @@ function qualifyGraph(model: SemanticModel, opts: GenerateOptions): string {
 }
 
 
-// Composes the folded `description` text for a graph element from its base
-// description and the AI-first annotations that have no dedicated BigQuery
-// option: instructions and examples. Synonyms are NOT folded in here --
-// BigQuery's PropertyGraph{Label,Property}Options carry a structured `synonyms`
-// array, so they are emitted as their own option (see optionsClause and the
-// call sites).
-function elementDescription(description?: string, ai?: AiContext): string|
-    undefined {
-  return composeText([
-    description,
-    ai?.instructions,
-    examplesLine(ai?.examples),
-  ]);
+// Trims a graph element's description, returning undefined when blank. The
+// `description` option holds only the author's text. BigQuery's
+// PropertyGraph{Label,Property}Options carry dedicated `synonyms` and
+// `extensions` options, so synonyms, instructions, examples, and a field's
+// label and time role go there (see optionsClause, aiExtensions and
+// fieldExtensions).
+export function elementDescription(description?: string): string|undefined {
+  return description?.trim() || undefined;
 }
 
-// A field additionally carries a human `label` and a temporal-dimension role,
-// which lead the composed text (matching the authored order) ahead of its
-// description and instructions/examples. Synonyms are emitted structurally, as
-// for elementDescription.
-function fieldDescription(field: Field): string|undefined {
-  return composeText([
-    field.label,
-    isTimeDimension(field) ? 'Time dimension.' : undefined,
-    field.description,
-    field.aiContext?.instructions,
-    examplesLine(field.aiContext?.examples),
-  ]);
+// The `(key, value)` pairs for BigQuery's `extensions` option from an
+// element's AI context: trimmed `instructions` and JSON-serialized `examples`.
+// Whitespace-only instructions, an empty `examples` list and custom
+// `ai_context` members emit nothing. Each `examples` item is kept verbatim so
+// `JSON.parse` of the extension matches the list Knowledge Catalog stores in
+// its `overview` aspect.
+export function aiExtensions(ai?: AiContext): Array<[string, string]> {
+  if (!ai) return [];
+  const out: Array<[string, string]> = [];
+  const instructions = ai.instructions?.trim();
+  if (instructions) out.push(['instructions', instructions]);
+  if (ai.examples && ai.examples.length) {
+    out.push(['examples', JSON.stringify(ai.examples)]);
+  }
+  return out;
 }
 
-function examplesLine(examples?: string[]): string|undefined {
-  return examples && examples.length ? `Examples: ${examples.join('; ')}` :
-                                       undefined;
+// The `(key, value)` pairs for BigQuery's `extensions` option on a field: its
+// aiExtensions, then `is_time` as `true` when the field is a time dimension
+// (see isTimeDimension), then its trimmed `label`. A whitespace-only label
+// emits nothing.
+export function fieldExtensions(field: Field): Array<[string, string]> {
+  const out = aiExtensions(field.aiContext);
+  if (isTimeDimension(field)) out.push(['is_time', 'true']);
+  const label = field.label?.trim();
+  if (label) out.push(['label', label]);
+  return out;
 }
 
-// Joins the non-empty parts into one description, separated by blank lines so
-// each reads as its own paragraph in the emitted metadata.
-function composeText(parts: (string|undefined)[]): string|undefined {
-  const kept = parts.map(p => (p === undefined ? undefined : p.trim()))
-                   .filter((p): p is string => !!p);
-  return kept.length ? kept.join('\n\n') : undefined;
-}
-
-// Renders the trailing `OPTIONS(...)` clause for a graph element -- a folded
-// `description` string and/or a structured `synonyms` array -- or undefined
-// when there is nothing to emit. Both map to BigQuery's
+// Renders the trailing `OPTIONS(...)` clause for a graph element from its
+// `description`, `synonyms` and `(key, value)` `extensions` pairs, or returns
+// undefined when all three are empty. All three map to BigQuery's
 // PropertyGraph{Label,Property}Options (`description` singular, `synonyms`
-// repeated), honored on element-table labels (DEFAULT LABEL, before PROPERTIES)
-// and on derived properties and measures (after the alias). Statement-level
-// graph OPTIONS is intentionally not emitted: it parses but BigQuery silently
-// drops it (verified live; create_property_graph_options is off for BigQuery).
-function optionsClause(description?: string, synonyms?: string[]): string|
-    undefined {
+// repeated, `extensions` repeated `(STRING, STRING)` pairs), honored on
+// element-table labels (DEFAULT LABEL, before PROPERTIES) and on derived
+// properties and measures (after the alias). Statement-level graph OPTIONS is
+// not emitted: it parses, but BigQuery silently drops it.
+function optionsClause(
+    description?: string, synonyms?: string[],
+    extensions?: ReadonlyArray<readonly [string, string]>): string|undefined {
   const parts: string[] = [];
   if (description) parts.push(`description=${quote(description)}`);
   if (synonyms && synonyms.length) {
     parts.push(`synonyms=[${synonyms.map(quote).join(', ')}]`);
+  }
+  if (extensions && extensions.length) {
+    const pairs =
+        extensions.map(([k, v]) => `(${quote(k)}, ${quote(v)})`).join(', ');
+    parts.push(`extensions=[${pairs}]`);
   }
   return parts.length ? `OPTIONS(${parts.join(', ')})` : undefined;
 }

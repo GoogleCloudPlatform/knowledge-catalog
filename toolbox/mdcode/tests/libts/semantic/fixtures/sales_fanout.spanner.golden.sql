@@ -24,13 +24,15 @@ EDGE TABLES (
   orders AS orders_customers
     KEY(order_id)
     SOURCE KEY(order_id) REFERENCES orders(order_id)
-    DESTINATION KEY(customer_id) REFERENCES customers(customer_id),
+    DESTINATION KEY(customer_id) REFERENCES customers(customer_id)
+    NO PROPERTIES,
   order_items AS orderitems_orders
     KEY(order_item_id)
     SOURCE KEY(order_item_id) REFERENCES order_items(order_item_id)
     DESTINATION KEY(order_id) REFERENCES orders(order_id)
+    NO PROPERTIES
 );
 
 -- warnings --
--- metric 'total_revenue' is not emitted: Spanner Graph has no MEASURE, so model-level metrics have no home in it
--- metric 'order_count' is not emitted: Spanner Graph has no MEASURE, so model-level metrics have no home in it
+-- metric 'total_revenue' is not emitted: Spanner Graph has no MEASURE, so metrics have no home in it
+-- metric 'order_count' is not emitted: Spanner Graph has no MEASURE, so metrics have no home in it

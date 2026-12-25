@@ -1,0 +1,70 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: dlt.
+#
+# A recipe tells the extractor where dlt keeps the state of its pipelines and
+# what to extract. Copy this file, adjust the values marked CHANGE, and pass
+# the copy to the connector with --recipe.
+#
+# The extractor reads the pipelines' local state folder. To read the run
+# history, the dlt library must be installed next to the connector (it is not
+# part of the connector's dlt extra; see docs/dlt.md), and the extractor
+# connects to each pipeline's destination with dlt's own configuration: the
+# destination credentials come from dlt's secrets.toml or from environment
+# variables such as DESTINATION__DUCKDB__CREDENTIALS. Never write credentials
+# into this file.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: dlt
+  config:
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names the environment that runs the pipelines, for
+    # example the machine or the deployment. It is part of every entry ID
+    # (instance/shop-dlt/...), so choose it once and keep it. It must match
+    # ^[a-z0-9][a-z0-9_-]{0,62}$.
+    platform_instance: shop-dlt
+    # Part of the extractor's identifiers during the extraction only. Nothing
+    # of it is recorded in Knowledge Catalog.
+    env: PROD
+
+    # ---- What to extract -----------------------------------------------------
+    # CHANGE. The folder in which dlt keeps the state of the pipelines.
+    pipelines_dir: ~/.dlt/pipelines
+    pipeline_pattern:
+      # For example ["^retail_.*$"]. CAUTION: the import deletes the entries of
+      # a pipeline that was imported before and is filtered out now.
+      allow:
+        - ".*"
+    # Must stay true (or be left out). Without it, the extractor reports no
+    # destination table for any task.
+    include_lineage: true
+    # Reads the committed loads from each destination's _dlt_loads table for
+    # the pipeline's run summary. If a destination cannot be read, the
+    # extractor warns "Run history query failed", which the connector accepts
+    # as normal: it leaves out that pipeline's run summary, and Knowledge
+    # Catalog keeps its last value. Without the dlt library, the extractor
+    # warns "Run history unavailable" and no pipeline gets a run summary.
+    include_run_history: true
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-dlt-shop-dlt
