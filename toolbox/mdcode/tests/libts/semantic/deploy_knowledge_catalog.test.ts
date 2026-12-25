@@ -3555,7 +3555,7 @@ describe('deployKnowledgeCatalog: aspect removal on update', () => {
           expect(actionsResult.success).toBe(true);
           // The emitter's warning reaches onWarnings before the first write.
           expect(events.slice(0, 2)).toEqual([
-            '[commerce] model \'commerce\': 4 action(s) published as ' +
+            '[commerce] model \'commerce\': push publishes 4 action(s) as ' +
                 'semantic-action entries (Knowledge Catalog is the only ' +
                 'system an action reaches).',
             'create:commerce',

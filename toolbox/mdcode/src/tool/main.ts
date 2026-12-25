@@ -207,10 +207,10 @@ if (ENABLE_SEMANTIC) {
 
   cli.command(
          'owl <action> <file>',
-         'OWL ontology tools (action: import a .ttl ontology into an OSI model)')
+         'OWL ontology tools (action: import a .ttl ontology into an Ossie model)')
       .option(
           '--out <path>',
-          'Write the generated OSI document to this path instead of the semantic-model layout dir')
+          'Write the generated Ossie document to this path instead of the semantic-model layout dir')
       .option(
           '--compact',
           'Emit compact flow YAML (primary_key: [id], inline field/relationship maps) instead of the default block layout')

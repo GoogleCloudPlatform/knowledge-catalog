@@ -1829,6 +1829,20 @@ describe('completeness sees the model as the profile does', () => {
         `name instead: '${name}'.`);
   });
 
+  test('a profile binding a resource or entry name with invalid whitespace reports the whitespace rule', () => {
+    for (const source of [
+      'bigquery.googleapis.com/projects/acme/datasets/my raw/tables/c',
+      'projects/acme/locations/us/entryGroups/my group/entries/c',
+    ]) {
+      const errors = validateProfileCompleteness(model(true), spec([
+        {name: 'customer', source},
+        {name: 'vip', source: BQ('vip')},
+      ])).join('\n');
+      expect(errors).toContain("a source can hold a space in the table's own name, but not at its end.");
+      expect(errors).not.toContain('SQL query');
+    }
+  });
+
   test('a BigLake table shares BigQuery\'s database', () => {
     for (const parent of ['namespaces/n', 'databases/d']) {
       expect(validateProfileCompleteness(model(true), spec([

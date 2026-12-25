@@ -514,5 +514,19 @@ entities:
       `source: '${MYSQL.replace('orders', q)}'\n`,
       `source: '${THIRD_PARTY.replace('orders', q)}'\n`,
       `source: '${SPANNER}/db/tables/${q}'\n`]))).toEqual([]);
+    // Invalid whitespace skips lookups too, while a space inside a Spanner or
+    // Cloud SQL table's own name is still collected.
+    expect(sourcesToLookUp([
+      `source: '${MYSQL.replace('/instances/shop/', '/instances/my shop/')}'\n`,
+      `source: '${SPANNER.replace('/instances/ops/', '/instances/i 1/')}/db/tables/orders'\n`,
+      `source: '${THIRD_PARTY.replace('/entryGroups/sf/', '/entryGroups/g 1/')}'\n`,
+      `source: '${THIRD_PARTY.replace('/entries/orders', '/entries/order items')}'\n`,
+    ])).toEqual([]);
+    const spacedSpanner = `${SPANNER}/db/tables/order items`;
+    const spacedMysql = MYSQL.replace('/tables/orders', '/tables/order items');
+    expect(sourcesToLookUp([
+      `source: '${spacedSpanner}'\n`,
+      `source: '${spacedMysql}'\n`,
+    ]).sort()).toEqual([spacedMysql, spacedSpanner].sort());
   });
 });

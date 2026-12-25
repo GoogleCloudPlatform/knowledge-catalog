@@ -144,7 +144,7 @@ kcmd init --bigquery-dataset <projectId>.<datasetId1> --bigquery-dataset <projec
 # Initialize a new catalog snapshot for a custom EntryGroup
 kcmd init --entry-group <projectId>.<locationId>.<entryGroupId>
 
-# Initialize a combined Context Set workspace (an OSI+G semantic model under
+# Initialize a combined Context Set workspace (an Ossie semantic model under
 # catalog/EntryGroups/<entryGroupId>/ plus an OKF bundle under bundle/).
 # Creates the entry group with type: context-set (requires
 # roles/dataplex.contentCreator on the project, and roles/dataplex.contentEditor

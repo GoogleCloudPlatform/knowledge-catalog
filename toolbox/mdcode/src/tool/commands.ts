@@ -37,7 +37,7 @@ import {createSemanticRuntimes} from '../libts/semantic/runtime/runtime';
 import {profileTargets, storeLine} from '../libts/semantic/runtime/store';
 import {generateSkill, SkillPackage} from '../libts/semantic/skills';
 import {dialectErrors, labeledFiles, SourceDialects, sourceDialects} from '../libts/semantic/source_dialect';
-import {sourceEntryErrors} from '../libts/semantic/source_entries';
+import {hasCheckedSources, sourceEntryErrors} from '../libts/semantic/source_entries';
 import {loadSqlEngine} from '../libts/semantic/sql_parser';
 import {CatalogModel, FileTarget, formatSemanticPullConflicts, SemanticSyncState} from '../libts/semantic/sync_state';
 import {bindingJoinKeyWarnings, DeploymentPlan, inlineBindingWarnings, localChecks, modelFileJoinKeyProblems, pruningLines, validateBigQueryActionStatements, validateBigQueryDataSources, validateInlineDialects, validateSpannerActionStatements, validateSpannerGraph, withProfileFiles, yamlChangedStatementErrors} from '../libts/semantic/validate';
@@ -624,6 +624,8 @@ async function sourceCheckErrors(
     console.log('Skipping the source check (--skip-source-check).');
     return [];
   }
+  if (!models.some(({model}) => hasCheckedSources(model))) return [];
+  console.log('Checking sources in Knowledge Catalog...');
   const readers = {
     catalog: new dataplex.CatalogClient(ctx),
     bigquery: new BigQueryClient(ctx),

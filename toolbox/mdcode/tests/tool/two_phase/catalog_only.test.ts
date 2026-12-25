@@ -61,7 +61,7 @@ scenarios('push --no-deployment', [
     deployments: [{name: 'g', profile: 'prod'}],
     profiles: {prod: PROD},
     flags: {validateOnly: true},
-    code: 0, log: [msg.VALIDATED],
+    code: 0, log: [msg.CHECKING, msg.VALIDATED],
     called: {preflight: 1, sources: 0, query: 0},
     check: r => {
       expect(r.published.deployments?.map(d => [d.name, d.profile]))
@@ -209,7 +209,7 @@ scenarios('push --no-deployment', [
         executor: {sql: {statements: ['UPDATE customer SET c_key = c_key WHERE c_key = @k']}},
       }],
       flags: {validateOnly: true}, code: 0,
-      warnings: [quotedNote("profile 'prod': "), has('1 action(s) published')],
+      warnings: [quotedNote("profile 'prod': "), has('push publishes 1 action(s)')],
     }],
     report: {code: 0, check: (lines, _, warnings) => {
       expect(lines).toContain("    not shown: [commerce.profile.prod.yaml] profile 'prod': " +
@@ -236,14 +236,14 @@ scenarios('push --no-deployment', [
     name: '--validate-only --print prints the catalog plan first',
     flags: {validateOnly: true, print: true},
     services: planned(),
-    code: 0, log: [...PLAN, msg.VALIDATED], errors: [], called: {apply: 0},
+    code: 0, log: [msg.CHECKING, ...PLAN, msg.VALIDATED], errors: [], called: {apply: 0},
   },
   {
     name: 'a failed catalog preflight under --print still prints the plan and its warnings',
     flags: {print: true},
     services: planned(
         {success: false, details: 'permission denied', warnings: ['w']}),
-    code: 1, log: PLAN, called: {apply: 0},
+    code: 1, log: [msg.CHECKING, ...PLAN], called: {apply: 0},
     errors: [
       'Error pushing semantic model to Knowledge Catalog: permission denied',
     ],

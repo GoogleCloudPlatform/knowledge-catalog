@@ -62,6 +62,8 @@ describe('kcmd: --help and --version', () => {
     const {code, out} = run('--help');
     expect(code).toBe(0);
     expect(usageBlocks(out)).toBe(1);
+    expect(out).toContain('an Ossie model');
+    expect(out).not.toMatch(/\bOSI\b/);
   });
 
   test('`--version` succeeds and prints only the version', () => {
@@ -132,6 +134,8 @@ describe('kcmd: --help and --version', () => {
     const {code, out} = run('owl', 'import', '--help');
     expect(code).toBe(0);
     expect(out).toContain('kcmd owl');
+    expect(out).toContain('generated Ossie document');
+    expect(out).not.toMatch(/\bOSI\b/);
   });
 
   test('`--help` before an unknown verb is still an error', () => {

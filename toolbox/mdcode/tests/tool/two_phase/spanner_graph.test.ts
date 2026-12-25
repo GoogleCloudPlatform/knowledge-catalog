@@ -199,4 +199,45 @@ scenarios('a Spanner graph', [
           'Permission denied.')],
     }],
   },
+  {
+    name: 'is refused before the catalog write and under --validate-only when an existing property graph differs only in letter case, and deploys on exact-case match',
+    ...GRAPH,
+    deployments: [{name: 'sp', target: spannerGraph('GCASE')}],
+    services: {
+      executeQuery: (_s: string, sql: string, opts: any) => {
+        if (isKeys(sql)) return keyRows(true);
+        if (!isNames(sql)) return undefined;
+        // Verify the SQL queries INFORMATION_SCHEMA.PROPERTY_GRAPHS excluding
+        // exact-case matches, then simulate an existing graph named 'gcase'.
+        expect(sql).toContain('INFORMATION_SCHEMA.PROPERTY_GRAPHS');
+        expect(sql).toContain("PROPERTY_GRAPH_SCHEMA = '' AND PROPERTY_GRAPH_NAME != @graph");
+        const graph = String(opts?.params?.graph ?? '');
+        const existing = 'gcase';
+        const clash = existing !== graph &&
+            existing.toLowerCase() === graph.toLowerCase();
+        return {
+          status: 200,
+          result: {rows: clash ? [['property graph', existing]] : []},
+        };
+      },
+    },
+    errors: [err(
+        `${at('sp')}: Spanner database test-project/i/db already has a ` +
+        "property graph named 'gcase'. Spanner cannot replace a property " +
+        "graph under a different letter case; use 'gcase' to replace it, or " +
+        'rename the graph in the target.')],
+    then: [{
+      flags: {validateOnly: true},
+      code: 1, nothingWritten: true,
+      errors: [err(
+          `${at('sp')}: Spanner database test-project/i/db already has a ` +
+          "property graph named 'gcase'. Spanner cannot replace a property " +
+          "graph under a different letter case; use 'gcase' to replace it, " +
+          'or rename the graph in the target.')],
+    }, {
+      deployments: [{name: 'sp', target: spannerGraph('gcase')}],
+      code: 0,
+      events: ['preflight', 'apply', 'deploy sp'],
+    }],
+  },
 ], {code: 1, nothingWritten: true, events: ['preflight']});

@@ -22,7 +22,7 @@
 
 import {generateGraphDdl, GenerateResult, GraphEngine, loneColumn, MetricPlacementInput, nodeKey, parseLoneColumn, physicalColumn, PlacedMetrics, quoteExpressionIdentifier} from './graph_ddl';
 import {AiContext, Entity, expressionForDialect, Field, isTimeDimension, Metric, SemanticModel,} from './ir';
-import {entitiesWord, listed} from './loader';
+import {entitiesWord, entityWord, listed} from './loader';
 import {declaredName, QuotedMatch} from './names';
 import {resolveKeyOrJoinField} from './resolve_profiles';
 import {columnReferences, measureAggregates, measureEntities, replacedAggregates, requalified, sqlWithoutComments, standInQualified, withoutQualifier} from './sql_expr_utils';
@@ -47,7 +47,9 @@ export type {GenerateResult};
  * table. BigQuery creates such a graph, and then GRAPH_EXPAND and
  * BQ.SHOW_GRAPH_EXPAND_SCHEMA fail on it. GQL queries still read its node
  * properties. When the graph has measures, the warning adds that none of them
- * can be read, because only GRAPH_EXPAND reads measures.
+ * can be read, because only GRAPH_EXPAND reads measures. It also warns when
+ * the graph has a self-relationship and at least one measure, because
+ * GRAPH_EXPAND and BQ.SHOW_GRAPH_EXPAND_SCHEMA can fail with a cycle error.
  *
  * Throws when the model yields no valid node table -- it declares no entities,
  * every entity is abstract or extended by another, or every leaf lacks a KEY
@@ -58,8 +60,9 @@ export function generatePropertyGraph(
     model: SemanticModel, opts: GenerateOptions = {}): GenerateResult {
   const result = generateGraphDdl(model, bigQueryEngine(opts));
   const nodes = result.elements.filter(e => e.kind === 'node');
+  const hasMeasures = nodes.some(e => e.measures.length);
   if (nodes.length > 1 && !result.elements.some(e => e.kind === 'edge')) {
-    const unread = nodes.some(e => e.measures.length) ?
+    const unread = hasMeasures ?
         ', and its measures cannot be read because only GRAPH_EXPAND reads ' +
             'them' :
         '';
@@ -68,6 +71,21 @@ export function generatePropertyGraph(
             listed(nodes.map(e => `'${e.name}'`))}, so GRAPH_EXPAND and ` +
         `BQ.SHOW_GRAPH_EXPAND_SCHEMA fail on the graph${unread}; ` +
         `declare at least one relationship`);
+  }
+  const selfEdges = result.elements.filter(
+      e => e.kind === 'edge' && e.references.length === 2 &&
+          e.references[0].entity === e.references[1].entity);
+  if (selfEdges.length && hasMeasures) {
+    const selfEntities = [...new Set(selfEdges.map(e => e.references[0].entity))];
+    const noun = selfEntities.length === 1 ? entityWord(model) :
+                                             entitiesWord(model);
+    const subject = selfEdges.length === 1 ? 'a self-relationship references' :
+                                             'self-relationships reference';
+    result.warnings.push(
+        `${subject} ${noun} ${listed(selfEntities.map(name => `'${name}'`))}, ` +
+        `so GRAPH_EXPAND and BQ.SHOW_GRAPH_EXPAND_SCHEMA can fail with a ` +
+        `cycle error on the graph, and measures in the graph may not be ` +
+        `readable because only GRAPH_EXPAND reads them`);
   }
   return result;
 }

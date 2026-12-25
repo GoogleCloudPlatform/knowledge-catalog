@@ -242,7 +242,7 @@ scenarios('push writes nothing when a check fails', [
         `${at('g')}: the graph's DDL fails a BigQuery dry run: Column ` +
         "'c_key' not found.")],
     // Without --print, no DDL prints.
-    log: [],
+    log: [msg.CHECKING],
     // The dry run runs in the dataset's project and location.
     check: r => {
       // The source check reads table customer; the dry run, the graph's
@@ -273,6 +273,7 @@ scenarios('push writes nothing when a check fails', [
         flags: {print: true},
         services: {...rejectedAt('9:33'), ...ddlWarnings('shared warning')},
         check: (r: PushRun) => expect(r.output).toEqual([
+          msg.CHECKING,
           'Warning: ddl warning g', 'Warning: shared warning',
           'Warning: ddl warning h', header('g'), '-- BigQuery Graph --',
           has('PROPERTY GRAPH `test-project.d.g`'),
@@ -337,7 +338,8 @@ scenarios('push writes nothing when a check fails', [
       {
         flags: {validateOnly: true, print: true},
         check: (r: PushRun) => expect(r.output).toEqual([
-          '-- Spanner Graph --', has('PROPERTY GRAPH g'), STANDARD_REFUSED,
+          msg.CHECKING, '-- Spanner Graph --', has('PROPERTY GRAPH g'),
+          STANDARD_REFUSED,
         ]),
       },
       {
@@ -621,6 +623,32 @@ scenarios('how push deploys each deployment in order, and what it prints', [
     ],
   },
   {
+    name: 'a BigQuery deployment with a self-relationship and a measure warns about GRAPH_EXPAND cycle errors',
+    deployments: ['g'],
+    entities: [{
+      ...CUSTOMER,
+      fields: [
+        ...CUSTOMER.fields,
+        {name: 'parent_key', expression: ansi('c_parent_key')},
+      ],
+    }],
+    relationships: [{
+      name: 'referred_by', from: 'Customer', to: 'Customer',
+      from_columns: ['parent_key'], to_columns: ['key'],
+    }],
+    metrics: [{
+      name: 'customer_count',
+      expression: ansi('COUNT(Customer.key)'),
+    }],
+    flags: {validateOnly: true},
+    warnings: [
+      "Warning: [commerce -> g] a self-relationship references entity 'Customer', so " +
+          'GRAPH_EXPAND and BQ.SHOW_GRAPH_EXPAND_SCHEMA can fail with a ' +
+          'cycle error on the graph, and measures in the graph may not be ' +
+          'readable because only GRAPH_EXPAND reads them',
+    ],
+  },
+  {
     name: 'an AlloyDB deployment deploys no graph and prints a note naming it, under its own header, and under --validate-only prints nothing',
     deployments: [
       {name: 'bq', target: bqGraph('g')},
@@ -638,7 +666,7 @@ scenarios('how push deploys each deployment in order, and what it prints', [
     // A header prints only above what prints under it.
     then: [{
       flags: {validateOnly: true},
-      log: [msg.VALIDATED],
+      log: [msg.CHECKING, msg.VALIDATED],
       warnings: [],
     }],
   },
@@ -648,13 +676,14 @@ scenarios('how push deploys each deployment in order, and what it prints', [
     services: ddlWarnings(),
     warnings: ['Warning: ddl warning g1', 'Warning: ddl warning g2'],
     // No header prints, since nothing prints under it.
-    log: [msg.VALIDATED],
+    log: [msg.CHECKING, msg.VALIDATED],
     events: ['preflight'],
     nothingWritten: true,
     then: [
       {
         flags: {validateOnly: true, print: true},
-        check: r => expect(r.log.slice(0, 6)).toEqual([
+        check: r => expect(r.log.slice(0, 7)).toEqual([
+          msg.CHECKING,
           header('g1'), '-- BigQuery Graph --',
           expect.stringContaining('PROPERTY GRAPH `test-project.d.g1`'),
           header('g2'), '-- BigQuery Graph --',
@@ -707,6 +736,7 @@ scenarios('how push deploys each deployment in order, and what it prints', [
     then: [{
       flags: {validateOnly: true},
       log: [
+        msg.CHECKING,
         'Push would remove 1 Knowledge Catalog entry; run with --print to ' +
             'list it.',
         msg.VALIDATED,
@@ -793,10 +823,11 @@ scenarios('how push deploys each deployment in order, and what it prints', [
       {
         flags: {validateOnly: true, print: true},
         warnings: BROKEN,
-        check: r => expect(r.printed.slice(0, 8)).toEqual([
-          ...BROKEN, header('g1'), '-- BigQuery Graph --',
-          has('PROPERTY GRAPH `test-project.d.g`'), header('g2'),
-          '-- BigQuery Graph --', has('PROPERTY GRAPH `test-project.s.g`'),
+        check: r => expect(r.printed.slice(0, 9)).toEqual([
+          BROKEN[0], msg.CHECKING, BROKEN[1], header('g1'),
+          '-- BigQuery Graph --', has('PROPERTY GRAPH `test-project.d.g`'),
+          header('g2'), '-- BigQuery Graph --',
+          has('PROPERTY GRAPH `test-project.s.g`'),
         ]),
       },
     ],
@@ -845,7 +876,7 @@ scenarios('how push deploys each deployment in order, and what it prints', [
     },
     flags: {validateOnly: true},
     warnings: [
-      has('1 action(s) published as semantic-action entries'),
+      has('push publishes 1 action(s) as semantic-action entries'),
       "Note: model 'commerce' (commerce, deployment 'g1') excludes fields " +
           "'Customer.ltv' and 'Customer.ltv2'. It leaves metrics 'total' and " +
           "'top', and action 'refund' unavailable.",
@@ -855,7 +886,7 @@ scenarios('how push deploys each deployment in order, and what it prints', [
           [{name: 'total', entity: 'Customer', expression: ansi('SUM(Customer.ltv)')}],
       flags: {validateOnly: true},
       warnings: [
-        has('1 action(s) published as semantic-action entries'),
+        has('push publishes 1 action(s) as semantic-action entries'),
         "Note: model 'commerce' (commerce, deployment 'g1') excludes fields " +
             "'Customer.ltv' and 'Customer.ltv2'. It leaves metric 'total' and " +
             "action 'refund' unavailable.",

@@ -14,7 +14,7 @@ import * as z from 'zod';
 
 import {blockDataProblem, described, keyText, problemText} from './block_data';
 import {deploymentTargetKey} from './deployment_target';
-import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, CARDINALITIES, checkedJoinSides, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, coversKey, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, FIELD_DEFAULT_AGGREGATIONS, FIELD_DEFAULT_TIME_GRANULARITIES, FieldExtendedMetadata, Flavor, hasUsableKey, Metric, METRIC_DESIRED_DIRECTIONS, MetricExtendedMetadata, normalizeDataType, OSSIE_0_3_VERSION, OSSIE_SQL, ProfileSpec, Relationship, SemanticModel, SqlDialect, VIOLATION_EFFECTS,} from './ir';
+import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, CANONICAL_DATA_TYPES, CARDINALITIES, checkedJoinSides, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, coversKey, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, FIELD_DEFAULT_AGGREGATIONS, FIELD_DEFAULT_TIME_GRANULARITIES, FieldExtendedMetadata, Flavor, hasUsableKey, Metric, METRIC_DESIRED_DIRECTIONS, MetricExtendedMetadata, normalizeDataType, OSSIE_0_3_VERSION, OSSIE_SQL, ProfileSpec, Relationship, SemanticModel, SqlDialect, VIOLATION_EFFECTS,} from './ir';
 import {keyEntryIdentity, lowerAscii, NameKind, NameLookup, nameProblem, QuotedMatch, unquoteOssieIdentifier} from './names';
 import {DeclaredConcept, declaredConceptFields, declaredFieldNames, survivingEntities} from './resolve_inheritance';
 import {DEFAULT_PROFILE, excludedMetricReason, fieldsOnTables, importCommand, importHint, noTextFor, possibleDialects, profileSpecOf, sourcesDialect, TableDialects, tableDialects, targetKeysFor, transpileAdvice, TranspileOutcomes} from './resolve_profiles';
@@ -2859,6 +2859,19 @@ export function joinKeyLoadWarnings(
   return out;
 }
 
+// Formats a present `version` value for error messages.
+function formatVersionValue(version: unknown): string {
+  if (typeof version === 'string') return version;
+  if (typeof version === 'object') {
+    try {
+      return JSON.stringify(version) ?? String(version);
+    } catch {
+      return String(version);
+    }
+  }
+  return String(version);
+}
+
 // Reads and validates the top-level `version`. It is REQUIRED and must be one
 // of the accepted values: the version selects which extension surface is legal,
 // so it cannot be guessed, and a missing or unrecognized version is a hard load
@@ -2872,7 +2885,7 @@ function readVersion(
   const version =
       (doc && typeof doc === 'object') ? (doc as any).version : undefined;
   const [vanilla, google] = OSSIE_0_3_VERSIONS;
-  if (typeof version !== 'string' || version.length === 0) {
+  if (version === undefined || version === null || version === '') {
     throw new SemanticModelError(
         `Semantic model load error: missing 'version'; declare ` +
         `'${vanilla}' (vanilla Ossie) or '${google}' (the ` +
@@ -2887,10 +2900,11 @@ function readVersion(
         `Ossie semantic model. kcmd reads no other Ossie document, such as an ` +
         `ontology or a mapping.`);
   }
-  if (!isFormatVersion(version)) {
+  if (typeof version !== 'string' || !isFormatVersion(version)) {
+    const shown = formatVersionValue(version);
     const problem = callVersionUnknown ?
-        `unknown version '${version}'` :
-        `version '${version}' is not supported by this kcmd`;
+        `unknown version '${shown}'` :
+        `version '${shown}' is not supported by this kcmd`;
     throw new SemanticModelError(
         `Semantic model load error: ${problem}; expected '${vanilla}' ` +
         `or '${google}'.`);
@@ -2898,15 +2912,18 @@ function readVersion(
   return version;
 }
 
-// The top-level `version` of the model document `doc` when it is a string
-// that is not empty and is not a version this kcmd reads. The load refuses
-// such a version (see readVersion). Undefined otherwise.
+// The top-level `version` of the model document `doc` when it is present and
+// not a version this kcmd reads. The load refuses such a version (see
+// readVersion). Undefined when `version` is missing, empty, or supported.
 export function unsupportedVersion(doc: unknown): string|undefined {
   const version = isRecord(doc) ? doc.version : undefined;
-  return typeof version === 'string' && version.length > 0 &&
-          !isFormatVersion(version) ?
-      version :
-      undefined;
+  if (version === undefined || version === null || version === '') {
+    return undefined;
+  }
+  if (typeof version === 'string' && isFormatVersion(version)) {
+    return undefined;
+  }
+  return formatVersionValue(version);
 }
 
 // Rejects names that appear more than once within a scope. Uniqueness is
@@ -3834,8 +3851,8 @@ function convertParameter(
       warnings.push(
           `${where}: parameter '${name}' projects field '${conceptName}.${
               fieldName}', which declares no datatype, so the parameter has ` +
-          `none either. Give that field a scalar type (${
-              DATA_TYPES.join('/')}).`);
+          `none either. Give that field a scalar 'datatype' (${
+              CANONICAL_DATA_TYPES.join('/')}).`);
     }
   } else if (!(DATA_TYPES as readonly string[]).includes(param.type)) {
     // A type naming a concept is the old entity-reference spelling, which has
@@ -4246,10 +4263,12 @@ export interface CloudSqlTable {
 }
 
 // The Cloud SQL table `source` names, or undefined when it names none. A name
-// with quotes names none, so push reports it without looking it up.
+// with quotes or invalid whitespace names none, so push reports it without
+// looking it up.
 export function cloudSqlTableOf(source: string): CloudSqlTable|undefined {
-  const uri = asResourceUri(source.trim());
-  if (QUOTE.test(uri)) return undefined;
+  const trimmed = source.trim();
+  if (QUOTE.test(trimmed) || hasUnquotedWhitespace(trimmed)) return undefined;
+  const uri = asResourceUri(trimmed);
   const mysql = uri.match(CLOUDSQL_TABLE_URI);
   const m = mysql ?? uri.match(CLOUDSQL_SCHEMA_TABLE_URI);
   if (!m) return undefined;
@@ -4762,11 +4781,14 @@ export interface ThirdPartyEntry {
 }
 
 // The third-party entry `source` names, or undefined when it names none, as
-// an entry name with quotes does.
+// an entry name with quotes or invalid whitespace does.
 export function thirdPartyEntryOf(source: string): ThirdPartyEntry|undefined {
   const name = source.trim();
   const m = name.match(ENTRY_NAME);
-  if (!m || m[1].startsWith('@') || QUOTE.test(name)) return undefined;
+  if (!m || m[1].startsWith('@') || QUOTE.test(name) ||
+      hasUnquotedWhitespace(name)) {
+    return undefined;
+  }
   const [, project, , location] = name.split('/');
   return {project, location, name};
 }
@@ -4786,33 +4808,44 @@ export function dialectLookupKey(source: string): string|undefined {
 }
 
 // The resource name of the database the Spanner table `source` is in.
-// Undefined for any other source and for a name with quotes.
+// Undefined for any other source and for a name with quotes or invalid
+// whitespace.
 export function spannerDatabaseOf(source: string): string|undefined {
-  const uri = asResourceUri(source.trim());
-  return !QUOTE.test(uri) && SPANNER_TABLE_URI.test(uri) ?
+  const trimmed = source.trim();
+  if (QUOTE.test(trimmed) || hasUnquotedWhitespace(trimmed)) return undefined;
+  const uri = asResourceUri(trimmed);
+  return SPANNER_TABLE_URI.test(uri) ?
       uri.slice(2, uri.lastIndexOf('/tables/')) :
       undefined;
 }
 
 // Why `source` is not accepted when it is a Knowledge Catalog entry name in a
-// system entry group, one whose id starts with `@`, such as `@bigquery`.
-// Undefined for any other source. The entry id of a Google Cloud table in a
-// system entry group is its GCP resource name, so the message names it as the
-// source to write, without quotes, when the loader accepts that name. Any
-// other id, such as a dataset's, gets an example. An id with whitespace
-// outside the table's own name gets no name to write.
-function systemEntrySourceError(source: string, ctx: string): string|undefined {
+// system entry group, one whose id starts with `@`, such as `@bigquery`, in
+// the words that follow "source '...' is ". Undefined for any other source.
+// The entry id of a Google Cloud table in a system entry group is its GCP
+// resource name, so the message names it as the source to write, without
+// quotes, when the loader accepts that name. Any other id, such as a
+// dataset's, gets an example. An id with whitespace outside the table's own
+// name gets no name to write.
+export function systemEntrySourceProblem(source: string): string|undefined {
   const entry = source.match(ENTRY_NAME);
   if (!entry?.[1].startsWith('@')) return undefined;
   const id = entry[2].replace(/^\/\//, '').replace(/["`]/g, '');
-  const where = `Semantic model load error: ${ctx}: source '${source}' is a ` +
-      `Knowledge Catalog entry name in the system entry group '${entry[1]}'`;
-  if (hasUnquotedWhitespace(id)) return `${where}, and ${NO_SPACE}.`;
+  const where = `a Knowledge Catalog entry name in the system entry group '${
+      entry[1]}'`;
+  if (hasUnquotedWhitespace(id)) return `${where}, and ${NO_SPACE}`;
   const write = RESOURCE_NAME.test(id) && isAcceptedSource(id) ?
       `: '${id}'` :
       `, such as ` +
           `'bigquery.googleapis.com/projects/<p>/datasets/<d>/tables/<t>'`;
-  return `${where}; write the table's resource name instead${write}.`;
+  return `${where}; write the table's resource name instead${write}`;
+}
+
+function systemEntrySourceError(source: string, ctx: string): string|undefined {
+  const problem = systemEntrySourceProblem(source);
+  return problem === undefined ?
+      undefined :
+      `Semantic model load error: ${ctx}: source '${source}' is ${problem}.`;
 }
 
 // Google Cloud services whose tables the preview does not support yet, each
@@ -4855,11 +4888,27 @@ export function isGoogleCloudForm(source: string): boolean {
       !!source.match(ENTRY_NAME)?.[1].startsWith('@');
 }
 
+// True when `source` starts with a third-party Knowledge Catalog name prefix
+// such as `snowflake:`.
+function isThirdPartyCatalogName(source: string): boolean {
+  return DIALECT_OF_FQN_PREFIX.has(source.match(/^([a-z]+):/)?.[1] ?? '');
+}
+
+// True when `source` has the shape of a GCP resource name, resource URI,
+// Knowledge Catalog name, or Knowledge Catalog entry name. Used when
+// `hasUnquotedWhitespace` triggers so whitespace in a resource or entry name
+// reports its source rule instead of calling it a SQL query.
+export function looksLikeResourceOrEntry(source: string): boolean {
+  const plain = source.replace(/^\/\//, '');
+  return isGoogleCloudForm(source) || /^projects\//.test(plain) ||
+      isThirdPartyCatalogName(source);
+}
+
 // Why `source` is not accepted when it is a catalog name under a third-party
 // prefix, such as `snowflake:acme.retail.public.orders`. Undefined for any
 // other source.
 function thirdPartyNameError(source: string, ctx: string): string|undefined {
-  return DIALECT_OF_FQN_PREFIX.has(source.match(/^([a-z]+):/)?.[1] ?? '') ?
+  return isThirdPartyCatalogName(source) ?
       `Semantic model load error: ${ctx}: source '${source}' is a ` +
           `Knowledge Catalog name; write the entry name of the table's ` +
           `Knowledge Catalog entry instead, such as '${ENTRY_NAME_FORM}'.` :
@@ -4878,6 +4927,19 @@ export function parseSource(
   const trimmed = source.trim();
 
   if (hasUnquotedWhitespace(trimmed)) {
+    if (looksLikeResourceOrEntry(trimmed)) {
+      if (opts.warnUnacceptedSource) {
+        warnings?.push(
+            `${ctx}: source '${trimmed}' is not a valid GCP resource name.`);
+        return {authoredSource: trimmed, dataSource: ''};
+      }
+      const specific = systemEntrySourceError(trimmed, ctx) ??
+          thirdPartyNameError(trimmed, ctx);
+      if (specific) throw new SemanticModelError(specific);
+      throw new SemanticModelError(
+          `Semantic model load error: ${ctx}: source '${trimmed}' contains ` +
+          `invalid whitespace; ${NO_SPACE}.`);
+    }
     throw new SemanticModelError(
         `Semantic model load error: ${ctx}: source '${trimmed}' looks like a ` +
         `SQL query; a query-valued source is not supported yet. Bind 'source' ` +

@@ -687,7 +687,7 @@ describe('Knowledge Catalog publish/pull round trip', () => {
         for (const e of constraints)
           expect(e.parentEntry).toBe(entries[0].name);
         // Author is warned constraints are catalog-only.
-        expect(warnings.some(w => w.includes('constraint(s) published')))
+        expect(warnings.some(w => w.includes('push publishes 5 constraint(s)')))
             .toBe(true);
       });
 

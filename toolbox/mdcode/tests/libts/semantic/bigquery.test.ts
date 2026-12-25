@@ -634,6 +634,121 @@ describe('a graph with several node tables and no edge table', () => {
   });
 });
 
+describe('a graph with a self-relationship and a measure', () => {
+  const selfModel = (more: Partial<SemanticModel> = {}): SemanticModel => ({
+    version: '0.3.0.dev0/google',
+    name: 'm',
+    entities: [{
+      name: 'customers',
+      dataSource: 'p.d.customers',
+      keys: ['id'],
+      fields: [
+        {name: 'id', expression: 'id'},
+        {name: 'parent_id', expression: 'parent_id'},
+      ],
+    }, {
+      name: 'orders',
+      dataSource: 'p.d.orders',
+      keys: ['id'],
+      fields: [
+        {name: 'id', expression: 'id'},
+        {name: 'customer_id', expression: 'customer_id'},
+        {name: 'amount', expression: 'amount'},
+      ],
+    }],
+    relationships: [
+      {
+        name: 'referred_by',
+        source: {entity: 'customers', columns: ['parent_id']},
+        destination: {entity: 'customers', columns: ['id']},
+      },
+      {
+        name: 'order_customer',
+        source: {entity: 'orders', columns: ['customer_id']},
+        destination: {entity: 'customers', columns: ['id']},
+      },
+    ],
+    metrics: [{name: 'total_amount', expression: 'SUM(orders.amount)'}],
+    ...more,
+  });
+  const suffix = 'so GRAPH_EXPAND and BQ.SHOW_GRAPH_EXPAND_SCHEMA can fail ' +
+      'with a cycle error on the graph, and measures in the graph may not be ' +
+      'readable because only GRAPH_EXPAND reads them';
+
+  test.each<[string, SemanticModel, string[]]>([
+    ['self-relationship with a measure on another node warns',
+     selfModel(),
+     [`a self-relationship references entity 'customers', ${suffix}`]],
+    ['self-relationship in a vanilla model uses dataset wording',
+     selfModel({version: '0.3.0.dev0'}),
+     [`a self-relationship references dataset 'customers', ${suffix}`]],
+    ['multiple self-relationships on one entity deduplicate the entity name',
+     selfModel({
+       relationships: [
+         ...selfModel().relationships,
+         {
+           name: 'mentor',
+           source: {entity: 'customers', columns: ['parent_id']},
+           destination: {entity: 'customers', columns: ['id']},
+         },
+       ],
+     }),
+     [`self-relationships reference entity 'customers', ${suffix}`]],
+    ['self-relationships on two entities use plural Google entity wording',
+     selfModel({
+       relationships: [
+         ...selfModel().relationships,
+         {
+           name: 'parent_order',
+           source: {entity: 'orders', columns: ['customer_id']},
+           destination: {entity: 'orders', columns: ['id']},
+         },
+       ],
+     }),
+     [`self-relationships reference entities 'customers' and 'orders', ${suffix}`]],
+    ['self-relationships on two datasets use plural vanilla dataset wording',
+     selfModel({
+       version: '0.3.0.dev0',
+       relationships: [
+         ...selfModel().relationships,
+         {
+           name: 'parent_order',
+           source: {entity: 'orders', columns: ['customer_id']},
+           destination: {entity: 'orders', columns: ['id']},
+         },
+       ],
+     }),
+     [`self-relationships reference datasets 'customers' and 'orders', ${suffix}`]],
+    ['self-relationship without any measure does not warn',
+     selfModel({metrics: []}), []],
+    ['excluded self-relationship entity with a measure does not warn',
+     selfModel({excludedEntities: ['customers']}), []],
+    ['opposite-direction relationships between two entities with a measure do not warn',
+     selfModel({
+       relationships: [
+         {
+           name: 'order_customer',
+           source: {entity: 'orders', columns: ['customer_id']},
+           destination: {entity: 'customers', columns: ['id']},
+         },
+         {
+           name: 'customer_primary_order',
+           source: {entity: 'customers', columns: ['parent_id']},
+           destination: {entity: 'orders', columns: ['id']},
+         },
+       ],
+     }),
+     []],
+  ])('%s, emits valid DDL, and Spanner is silent', (_, model, warnings) => {
+    const bq = generatePropertyGraph(model, GEN_OPTS);
+    expect(bq.ddl).toContain('CREATE OR REPLACE PROPERTY GRAPH');
+    expect(bq.warnings).toEqual(warnings);
+    expect(generateSpannerPropertyGraph(model).warnings.filter(
+               w => w.includes('self-relationship')))
+        .toEqual([]);
+  });
+});
+
 describe('degenerate inputs and GenerateOptions behavior', () => {
   test(
       'a model with no entities throws, rather than emit an empty (invalid) graph',

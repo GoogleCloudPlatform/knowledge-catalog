@@ -136,9 +136,9 @@ export function constraintEntries(
   // collision that skipped a constraint does not inflate the number.
   if (entries.length)
     warnings.push(
-        `model '${model.name}': ${entries.length} constraint(s) published as ` +
-        `${CONSTRAINT_TYPE_ID} entries (Knowledge Catalog is the only ` +
-        `system a constraint reaches).`);
+        `model '${model.name}': push publishes ${entries.length} ` +
+        `constraint(s) as ${CONSTRAINT_TYPE_ID} entries (Knowledge Catalog ` +
+        `is the only system a constraint reaches).`);
   return entries;
 }
 
