@@ -234,11 +234,20 @@ class CategoryValidationTest(unittest.TestCase):
 
     for bad_levels in (
         (database.INSTANCE, database.TABLE),
-        (database.INSTANCE, database.SCHEMA),
+        (database.INSTANCE, database.VIEW),
     ):
       with self.subTest(bad_levels=bad_levels):
         with self.assertRaisesRegex(ValueError, "has no reachable parent"):
           database.MAPPING.active_levels(bad_levels)
+    self.assertEqual(
+        [
+            level.name
+            for level in database.MAPPING.active_levels(
+                (database.INSTANCE, database.SCHEMA)
+            )
+        ],
+        [database.INSTANCE, database.SCHEMA],
+    )
 
     self_parent = model.CategoryMapping(
         name="nested",
