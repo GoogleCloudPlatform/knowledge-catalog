@@ -5142,7 +5142,7 @@ relationships:
         ]).toEqual([0, 0, 0]);
       }
 
-      // With KCMD_OSSIE_0_3_KC_METADATA=1, dry-run preflight skips relationship lookups.
+      // With KCMD_OSSIE_0_3_KC_METADATA=1, dry-run preflight skips stored-metadata lookups.
       await withOssie03KcMetadata('1', async () => {
         mock.restore();
         const flagOnStub = stubClient({
@@ -5177,6 +5177,115 @@ relationships:
       });
       expect((await deployKnowledgeCatalog(plain03, CTX, {...OPTS, validateOnly: true})).success).toBe(true);
       expect((await deployKnowledgeCatalog(plain03, CTX, OPTS)).success).toBe(true);
+
+      // Stored semantic-extended-metadata refuses overwrite push (kept, renamed/removed, or dropped).
+      const extType = 'projects/dataplex-types/locations/global/aspectTypes/semantic-extended-metadata';
+      const extKey = 'dataplex-types.global.semantic-extended-metadata';
+      const richStored = withOssie03KcMetadata('0', () => generateCatalogResources(doc(`entities:
+  - name: orders
+    source: ${TBL('orders')}
+    primary_key: [id]
+    fields: [{name: id, expression: {sql: o_id}}, {name: old_f, expression: {sql: o_old}}]
+    metrics: [{name: em, expression: {sql: "COUNT(id)"}}]
+  - {name: legacy, source: ${TBL('legacy')}, primary_key: [id], fields: [{name: id, expression: {sql: l_id}}]}
+metrics:
+  - {name: old_mm, expression: {sql: "COUNT(orders.id)"}}
+`)[0].model, OPTS));
+      const trimmedDoc = doc(`entities:
+  - name: orders
+    source: ${TBL('orders')}
+    primary_key: [id]
+    fields: [{name: id, expression: {sql: o_id}}]
+    metrics: [{name: em, expression: {sql: "COUNT(id)"}}]
+`);
+      const richExisting = richStored.entries.map(e => ({
+        id: entryIdOf(e.name), type: e.entryType,
+        ...(e.parentEntry ? {parentEntry: e.parentEntry} : {}),
+      }));
+      for (const [targetId, aspectKey, loc] of [
+        ['retail/entities/orders', `${extKey}@Schema.id`, "field 'orders.id'"],
+        ['retail/entities/orders', `${extKey}@Schema.old_f`, "field 'orders.old_f'"],
+        ['retail/entities/orders/metrics/em', extKey, "metric 'orders.em'"],
+        ['retail/metrics/old_mm', extKey, "metric 'old_mm'"],
+        ['retail/entities/legacy', `${extKey}@Schema.id`, "field 'legacy.id'"],
+      ] as const) {
+        const clone = new Map(structuredClone(richStored.entries).map(e => [entryIdOf(e.name), e]));
+        clone.get(targetId)!.aspects![aspectKey] = {aspectType: extType, data: {}};
+        mock.restore();
+        const stub = stubClient({
+          existing: richExisting,
+          create: () => err(409, 'exists'),
+          lookup: name => {
+            const e = clone.get(entryIdOf(name));
+            return e ? ok(e) : err(404, 'missing');
+          },
+        });
+        for (const validateOnly of [false, true]) {
+          const res = await deployKnowledgeCatalog(trimmedDoc, CTX, {...OPTS, validateOnly});
+          expect(res.success, `${targetId} ${aspectKey} v=${validateOnly}`).toBe(false);
+          expect(res.details).toBe(`${loc}: stored 'semantic-extended-metadata' is not supported by this kcmd yet`);
+        }
+        expect([stub.create.mock.calls.length, stub.update.mock.calls.length, stub.del.mock.calls.length]).toEqual([0, 0, 0]);
+        const targetLookups = stub.lookup.mock.calls.filter(c => entryIdOf(c[2]) === targetId);
+        expect(targetLookups.length).toBeGreaterThan(0);
+        for (const call of targetLookups) {
+          expect(call[3]?.aspects).toEqual([extType]);
+        }
+      }
+
+      // Deterministic entryId ordering ignores listing order; 120 aspects take 1 lookupEntry call.
+      const richById = new Map(richStored.entries.map(e => [entryIdOf(e.name), e]));
+      const wideClone = new Map(structuredClone(richStored.entries).map(e => [entryIdOf(e.name), e]));
+      const wideOrders = wideClone.get('retail/entities/orders')!;
+      for (let i = 0; i < 120; i++) {
+        wideOrders.aspects![`${extKey}@Schema.f${String(i).padStart(3, '0')}`] = {aspectType: extType, data: {}};
+      }
+      wideClone.get('retail/metrics/old_mm')!.aspects![extKey] = {aspectType: extType, data: {}};
+      mock.restore();
+      const wideStub = stubClient({
+        existing: [...richExisting].reverse(),
+        lookup: name => {
+          const e = wideClone.get(entryIdOf(name));
+          return e ? ok(e) : err(404, 'missing');
+        },
+      });
+      const wideRes = await deployKnowledgeCatalog(trimmedDoc, CTX, {...OPTS, validateOnly: true});
+      expect(wideRes.success).toBe(false);
+      expect(wideRes.details).toBe("field 'orders.f000': stored 'semantic-extended-metadata' is not supported by this kcmd yet");
+      expect(wideStub.lookup.mock.calls.filter(c => entryIdOf(c[2]) === 'retail/entities/orders')).toHaveLength(1);
+
+      // Entity and metric lookup failures (HTTP 500, 500 with body, 200 without result, thrown) fail closed.
+      for (const [failId, noun] of [
+        ['retail/entities/orders', 'entity'],
+        ['retail/entities/orders/metrics/em', 'metric'],
+      ] as const) {
+        for (const [resFn, expectedErr] of [
+          [() => err(500, 'boom'), 'boom'],
+          [() => ({status: 500, message: 'boom', result: richById.get(failId)}), 'boom'],
+          [() => ({status: 200}), 'HTTP 200'],
+          [() => { throw new Error('reset'); }, 'reset'],
+        ] as const) {
+          mock.restore();
+          const stub = stubClient({
+            existing: richExisting,
+            lookup: name => {
+              const id = entryIdOf(name);
+              if (id === failId) return resFn();
+              const e = richById.get(id);
+              return e ? ok(e) : err(404, 'missing');
+            },
+          });
+          for (const validateOnly of [false, true]) {
+            const res = await deployKnowledgeCatalog(trimmedDoc, CTX, {...OPTS, validateOnly});
+            expect(res.success).toBe(false);
+            expect(res.details).toBe(
+                `push could not read the stored ${noun} entry '${failId}' of 'retail' ` +
+                `in entry group 'eg', so it cannot check stored extended metadata ` +
+                `and wrote nothing for it: ${expectedErr}`);
+          }
+          expect([stub.create.mock.calls.length, stub.update.mock.calls.length, stub.del.mock.calls.length]).toEqual([0, 0, 0]);
+        }
+      }
     });
   });
 

@@ -1033,10 +1033,10 @@ entities:
 `;
     const entries = withOssie03KcMetadata('1', () =>
       generateCatalogResources(pulledForm(metaYaml, ''), SCOPE).entries);
-    const catalogOff = withOssie03KcMetadata('0', () =>
-      modelsFromCatalogResources(entries).models[0]);
     const catalogOn = withOssie03KcMetadata('1', () =>
       modelsFromCatalogResources(entries).models[0]);
+    const catalogOff = withOssie03KcMetadata('0', () =>
+      modelsFromCatalogResources(generateCatalogResources(catalogOn, SCOPE).entries).models[0]);
 
     // Pull with KCMD_OSSIE_0_3_KC_METADATA=0: local file omits extended metadata
     // and sync state records entries at t1 without kcMetadata.
@@ -1111,10 +1111,10 @@ entities:
 `;
     const entries = withOssie03KcMetadata('1', () =>
       generateCatalogResources(pulledForm(metaYaml, ''), SCOPE).entries);
-    const catalogOff = withOssie03KcMetadata('0', () =>
-      modelsFromCatalogResources(entries).models[0]);
     const catalogOn = withOssie03KcMetadata('1', () =>
       modelsFromCatalogResources(entries).models[0]);
+    const catalogOff = withOssie03KcMetadata('0', () =>
+      modelsFromCatalogResources(generateCatalogResources(catalogOn, SCOPE).entries).models[0]);
 
     await withOssie03KcMetadata('0', async () => {
       writeWorkspace(catalogOff);
@@ -1236,10 +1236,10 @@ entities:
 `;
     const entries = withOssie03KcMetadata('1', () =>
       generateCatalogResources(pulledForm(metaYaml, ''), SCOPE).entries);
-    const catalogOff = withOssie03KcMetadata('0', () =>
-      modelsFromCatalogResources(entries).models[0]);
     const catalogOn = withOssie03KcMetadata('1', () =>
       modelsFromCatalogResources(entries).models[0]);
+    const catalogOff = withOssie03KcMetadata('0', () =>
+      modelsFromCatalogResources(generateCatalogResources(catalogOn, SCOPE).entries).models[0]);
 
     // Sync with KCMD_OSSIE_0_3_KC_METADATA=1 so kcMetadata: true is recorded,
     // preserving local comments on disk.
@@ -1502,10 +1502,10 @@ entities:
       - name: key
         expression: {sql: c_key, nonportable_dialects: [{dialect: BIGQUERY, expression: c_key}]}
 `;
-    const oneEntityEntries = withOssie03KcMetadata('1', () =>
-      generateCatalogResources(pulledForm(oneEntityYaml, oneEntityProfile), SCOPE).entries);
+    const oneEntityOn = withOssie03KcMetadata('1', () =>
+      pulledForm(oneEntityYaml, oneEntityProfile));
     const oneEntityOff = withOssie03KcMetadata('0', () =>
-      modelsFromCatalogResources(oneEntityEntries).models[0]);
+      modelsFromCatalogResources(generateCatalogResources(oneEntityOn, SCOPE).entries).models[0]);
 
     fs.rmSync(path.join(dir, '.kcmd'), {recursive: true, force: true});
     fs.writeFileSync(modelFile(), twoEntityYaml);
@@ -1609,6 +1609,92 @@ relationships:
       expect(fs.readFileSync(modelFile(), 'utf8')).toContain('cardinality: OneToMany');
       expect(record().pendingPush).toBeUndefined();
       expect(record().kcMetadata).toBe(true);
+    });
+  });
+
+  test('push refuses stored semantic-extended-metadata when flag is off and invalid extendedMetadata when flag is on', async () => {
+    const extType = 'projects/dataplex-types/locations/global/aspectTypes/semantic-extended-metadata';
+    const extKey = 'dataplex-types.global.semantic-extended-metadata';
+    const plainYaml = `version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: Customer
+    source: ${CUSTOMER_TABLE}
+    primary_key: [key]
+    fields:
+      - {name: key, expression: {sql: c_key, nonportable_dialects: [{dialect: BIGQUERY, expression: c_key}]}}
+`;
+    const baseModel = withOssie03KcMetadata('0', () => pulledForm(plainYaml, ''));
+    const storedWithExt = generateCatalogResources(baseModel, SCOPE).entries;
+    storedWithExt.find(e => e.name.endsWith('/entities/Customer'))!
+        .aspects![`${extKey}@Schema.key`] = {aspectType: extType, data: {displayName: 'Key'}};
+    const byName = new Map(storedWithExt.map(e => [e.name, e]));
+
+    fs.writeFileSync(path.join(dir, 'catalog.yaml'), 'scope: semantic-model.test-project.us.commerce_eg\n');
+    fs.mkdirSync(groupDir(), {recursive: true});
+    fs.writeFileSync(modelFile(), plainYaml);
+
+    const filterAspects = (entry: Entry, requested?: string[]): Entry => {
+      const copy = structuredClone(entry);
+      if (!copy.aspects) return copy;
+      const names = new Set((requested ?? []).map(a => a.split('/aspectTypes/')[1]).filter(Boolean));
+      copy.aspects = Object.fromEntries(Object.entries(copy.aspects).filter(([k, a]) => {
+        const ref = k.slice(0, k.includes('@') ? k.indexOf('@') : k.length);
+        const bare = a.aspectType?.split('/aspectTypes/')[1];
+        return (bare !== undefined && names.has(bare)) || [...names].some(n => ref.endsWith(`.${n}`));
+      }));
+      return copy;
+    };
+    const basic = (list: Entry[]): Entry[] => list.map(({aspects: _, ...rest}) => rest);
+
+    await withOssie03KcMetadata('0', async () => {
+      for (const opts of [{validateOnly: true, skipSourceCheck: true}, {skipSourceCheck: true}]) {
+        offlineMocks();
+        const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+        passGraphChecks();
+        passSourceCheck();
+        spyOn(CatalogClient.prototype, 'getEntryGroup').mockResolvedValue({status: 200, result: {name: GROUP}});
+        spyOn(CatalogClient.prototype, 'listEntries').mockImplementation(async function*() { yield* basic(storedWithExt); } as any);
+        spyOn(CatalogClient.prototype, 'lookupEntry').mockImplementation(async (_p, _l, name, req) => {
+          const found = byName.get(name);
+          return found ? {status: 200, result: filterAspects(found, req?.aspects)} : {status: 404};
+        });
+        const create = spyOn(CatalogClient.prototype, 'createEntry').mockResolvedValue({status: 200, result: {} as Entry});
+        const update = spyOn(CatalogClient.prototype, 'updateEntry').mockResolvedValue({status: 200, result: {} as Entry});
+        const del = spyOn(CatalogClient.prototype, 'deleteEntry').mockResolvedValue({status: 200, result: {} as Entry});
+        expect(await push(opts)).toBe(1);
+        expect(errors(errSpy)).toContain("field 'Customer.key': stored 'semantic-extended-metadata' is not supported by this kcmd yet");
+        expect([create, update, del].map(s => s.mock.calls.length)).toEqual([0, 0, 0]);
+        expect(record()).toBeUndefined();
+      }
+    });
+
+    // Flag on: pushRefusal stops when a steward stores an invalid extendedMetadata property.
+    await withOssie03KcMetadata('1', async () => {
+      baseMocks();
+      catalogHolds(baseModel, listing('t1'));
+      expect(await pull()).toBe(0);
+
+      const badEntries = structuredClone(storedWithExt);
+      badEntries.find(e => e.name.endsWith('/entities/Customer'))!
+          .aspects![`${extKey}@Schema.key`] = {aspectType: extType, data: {extendedMetadata: {unknown_key: 1}}};
+      const badByName = new Map(badEntries.map(e => [e.name, e]));
+      for (const opts of [{validateOnly: true, skipSourceCheck: true}, {skipSourceCheck: true}]) {
+        baseMocks();
+        const apply = preflightLists(listing('t2'));
+        spyOn(CatalogClient.prototype, 'listEntries').mockImplementation(async function*() { yield* basic(badEntries); } as any);
+        spyOn(CatalogClient.prototype, 'lookupEntry').mockImplementation(async (_p, _l, name, req) => {
+          const found = badByName.get(name);
+          return found ? {status: 200, result: filterAspects(found, req?.aspects)} : {status: 404};
+        });
+        const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+        expect(await push(opts)).toBe(1);
+        expect(apply).not.toHaveBeenCalled();
+        const msg = errors(errSpy);
+        expect(msg).toContain(
+            "field 'Customer.key': its stored 'extendedMetadata' has unsupported property 'unknown_key'; fix or remove the aspect in Knowledge Catalog");
+        expect(msg).not.toContain('..');
+      }
     });
   });
 

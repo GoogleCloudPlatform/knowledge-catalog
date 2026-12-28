@@ -7,7 +7,6 @@
 import {ApiResult} from '../gcp/api';
 import {catalogContainer, CatalogClient, Entry, FixOptions} from '../gcp/dataplex';
 
-import {kcMetadataEnabled} from './ir';
 import {actionAspectTypes} from './kc_actions';
 import {constraintAspectTypes} from './kc_constraints';
 import {ACTION_TYPE_ID, CONSTRAINT_TYPE_ID} from './kc_custom_types';
@@ -149,10 +148,17 @@ const V2_ASPECT_TYPES = new Map([
   ['semantic-model', ['semantic-model', ...OBJECT_ASPECTS]],
   [
     'semantic-entity',
-    ['semantic-entity', 'schema', 'sql-expressions', ...OBJECT_ASPECTS]
+    [
+      'semantic-entity', 'schema', 'sql-expressions', ...OBJECT_ASPECTS,
+      'semantic-extended-metadata',
+    ],
   ],
   [
-    'semantic-metric', ['semantic-metric', 'sql-expressions', ...OBJECT_ASPECTS]
+    'semantic-metric',
+    [
+      'semantic-metric', 'sql-expressions', ...OBJECT_ASPECTS,
+      'semantic-extended-metadata',
+    ],
   ],
   ['semantic-relationship', ['semantic-relationship', ...OBJECT_ASPECTS]],
 ]);
@@ -167,13 +173,7 @@ export function semanticAspectTypes(entryType: string): string[]|undefined {
   const t = entryType.slice(idx + marker.length);
   const aspectType = (name: string) => `${typeBase}/aspectTypes/${name}`;
   const v2Types = V2_ASPECT_TYPES.get(t);
-  if (v2Types) {
-    const extra = kcMetadataEnabled() &&
-            (t === 'semantic-entity' || t === 'semantic-metric') ?
-        ['semantic-extended-metadata'] :
-        [];
-    return [...v2Types, ...extra].map(aspectType);
-  }
+  if (v2Types) return v2Types.map(aspectType);
   switch (t) {
     case ACTION_TYPE_ID:
       // An action's entry type is custom (see kc_custom_types.ts), so it

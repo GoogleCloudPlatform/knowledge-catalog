@@ -215,8 +215,9 @@ agree on every structural row and differ only where a Spanner target has no
     third-party `kcmd import` warns and writes the output file, and
     `kcmd skills-generate` and `kcmd profiles --print-store` skip the Knowledge
     Catalog aspect check.
-    `kcmd pull` reads no `display_name` or `extended_metadata` from Knowledge
-    Catalog.
+    `kcmd pull` and an overwrite `kcmd push` over a stored 0.3.0 model reject
+    any stored 0.3.0 `semantic-entity` or `semantic-metric` entry carrying
+    `semantic-extended-metadata`.
 
 ## To Knowledge Catalog
 
