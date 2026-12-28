@@ -132,7 +132,7 @@ into a graph node table.
 ## 3. Query the supertype
 
 ```
-GRAPH my-project.sales.parties
+GRAPH `my-project.sales.parties`
 MATCH (p:Party)
 RETURN p.name
 ```

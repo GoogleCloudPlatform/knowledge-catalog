@@ -1045,6 +1045,23 @@
                 "type": "string"
               }
             }
+          },
+          "if": {
+            "properties": {
+              "operation": {
+                "const": "delete"
+              }
+            },
+            "required": [
+              "operation"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "fields"
+              ]
+            }
           }
         }
       ]

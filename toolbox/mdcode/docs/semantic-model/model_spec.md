@@ -226,8 +226,9 @@ Catalog does not store them yet. `kcmd push`, `kcmd profiles`, and
 third-party `kcmd import` warns and writes the output file, and
 `kcmd skills-generate` and `kcmd profiles --print-store` skip the Knowledge
 Catalog aspect check.
-`kcmd pull` reads no `display_name` or `extended_metadata` from Knowledge
-Catalog.
+`kcmd pull` and an overwrite `kcmd push` over a stored 0.3.0 model reject any
+stored 0.3.0 `semantic-entity` or `semantic-metric` entry carrying
+`semantic-extended-metadata`.
 
 A field's `expression` is its binding; under `/google`, a field with no
 `expression` is **unbound** (no column under this binding). There is no separate
@@ -379,7 +380,10 @@ single dataset-scoped metric reference with no `DISTINCT`, `FILTER`, `OVER`, or
 field or model-level metric are rejected. The owning dataset of a model-level
 metric is derived from the datasets its expression references (including
 datasets referenced through `AGG(dataset.metric)`), or declared explicitly with
-`entity` when its expression reaches none (such as `COUNT(*)`). A model-level
+`entity` when its expression reaches none (such as `COUNT(*)`). An unanchored
+model-level metric that spans multiple datasets leaves the owning dataset
+unset. A `FILTER` clause on an aggregate whose arguments read no dataset does
+not derive the owning dataset. A model-level
 metric calling `AGG(dataset.metric)` on an entity-scoped metric that calls
 `AGG(source.<measure>)` is accepted on catalog-only pushes and refused on graph
 deployments because `kcmd` table sources have no measures. In
@@ -392,8 +396,9 @@ As on fields, `kcmd` parses and validates metric `display_name` and
 `kcmd push`, `kcmd profiles`, and `kcmd import --input first-party` reject models
 that declare them. Default third-party `kcmd import` warns and writes the output
 file, and `kcmd skills-generate` and `kcmd profiles --print-store` skip the
-Knowledge Catalog aspect check. `kcmd pull` reads no `display_name` or
-`extended_metadata` from Knowledge Catalog.
+Knowledge Catalog aspect check. `kcmd pull` and an overwrite `kcmd push` over a
+stored 0.3.0 model reject any stored 0.3.0 `semantic-entity` or
+`semantic-metric` entry carrying `semantic-extended-metadata`.
 
 ### 2.4. `ai_context`
 
@@ -675,6 +680,13 @@ Each rule and its reason:
   JSON-compatible (no non-finite numbers, no precision-losing numbers, no
   non-JSON YAML values) and whose keys contain no `__proto__` at any depth
   ([§6](#6-the-extension-mechanism)).
+
+- **The model file's own table bindings MUST sit in one database.** Every
+  `source` declared in the model file MUST belong to one database unit
+  ([Sources](profiles.md#sources)). Every push checks this rule regardless of
+  whether a deployment uses the model file's own bindings. *Why:* a single
+  binding represents tables one query can reach, so tables in separate
+  databases belong in separate binding profiles.
 
 A diamond in a class hierarchy is allowed when both paths reach one
 declaration: the resolver keeps that field once. A cycle in `extends` is

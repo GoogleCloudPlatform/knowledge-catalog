@@ -257,6 +257,17 @@ npm install
 npm run build
 ```
 
+`npm run build` puts the semantic-enabled binary at `dist/kcmd`. The compiled
+package entrypoint at `build/ts/kcmd/cli.js` has semantic commands disabled.
+
+To build an installable tarball with semantic-model commands enabled, run
+`npm run pack:semantic`. It writes
+`dist/google-cloud-kcmd-semantic-<version>-semantic.tgz`:
+
+```bash
+npm run pack:semantic
+```
+
 ### Test
 
 ```bash

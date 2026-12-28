@@ -900,6 +900,8 @@ which is neither an entity nor a relationship this model declares.
 `TransferWithinAvailableBalence` there misspells the
 `TransferWithinAvailableBalance` the model declares, and `Acount` misspells
 `Account`, the two typos a reader of the document would skim straight past.
+`kcmd` also prints two `Warning:` lines during loading for `Currency` and
+`Acount` ahead of these five `Error:` lines.
 
 kcmd checks the rest of an `affects` entry just as strictly. Fields beside a
 `delete` are a hard error, and so is a field the concept doesn't declare. An
@@ -966,8 +968,9 @@ kcmd push
 ```
 
 Knowledge Catalog is the one system your action reaches. Each action becomes its
-own entry there, parented to the model entry, the same way a metric does. The
-entry carries one aspect holding the executor and the typed parameters:
+own entry there, parented to the model entry, the same way a model-level metric
+does. The entry carries one aspect holding the executor and the typed
+parameters:
 
 ```yaml
 # .../entryGroups/<group>/entries/payments.actions.TransferFunds
@@ -984,7 +987,8 @@ aspects:
     parameters:
       - {name: source, type: Integer, concept: Account, field: accountId, description: The account the money leaves.}
       - {name: target, type: Integer, concept: Account, field: accountId, description: The account the money goes to.}
-      - {name: amount, type: Float}
+      - {name: amount, type: Float, description: How much money to move.}
+    guards: [TransferWithinAvailableBalance]
     affects:
       - {concept: Account, operation: modify, fields: [balance]}
       - {concept: Transfer, operation: create}
@@ -1103,7 +1107,8 @@ Lower the amount, or choose another account.
 | Concept | Operation | Fields |
 | --- | --- | --- |
 | `Account` | `modify` | `balance` |
-| `Transfer` | `create` | `sourceAccountId`, `targetAccountId`, `amount`, `settledOn` |
+| `Transfer` | `create` | unspecified |
+| `TransferDebits` | `create` | unspecified |
 ```
 
 ### Where each part of the skill comes from

@@ -29,9 +29,9 @@
 #     one syntax across every backend; the AlloyDB client rewrites them to `$1`,
 #     `$2` on the way out.
 #
-# If you are running against a different project, region, cluster or database,
+# If you are running against a different project, region, cluster, or database,
 # those names appear in each `source` below and in the `alloydb` deployment's
-# `target` in commerce.yaml, and nowhere else.
+# `target` in commerce.yaml. The project name also appears in `catalog.yaml`.
 
 name: alloydb
 

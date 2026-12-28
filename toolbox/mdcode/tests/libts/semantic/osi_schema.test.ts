@@ -911,6 +911,35 @@ const GOOGLE_0_3_AGREEMENT_MODEL_CASES: Case[] = [
 
   // Model metrics.
   ['a model metric with an entity anchor', sales03(m => { m.metrics[0].entity = 'orders'; }), true],
+
+  // Affects: `delete` takes the whole instance and forbids `fields`.
+  ['an affects delete without fields', sales03(m => {
+    m.actions = [{ name: 'cancel_order', affects: [{ concept: 'orders', operation: 'delete' }] }];
+  }), true],
+  ['an affects modify with fields', sales03(m => {
+    m.actions = [{
+      name: 'cancel_order',
+      affects: [{ concept: 'orders', operation: 'modify', fields: ['amount'] }],
+    }];
+  }), true],
+  ['an affects entry with fields and omitted operation', sales03(m => {
+    m.actions = [{
+      name: 'cancel_order',
+      affects: [{ concept: 'orders', fields: ['amount'] }],
+    }];
+  }), true],
+  ['an affects delete with fields', sales03(m => {
+    m.actions = [{
+      name: 'cancel_order',
+      affects: [{ concept: 'orders', operation: 'delete', fields: ['amount'] }],
+    }];
+  }), false],
+  ['an affects delete with an empty fields list', sales03(m => {
+    m.actions = [{
+      name: 'cancel_order',
+      affects: [{ concept: 'orders', operation: 'delete', fields: [] }],
+    }];
+  }), false, 'loader drops an empty affects.fields list before validation'],
 ];
 
 describeAgreement('the 0.3.0.dev0/google schema and the loader agree on model documents',
