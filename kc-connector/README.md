@@ -22,6 +22,7 @@ To change the connector or to add a source, see
 | :-- | :-- |
 | `abs` | [Azure Blob Storage](docs/abs.md) |
 | `aerospike` | [Aerospike](docs/aerospike.md) |
+| `azure-data-factory` | [Azure Data Factory](docs/azure-data-factory.md) |
 | `cassandra` | [Cassandra](docs/cassandra.md) |
 | `cockroachdb` | [CockroachDB](docs/cockroachdb.md) |
 | `cube` | [Cube](docs/cube.md) |
