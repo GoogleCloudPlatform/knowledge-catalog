@@ -173,16 +173,15 @@ describe('0.3.0 sql names follow the grammar', () => {
     expect(validatePushRequirements([{document: 'retail.yaml', model: fixedModel}])).toEqual([]);
   });
 
-  test('advises a date-part name instead of quoting when DATEADD date part folds to a reserved word', () => {
-    const want = `'sql' gives DATEADD the unquoted name ca\u017Fe as its date part, whose upper-case form 'CASE' is ` +
-        `a reserved word; write the part as a name, such as day`;
+  test('refuses DATEADD when its date part folds to a reserved word', () => {
+    const want = `'sql' gives DATEADD the date part ca\u017Fe, which is not an OSSIE_SQL_2026 date part for ` +
+        `DATEADD; write engine-specific SQL in a 'nonportable_dialects' entry, such as BIGQUERY`;
     for (const [sql, isField, fixed] of [
       ['DATEADD(ca\u017Fe, 1, d)', true, 'DATEADD(day, 1, d)'],
       ['MAX(DATEADD(ca\u017Fe, 1, orders.d))', false, 'MAX(DATEADD(day, 1, orders.d))'],
     ] as Array<[string, boolean, string]>) {
       const check = validateOssieSql(sql, {isField});
       expect(check).toEqual({error: want});
-      expect('error' in check && check.error.includes('quote it as')).toBe(false);
       expect('error' in check && holdsOssieSqlError(check.error)).toBe(true);
       expect(validateOssieSql(fixed, {isField})).toMatchObject({ok: true});
     }
@@ -333,8 +332,6 @@ describe('0.3.0 sql calls only the functions, types and date parts the spec list
       'AVG(x) OVER (ORDER BY d ROWS BETWEEN 6 PRECEDING AND CURRENT ROW)',
     ],
     'names in any case': ['sum(x)', 'Sum(x)', 'coalesce(a, 0) + Abs(b)', 'zeroifnull(x)'],
-    // The spec's "Not Supported in Expressions" table names EXISTS_IN as the way to filter on a subquery.
-    'EXISTS_IN': ['EXISTS_IN(x)', 'EXISTS_IN(a, b, c)', 'exists_in()'],
     // POSITION is written with IN, and CHARINDEX is its comma form.
     'POSITION and CHARINDEX': [
       "POSITION('a' IN s)", "POSITION('a' IN s) + 1", "SUM(POSITION('a' IN s)) OVER (ORDER BY d)",
@@ -372,12 +369,79 @@ describe('0.3.0 sql calls only the functions, types and date parts the spec list
       }
     }
     for (const part of truncationParts) {
-      for (const sql of [`DATE_TRUNC('${part}', d)`, `DATEDIFF(${part}, a, b)`]) {
+      for (const sql of [`DATE_TRUNC('${part}', d)`, `DATEDIFF(${part}, a, b)`, `DATEADD(${part}, 1, d)`]) {
         expect(validateOssieSql(sql, {isField: true})).toMatchObject({ok: true});
       }
     }
-    // The spec lists no parts for DATEADD, so only its form is checked.
-    expect(validateOssieSql('DATEADD(fortnight, 1, d)', {isField: true})).toMatchObject({ok: true});
+    for (const bad of ['millisecond', 'fortnight', 'amount']) {
+      expect(validateOssieSql(`DATEADD(${bad}, 1, d)`, {isField: true})).toEqual({
+        error: notInOssie(`gives DATEADD the date part ${bad}, which is not an OSSIE_SQL_2026 date part for DATEADD`),
+      });
+    }
+    expect(validateOssieSql(`DATEADD('fortnight', 1, d)`, {isField: true})).toEqual({
+      error: `'sql' gives DATEADD the date part 'fortnight' as a string; write the part as a name, such as day`,
+    });
+    expect(validateOssieSql(`DATEADD("fortnight", 1, d)`, {isField: true})).toEqual({
+      error: `'sql' gives DATEADD the quoted name "fortnight" as its date part, which reads as a column; ` +
+          `write the part as a name, such as day`,
+    });
+    for (const [sql, written] of [['EXISTS_IN()', 'EXISTS_IN'], ['EXISTS_IN(a)', 'EXISTS_IN'],
+        ['exists_in(1, 2)', 'exists_in']] as const) {
+      expect(validateOssieSql(sql, {isField: true})).toEqual({
+        error: notInOssie(`calls ${written}, which OSSIE_SQL_2026 gives no signature yet`),
+      });
+    }
+    expect(validateOssieSql('"EXISTS_IN"()', {isField: true})).toEqual({
+      error: notInOssie('calls "EXISTS_IN", which is not an OSSIE_SQL_2026 function'),
+    });
+  });
+
+  test('checks literal percentile fractions against 0 to 1 using exact decimal value', () => {
+    const calls = [
+      (p: string) => [`PERCENTILE_CONT`, `PERCENTILE_CONT(${p}) WITHIN GROUP (ORDER BY x)`],
+      (p: string) => [`PERCENTILE_CONT`, `PERCENTILE_CONT(${p}) WITHIN GROUP (ORDER BY x) OVER ()`],
+      (p: string) => [`PERCENTILE_DISC`, `PERCENTILE_DISC(${p}) WITHIN GROUP (ORDER BY x)`],
+      (p: string) => [`PERCENTILE_DISC`, `PERCENTILE_DISC(${p}) WITHIN GROUP (ORDER BY x) OVER (PARTITION BY k)`],
+      (p: string) => [`APPROX_PERCENTILE`, `APPROX_PERCENTILE(x, ${p})`],
+      (p: string) => [`APPROX_PERCENTILE`, `APPROX_PERCENTILE(x, ${p}) OVER ()`],
+    ];
+    for (const p of [
+      '0', '0.0', '0.', '-0', '-0.0', '(-0)', '- -0', '0e999999', '-0e-999999',
+      '1', '1.0', '1.', '(+1)', '10e-1', '0.1e1', '.1e+1', '1e+0', '0.5', '.5',
+      '1e-1', '1e-400', '1e-99999999999999999999', '1000000000000000000000e-21',
+      '- -0.1', '-(-0.1)', '0.99999999999999999999', 'p', '1 / 4', 'CAST(2 AS DOUBLE)',
+    ]) {
+      for (const mk of calls) {
+        const [, sql] = mk(p);
+        expect([sql, validateOssieSql(sql, {isField: false})]).toMatchObject([sql, {ok: true}]);
+      }
+    }
+    for (const p of [
+      '-0.1', '-1', '-1e-400', '-1e-99999999999999999999', '(-0.1)', '+-0.1', '-+0.1',
+      '-(+0.1)', '1.0000001', '1.00000000000000001', '1.5', '(+1.5)', '- -1.5', '2',
+      '95', '1e+1', '1e99999999999999999999', '1000000000000000000001e-21',
+    ]) {
+      for (const mk of calls) {
+        const [fn, sql] = mk(p);
+        const res = validateOssieSql(sql, {isField: false});
+        expect(res, sql).toEqual({
+          error: `'sql' calls ${fn} with the fraction ${p}, which is outside 0 to 1; ` +
+              `write a fraction between 0 and 1, inclusive`,
+        });
+        expect('error' in res && holdsOssieSqlError(res.error), sql).toBe(true);
+      }
+    }
+    expect(validateOssieSql('approx_percentile(x, /* c */ 1.5)', {isField: false})).toEqual({
+      error: `'sql' calls approx_percentile with the fraction 1.5, which is outside 0 to 1; ` +
+          `write a fraction between 0 and 1, inclusive`,
+    });
+    expect(validateOssieSql('APPROX_PERCENTILE(BAD_FN(x), 1.5)', {isField: false})).toEqual({
+      error: notInOssie('calls BAD_FN, which is not an OSSIE_SQL_2026 function'),
+    });
+    expect(validateOssieSql('PERCENTILE_CONT(1.5) WITHIN GROUP (ORDER BY BAD_FN(x))', {isField: false})).toEqual({
+      error: `'sql' calls PERCENTILE_CONT with the fraction 1.5, which is outside 0 to 1; ` +
+          `write a fraction between 0 and 1, inclusive`,
+    });
   });
 
   const SAFE_DIVIDE = notInOssie(`calls SAFE_DIVIDE, which is not an OSSIE_SQL_2026 function`);
@@ -573,12 +637,6 @@ describe('0.3.0 sql writes calls, types and date parts as the spec writes them',
     ['ROW_NUMBER() FILTER (WHERE y > 0) OVER (ORDER BY d)', true,
      shape('ROW_NUMBER', 'with FILTER', 'ROW_NUMBER() OVER (...)')],
     ['UPPER(x) OVER ()', true, shape('UPPER', 'with OVER', 'UPPER(str)')],
-    // EXISTS_IN takes any arguments, and the modifier rules hold for it as for any call.
-    ['EXISTS_IN(x) OVER ()', true, shape('EXISTS_IN', 'with OVER', 'EXISTS_IN(...)')],
-    ['EXISTS_IN(x) FILTER (WHERE y > 0)', true, shape('EXISTS_IN', 'with FILTER', 'EXISTS_IN(...)')],
-    ['EXISTS_IN(*)', true, shape('EXISTS_IN', 'with *', 'EXISTS_IN(...)')],
-    ['EXISTS_IN(DISTINCT x)', false, shape('EXISTS_IN', 'with DISTINCT', 'EXISTS_IN(...)')],
-    ['EXISTS_IN(x) WITHIN GROUP (ORDER BY y)', false, shape('EXISTS_IN', 'with WITHIN GROUP', 'EXISTS_IN(...)')],
   ];
   for (const [sql, isField, error] of shapeRows) {
     test(`refuses ${sql}`, () => {
@@ -593,7 +651,7 @@ describe('0.3.0 sql writes calls, types and date parts as the spec writes them',
       'COUNT(*) FILTER (WHERE y > 0)', 'MEDIAN(x) FILTER (WHERE y > 0)', 'SUM(x) OVER (ORDER BY d)',
       'PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x DESC)', "TO_DATE(s, 'YYYY')", 'TO_DATE(s)',
       'CONCAT(a, b, c, d)', 'GREATEST(a, b)', 'LAG(x, 1, NULL) OVER (ORDER BY d)', 'LAG(x) OVER (ORDER BY d)',
-      'LEAD(x, 1) OVER (ORDER BY d)', 'EXISTS_IN()', 'EXISTS_IN(a, b, c)',
+      'LEAD(x, 1) OVER (ORDER BY d)',
     ]) {
       expect(validateOssieSql(sql, {isField: false})).toMatchObject({ok: true});
     }
@@ -1952,6 +2010,10 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
       ["COUNT(orders.id) FILTER (WHERE TIME '10:30:00+14:01' = orders.id)", false],
       ["COUNT(orders.id) FILTER (WHERE TIMESTAMP '2024-01-15T10:30:00' = orders.id)", false],
       ["COUNT(orders.id) FILTER (WHERE TIMESTAMP_NTZ '2024-01-15 24:00:00' = orders.id)", false],
+      ['APPROX_PERCENTILE(o_x, 1.5) OVER ()', true],
+      ['PERCENTILE_CONT(1.5) WITHIN GROUP (ORDER BY orders.id)', false],
+      ['EXISTS_IN()', true],
+      ['DATEADD(millisecond, 1, o_d)', true],
     ];
     for (const [sql, isField] of rows) {
       const checked = validateOssieSql(sql, {isField});

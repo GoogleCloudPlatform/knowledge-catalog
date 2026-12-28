@@ -508,9 +508,9 @@ describe('conversion, strict mode, and translation', () => {
      ossieDoc({source: '"SELECT * FROM sales.orders"'}).replace('primary_key: [order_id]', 'abstract: true'),
      'google', "dataset 'orders': source 'SELECT * FROM sales.orders' is a query; name a table."],
     ['an unanchored metric on vanilla',
-     ossieDoc({extra: joined('oc', "metrics:\n  - {name: m, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: 'COUNT(orders.order_id) + COUNT(customers.order_id)'}]}}\n")}),
+     ossieDoc({extra: joined('oc', "metrics:\n  - {name: m, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: 'COUNT(*)'}]}}\n")}),
      'google',
-     "metric 'm': its expression reaches multiple datasets (orders, customers); set 'entity' in a " +
+     "metric 'm': its expression reaches no declared dataset; set 'entity' in a " +
      "GOOGLE nonportable_extensions block on the metric (or use version '0.3.0.dev0/google' and " +
      "set 'entity' on the metric), or scope its expression to one dataset."],
     ['a vanilla relationship description', ossieDoc({extra: joined('oc', '    description: d\n')}), 'ossie',
@@ -545,8 +545,8 @@ describe('conversion, strict mode, and translation', () => {
     ['a query-valued source', googleDoc({source: '"SELECT * FROM sales.orders"'}),
      "entity 'orders': source 'SELECT * FROM sales.orders' is a query; name a table."],
     ['an unanchored metric',
-     googleDoc({extra: joined('oc', "metrics:\n  - {name: m, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: 'COUNT(orders.order_id) + COUNT(customers.order_id)'}]}}\n")}),
-     "metric 'm': its expression reaches multiple entities (orders, customers); set 'entity' on " +
+     googleDoc({extra: joined('oc', "metrics:\n  - {name: m, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: 'COUNT(*)'}]}}\n")}),
+     "metric 'm': its expression reaches no declared entity; set 'entity' on " +
      'the metric, or scope its expression to one entity.'],
   ])('refuses %s in 0.3.0 Google flavor under --input first-party', async (_, input, needed) => {
     const strict = await importSemanticModelYaml(input, {flavor: 'google', strict: true});
@@ -1293,8 +1293,7 @@ describe('profile checks', () => {
   });
 
   // BigQuery and GoogleSQL read the metric's double-quoted names as text, and
-  // its BigQuery translation reaches two entities. Under --input first-party,
-  // push's checks refuse it.
+  // its BigQuery translation reaches two entities. Both import modes keep it.
   const ALL_QUOTED = 'COUNT(DISTINCT "customers"."id") + COUNT("orders"."order_id")';
   test.each([
     ['BigQuery tables', BQ_TABLE, ALL_QUOTED],
@@ -1302,22 +1301,18 @@ describe('profile checks', () => {
     ['Spanner tables', SPANNER_TABLE, ALL_QUOTED],
     ['BigQuery tables, quoting only its qualifiers', BQ_TABLE,
      'COUNT(DISTINCT "customers".id) + COUNT("orders".order_id)'],
-  ])('removes an unanchored metric whose translation reaches two entities, on %s', async (_, orders, metric) => {
+  ])('keeps an unanchored metric whose translation reaches two entities, on %s', async (_, orders, metric) => {
     const extra = customers(orders) +
         `metrics:\n  - {name: m, expression: ${ansiInline(`'${metric}'`)}}\n`;
     const opts = {flavor: 'google' as const, transpile: true,
                   readDialects: lookup({spanner: 'GOOGLE_STANDARD_SQL'})};
     const thirdParty = await importSemanticModelYaml(vanillaModel(extra, orders), opts);
-    expect(thirdParty.warnings).toContain(
-        "metric 'm': removed unanchored metric whose expression reaches multiple entities " +
-        "(customers, orders); add the metric back with an 'entity' anchor.");
-    expect(loadModels(thirdParty.files[0].content).models[0].metrics).toEqual([]);
+    expect(thirdParty.errors).toEqual([]);
+    expect(thirdParty.warnings.some(w => w.includes('removed unanchored metric'))).toBe(false);
+    expect(loadModels(thirdParty.files[0].content).models[0].metrics.map(m => m.name)).toEqual(['m']);
     const firstParty = await importSemanticModelYaml(model(extra, orders), {...opts, ...strict});
-    expect(firstParty.errors).toEqual([
-      "metric 'm' in model 'retail' (sales) has no 'entity' anchor and its expression reaches " +
-      'multiple entities (customers, orders), so it does not resolve to a single entity; set ' +
-      "'entity' on the metric or scope its expression to one entity.",
-    ]);
+    expect(firstParty.errors).toEqual([]);
+    expect(loadModels(firstParty.files[0].content).models[0].metrics[0].entity).toBeUndefined();
   });
 
   // BigQuery reads "orders".order_id as a field of the text 'orders', which
@@ -2189,7 +2184,7 @@ describe('unsupported constructs, lengths, and strict repairs', () => {
                    w => w.includes('row_count') &&
                        w.includes('GOOGLE nonportable_extensions block')))
             .toBe(true);
-        expect(res.warnings.some(w => w.includes('cross_entity'))).toBe(true);
+        expect(res.warnings.some(w => w.includes('cross_entity'))).toBe(false);
         expect(googleRes.warnings.some(
                    w => w.includes('row_count') &&
                        w.includes('with an \'entity\' anchor')))
@@ -2202,7 +2197,7 @@ describe('unsupported constructs, lengths, and strict repairs', () => {
         expect(loaded.models).toHaveLength(1);
         expect(loaded.models[0].description).toHaveLength(2000);
         expect(loaded.models[0].metrics.map(m => m.name)).toEqual([
-          'valid_orders'
+          'cross_entity', 'valid_orders',
         ]);
       });
 
@@ -3067,4 +3062,40 @@ datasets:
     source: items
 relationships: []
 `);
+});
+
+test('empty-argument FILTER advice respects GOOGLE-block extends, leaf datasets, multi-dataset filters, and invalid AGG precedence', async () => {
+  const vanillaHier = (sql?: string) => JSON.stringify({
+    version: '0.3.0.dev0', name: 'org',
+    datasets: [
+      {name: 'Person', source: BQ_TABLE, primary_key: ['id'], fields: [{name: 'id', expression: {sql: 'p_id'}}]},
+      {name: 'Employee', source: BQ_TABLE, primary_key: ['id'], fields: [{name: 'id', expression: {sql: 'e_id'}}],
+       nonportable_extensions: [{vendor_name: 'GOOGLE', data: {extends: ['Person']}}]},
+    ],
+    ...(sql ? {metrics: [{name: 'm', expression: {sql}}]} : {}),
+  });
+  expect(loadModels(vanillaHier()).models).toHaveLength(1);
+  const supertype = await importSemanticModelYaml(
+      vanillaHier('COUNT(*) FILTER (WHERE Person.id > 0)'), {flavor: 'ossie', strict: true});
+  expect([supertype.ok, supertype.errors]).toEqual([
+    false,
+    ["metric 'm': COUNT with FILTER has no home dataset because a FILTER clause does not determine the home dataset; define a dataset-scoped metric on a concrete leaf dataset."],
+  ]);
+  const leaf = await importSemanticModelYaml(
+      vanillaHier('COUNT(*) FILTER (WHERE Employee.id > 0)'), {flavor: 'ossie', strict: true});
+  expect([leaf.ok, leaf.errors]).toEqual([
+    false,
+    ["metric 'm': COUNT with FILTER has no home dataset because a FILTER clause does not determine the home dataset; define a dataset-scoped metric on 'Employee'."],
+  ]);
+  const multi = await importSemanticModelYaml(
+      vanillaHier('COUNT(*) FILTER (WHERE Person.id > 0 AND Employee.id > 0)'), {flavor: 'ossie', strict: true});
+  expect([multi.ok, multi.errors]).toEqual([
+    false,
+    ["metric 'm': COUNT with FILTER has no home dataset because a FILTER clause does not determine the home dataset, and a FILTER predicate may read only one dataset; scope the FILTER predicate to one concrete leaf dataset and define a dataset-scoped metric on it."],
+  ]);
+  const badAgg = await importSemanticModelYaml(
+      vanillaHier('AGG(*) + COUNT(*) FILTER (WHERE Employee.id > 0)'), {flavor: 'ossie', strict: true});
+  expect(badAgg.ok).toBe(false);
+  expect(badAgg.errors[0]).toContain("'AGG(*)' is not valid");
+  expect(badAgg.errors[0]).not.toContain('has no home dataset');
 });

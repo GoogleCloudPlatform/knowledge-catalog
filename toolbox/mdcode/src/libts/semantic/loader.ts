@@ -19,7 +19,7 @@ import {keyEntryIdentity, lowerAscii, NameKind, NameLookup, nameProblem, QuotedM
 import {DeclaredConcept, declaredConceptFields, declaredFieldNames, survivingEntities} from './resolve_inheritance';
 import {DEFAULT_PROFILE, excludedMetricReason, fieldsOnTables, importCommand, importHint, noTextFor, possibleDialects, profileSpecOf, sourcesDialect, TableDialects, tableDialects, targetKeysFor, transpileAdvice, TranspileOutcomes} from './resolve_profiles';
 import {columnsForSource, entitiesReached, entryQuotedMatch, withoutQualifier} from './sql_expr_utils';
-import {aggSourceCalls, EntityMetricsIndex, entityMetricsIndex, holdsNoSql, holdsOssieSqlError, ossieAggMetricRefs, validateOssieSql, withoutComments} from './sql_parser';
+import {aggSourceCalls, EntityMetricsIndex, entityMetricsIndex, holdsNoSql, holdsOssieSqlError, ossieAggMetricRefs, ossieInferenceColumns, validateOssieSql, withoutComments} from './sql_parser';
 import {doubleQuotedNames, hasDoubleQuotedColumn} from './transpile';
 import {documentValue, parseLeniently, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
 
@@ -2691,7 +2691,9 @@ export function inferMetricEntities(
     // A path of more than two parts reads as its first two (see sqlColumns),
     // so `orders.address.city` in a 0.3.0 `sql`, which push refuses there,
     // still infers `orders` and emits no reaches-no-entity warning at load.
-    const cols = columnsForSource(text, dialect, impliedDialect ?? undefined);
+    const cols = dialect === OSSIE_SQL ?
+        ossieInferenceColumns(text) :
+        columnsForSource(text, dialect, impliedDialect ?? undefined);
     if (cols === undefined) {
       unparsed ??= dialect;
     } else {

@@ -955,7 +955,9 @@ files and overview sidecars from the metadata. A model file it writes whole
 places each entity-scoped metric under its entity's `metrics:` list (with no
 `entity:` key) and states each model-level metric's entity as `entity:` (inside
 a `GOOGLE` `nonportable_extensions` block under vanilla `0.3.0.dev0`),
-declared or derived. See [Reference](reference.md#the-second-generation-types).
+declared or derived. It omits `entity:` when a model-level metric has no anchor
+and spans multiple entities. See
+[Reference](reference.md#the-second-generation-types).
 A model an older `kcmd` pushed with the first-generation types is left out with
 a warning.
 

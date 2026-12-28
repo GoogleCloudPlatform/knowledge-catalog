@@ -7,15 +7,16 @@ import {checkProfileFileName, ProfileFileError, profileModelMismatchError, profi
 import {keyText} from './block_data';
 import {checkCatalogAspects} from './deploy_knowledge_catalog';
 import {deploymentTargetError, targetProblem} from './deployment_target';
+import {emptyArgFilterMessage} from './expression_checks';
 import {ALLOWED_DIALECTS, isFieldBound, normalizeDataType, OSSIE_0_3_VERSION, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
-import {bareNameParts, bareNameSegments, blockDataError, ConstructPlacement, dialectLookupKey, dottedPartProblem, entitiesWord, entityWord, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, joinKeyLoadWarnings, keepsBlockProfiles, listed, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, parseSource, SemanticModelError, SOURCE_NAMES, TABLE_FORMS, tableSourceProblem, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
+import {bareNameParts, bareNameSegments, blockDataError, ConstructPlacement, dialectLookupKey, dottedPartProblem, entityWord, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, joinKeyLoadWarnings, keepsBlockProfiles, listed, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, parseSource, SemanticModelError, SOURCE_NAMES, TABLE_FORMS, tableSourceProblem, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
 import {isRegularOssieIdentifier, lowerAscii, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem, unquoteOssieIdentifier, upperAscii} from './names';
 import {SerializedFile} from './osi_converter';
 import {sentence} from './parameters';
 import {declaredProfiles, DialectLoad, filterReportedInlineNoTextWarnings, loadProfileFile, missingTextRecord, namedProfileErrors, plainCopy, ProfileFiles, profileTranspileTargets, readerMessage, readProfileSpecs, resolveKeyOrJoinField, sourcesDialect, transpilesSomething, TranspileOutcomes} from './resolve_profiles';
 import {dialectErrors, SourceDialects, sourcesToLookUp, tableFqnParts} from './source_dialect';
-import {columnsForSource, entitiesReached, entryQuotedMatch} from './sql_expr_utils';
-import {EntityMetricsIndex, entityMetricsIndex, loadSqlEngine, ossieMetricSql, validateOssieSql} from './sql_parser';
+import {columnsForSource} from './sql_expr_utils';
+import {EntityMetricsIndex, entityMetricsIndex, loadSqlEngine, OssieAggregateFilter, ossieMetricSql, validateOssieSql} from './sql_parser';
 import {hasDoubleQuotedColumn, spannerTranslation, transpileModel} from './transpile';
 import {localChecks, pruningLines, withProfileFiles, yamlChangedStatementErrors} from './validate';
 import {documentValue, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
@@ -1315,18 +1316,18 @@ function metricEntities(
 
 /**
  * Returns why an unanchored metric `mt` is rejected by push's
- * `validateExpressionReferences` (`'reaches no declared entity'` or
- * `'reaches multiple entities (...)'`), or `undefined` when anchored or valid.
- * When `translatesLater` is true, `--transpile` translates the model after
- * this check, and a metric whose `ANSI_SQL` text double-quotes a name is left
- * for the checks after translation. The reason calls an entity what a model of
- * `version` calls it.
+ * `validateExpressionReferences` (`'reaches no declared entity'` or the first
+ * aggregate `FILTER` whose arguments read no entity), or `undefined` when
+ * anchored or valid. When `translatesLater` is true, `--transpile` translates
+ * the model after this check, and a metric whose `ANSI_SQL` text double-quotes
+ * a name is left for the checks after translation. The reason calls an entity
+ * what a model of `version` calls it.
  */
 function unanchoredMetricProblem(
-    mt: Record<string, any>, entityNames: string[],
+    mt: Record<string, any>,
     impliedDialect: string|null|undefined, translatesLater: boolean,
     version: FormatVersion,
-    entityMetrics: EntityMetricsIndex): string|undefined {
+    entityMetrics: EntityMetricsIndex): string|OssieAggregateFilter|undefined {
   // 1. Skip metrics that already declare an `entity` anchor natively or inside
   // a `GOOGLE` extension block.
   if (mt.entity !== undefined ||
@@ -1387,39 +1388,28 @@ function unanchoredMetricProblem(
       return {
         cols: res?.columns,
         long: res?.long ?? [],
-        mode: entryQuotedMatch(version, s.dialect),
-        reached: res?.reached,
+        filterCalls: res?.filterCalls ?? [],
       };
     }
     return {
       cols: columnsForSource(s.text, s.dialect, impliedDialect),
       long: [] as string[],
-      mode: entryQuotedMatch(version, s.dialect),
-      reached: undefined as string[]|undefined,
+      filterCalls: [] as OssieAggregateFilter[],
     };
   });
-  if (hasInvalidAgg) return undefined;
+  // Leave invalid AGG calls and 3+-part paths for push checks to report directly.
+  if (hasInvalidAgg || parsed.some(p => p.long.length > 0)) return undefined;
   const allColumns = parsed.flatMap(p => p.cols ?? []);
 
   // 3. Flag the unanchored metric when its parsed expressions reference zero
-  // columns (for example, `COUNT(*)`) or span multiple declared entities. Skip
-  // the zero-column flag when 0.3.0 `sql` holds a 3+-part path or AGG call so
-  // push checks report those directly.
-  const reached: string[] = [];
-  for (const p of parsed) {
-    if (!p.cols) continue;
-    for (const e of p.reached ?? entitiesReached(p.cols, entityNames, p.mode)) {
-      if (!reached.includes(e)) reached.push(e);
-    }
-  }
+  // columns (for example, `COUNT(*)`) or use an aggregate `FILTER` whose
+  // arguments read no entity (for example, `COUNT(*) FILTER (WHERE ...)`).
   if (parsed.every(p => p.cols !== undefined) && allColumns.length === 0 &&
-      !hasAggCalls && !parsed.some(p => p.long.length > 0)) {
+      !hasAggCalls) {
     return `reaches no declared ${entityWord(version)}`;
   }
-  if (reached.length > 1) {
-    return `reaches multiple ${entitiesWord(version)} (${reached.join(', ')})`;
-  }
-  return undefined;
+  return parsed.flatMap(p => p.filterCalls)
+      .find(fc => fc.argEntities.length === 0);
 }
 
 /**
@@ -1670,7 +1660,8 @@ function repairDataset(ds: Record<string, any>, doc: ImportDocument): void {
  * Repairs a metric's datatype, SQL dialect list, and description, returning
  * `false` when the caller prunes it from `doc.metrics`: when no entry of its
  * expression is in a supported SQL dialect, and when it is unanchored and
- * reaches 0 or >1 entities. A vendor label names its dialect by the tables
+ * reaches no entity or uses an aggregate `FILTER` whose arguments read no
+ * entity. A vendor label names its dialect by the tables
  * that run the metric (see metricEntities), with the dialects `load` gives
  * them. `translatesLater` is as for `unanchoredMetricProblem`.
  */
@@ -1705,15 +1696,14 @@ function repairMetric(
 
 /**
  * Returns `false`, and reports the removal, when metric `mt` is unanchored and
- * its expression reaches 0 or >1 entities, so the caller prunes it from
- * `doc.metrics`. `translatesLater` is as for `unanchoredMetricProblem`.
+ * its expression reaches no entity or uses an aggregate `FILTER` whose
+ * arguments read no entity, so the caller prunes it from `doc.metrics`.
+ * `translatesLater` is as for `unanchoredMetricProblem`.
  */
 function keepsMetric(
     mt: Record<string, any>, doc: ImportDocument,
     translatesLater = false): boolean {
   const mtLabel = `metric '${mt.name}'`;
-  const entityNames = doc.datasets.map(ds => ds.name)
-                          .filter((n): n is string => typeof n === 'string');
   const version = messageFlavor(doc);
   const entityMetrics = entityMetricsIndex(
       doc.datasets
@@ -1726,9 +1716,8 @@ function keepsMetric(
                     typeof m.name === 'string'),
           })));
   const problem = unanchoredMetricProblem(
-      mt, entityNames, doc.impliedDialect, translatesLater, version,
-      entityMetrics);
-  if (problem) {
+      mt, doc.impliedDialect, translatesLater, version, entityMetrics);
+  if (typeof problem === 'string') {
     const vanilla = flavorOf(version) === 'ossie';
     const anchor = vanilla ?
         `'entity' in a ${GOOGLE_VENDOR} nonportable_extensions block on ` +
@@ -1742,6 +1731,33 @@ function keepsMetric(
             `${problem}; add the metric back ${how}.`,
         `${mtLabel}: its expression ${problem}; set ${anchor}, or scope ` +
             `its expression to one ${entityWord(version)}.`);
+    doc.modified = true;
+    return false;
+  }
+  if (problem) {
+    const extended = new Set<string>();
+    const abstract = new Set<string>();
+    const google = flavorOf(doc.inputVersion) === 'google';
+    for (const ds of doc.datasets) {
+      if (typeof ds.name !== 'string') continue;
+      if (google && ds.abstract === true) abstract.add(ds.name);
+      const blocks = parseGoogleBlocks(ds.nonportable_extensions);
+      for (const p of [
+        ...(Array.isArray(ds.extends) ? ds.extends : []),
+        ...blocks.flatMap(b => Array.isArray(b.extends) ? b.extends : []),
+      ]) {
+        if (typeof p === 'string') extended.add(p);
+      }
+    }
+    const leafEntities = new Set(
+        doc.datasets
+            .filter((ds): ds is Record<string, any>&{name: string} =>
+                typeof ds.name === 'string' && !abstract.has(ds.name) &&
+                !extended.has(ds.name))
+            .map(ds => ds.name));
+    const msg = emptyArgFilterMessage(problem, entityWord(version), leafEntities);
+    doc.repair(
+        `${mtLabel}: removed unanchored metric; ${msg}`, `${mtLabel}: ${msg}`);
     doc.modified = true;
     return false;
   }
