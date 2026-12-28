@@ -1,0 +1,69 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: Neo4j.
+#
+# A recipe tells the extractor how to reach Neo4j and what to extract.
+#
+# To use this template:
+#   1. Copy this file to recipe.yaml and review every value marked CHANGE.
+#   2. Set the environment variables NEO4J_HOST (host name or address of the
+#      Neo4j server), NEO4J_USER, and NEO4J_PASSWORD. Never write a password
+#      into this file. If any variable named here is not set, the connector
+#      stops before it connects.
+#   3. Dry run (writes the import file locally without changing Google Cloud):
+#        kc-connector run --recipe recipe.yaml \
+#          --entry-group projects/PROJECT/locations/LOCATION/entryGroups/ENTRY_GROUP
+#   4. Upload and start the import job by adding --bucket gs://BUCKET.
+#
+# Prerequisites: the Neo4j server must have the APOC plugin installed and
+# `apoc.meta.schema` enabled. The extractor connects to the configured user's
+# default database only and has no allow or deny filter settings.
+#
+# Do not add a sink, a transformers block, a reporting block, or an API-server
+# block, and do not switch flags.set_system_metadata off: the connector handles
+# the extractor's output itself and refuses a recipe with any of these. See the
+# Extractor section of the README for details.
+
+source:
+  type: neo4j
+  config:
+    # ---- Connection --------------------------------------------------------
+    # CHANGE the port if the server does not listen on 7687, or use bolt+s://
+    # for direct TLS connections to a single server. For local testing against
+    # an unencrypted server (for example over an SSH tunnel), replace neo4j+s://
+    # with neo4j:// or bolt:// (or neo4j+ssc:// / bolt+ssc:// for a self-signed
+    # certificate).
+    uri: "neo4j+s://${NEO4J_HOST}:7687"
+    # Never write credentials into this file.
+    username: "${NEO4J_USER}"
+    password: "${NEO4J_PASSWORD}"
+
+    # ---- Identity in Knowledge Catalog -------------------------------------
+    # CHANGE. Required. A name of your choice for this Neo4j database. Do not
+    # use a host name: choose a name that stays the same when hosts change. It
+    # is part of every entry ID (instance/graph-prod/...), so do not change it
+    # after the first import. It must match ^[a-z0-9][a-z0-9_-]{0,62}$
+    platform_instance: graph-prod
+    # Used only in the extractor's own identifiers. It is not recorded in
+    # Knowledge Catalog.
+    env: PROD
+
+    stateful_ingestion:
+      # Must stay false. The import job of Knowledge Catalog handles
+      # deletions.
+      enabled: false
+
+# CHANGE if you like. A label that appears only in the extractor's output.
+pipeline_name: kc-neo4j-graph-prod
