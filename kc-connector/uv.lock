@@ -105,6 +105,10 @@ db2 = [
     { name = "sqlglot", extra = ["c"] },
     { name = "sqlparse" },
 ]
+dynamodb = [
+    { name = "boto3" },
+    { name = "botocore" },
+]
 flink = [
     { name = "requests" },
     { name = "tenacity" },
@@ -2576,6 +2580,9 @@ delta-lake = [
 dlt = [
     { name = "acryl-datahub" },
 ]
+dynamodb = [
+    { name = "acryl-datahub", extra = ["dynamodb"] },
+]
 flink = [
     { name = "acryl-datahub", extra = ["flink"] },
 ]
@@ -2700,6 +2707,7 @@ requires-dist = [
     { name = "acryl-datahub", extras = ["cockroachdb"], marker = "extra == 'cockroachdb'", specifier = "==1.7.0.17" },
     { name = "acryl-datahub", extras = ["cube"], marker = "extra == 'cube'", specifier = "==1.7.0.17" },
     { name = "acryl-datahub", extras = ["db2"], marker = "extra == 'db2'", specifier = "==1.7.0.17" },
+    { name = "acryl-datahub", extras = ["dynamodb"], marker = "extra == 'dynamodb'", specifier = "==1.7.0.17" },
     { name = "acryl-datahub", extras = ["flink"], marker = "extra == 'flink'", specifier = "==1.7.0.17" },
     { name = "acryl-datahub", extras = ["glue"], marker = "extra == 'glue'", specifier = "==1.7.0.17" },
     { name = "acryl-datahub", extras = ["grafana"], marker = "extra == 'grafana'", specifier = "==1.7.0.17" },
@@ -2788,7 +2796,7 @@ requires-dist = [
     { name = "wcmatch", marker = "extra == 'redshift'", specifier = ">=11.2,<14.0.0" },
     { name = "wcmatch", marker = "extra == 's3'", specifier = ">=11.2,<14.0.0" },
 ]
-provides-extras = ["abs", "aerospike", "cassandra", "cockroachdb", "cube", "db2", "delta-lake", "dlt", "flink", "glue", "grafana", "hex", "hive", "hive-metastore", "iceberg", "informatica", "informix", "kafka", "kinesis", "mariadb", "metabase", "mongodb", "neo4j", "nifi", "pulsar", "redshift", "s3", "superset", "tableau", "teradata", "tidb", "timescaledb", "vertica"]
+provides-extras = ["abs", "aerospike", "cassandra", "cockroachdb", "cube", "db2", "delta-lake", "dlt", "dynamodb", "flink", "glue", "grafana", "hex", "hive", "hive-metastore", "iceberg", "informatica", "informix", "kafka", "kinesis", "mariadb", "metabase", "mongodb", "neo4j", "nifi", "pulsar", "redshift", "s3", "superset", "tableau", "teradata", "tidb", "timescaledb", "vertica"]
 
 [[package]]
 name = "linear-tsv"

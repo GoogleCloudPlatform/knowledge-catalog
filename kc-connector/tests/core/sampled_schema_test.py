@@ -18,6 +18,7 @@ The rules here are not those of a real source: the tests of each profile cover
 its own rules.
 """
 
+import types
 import unittest
 
 from kc_connector.core import model
@@ -661,6 +662,206 @@ class BuildTest(unittest.TestCase):
     self.assertEqual(seen, depth)
     # Nested `key` must not inherit top-level REQUIRED mode.
     self.assertEqual((node.name, node.mode), ("key", "NULLABLE"))
+
+  def test_repeated_type_frozenset_and_validation(self):
+    rules = sampled_schema.Rules(
+        metadata_types={"list": "OTHER", "str_set": "STRING", "text": "STRING"},
+        repeated_type=frozenset({"list", "str_set"}),
+        parent_types=frozenset({"group"}),
+    )
+    schema = sampled_schema.build(
+        [
+            _field("items", "list"),
+            _field("tags", "str_set"),
+            _field("title", "text"),
+        ],
+        rules,
+    )
+    self.assertEqual(
+        [(f.name, f.metadata_type, f.mode) for f in schema.fields],
+        [
+            ("items", "OTHER", "REPEATED"),
+            ("tags", "STRING", "REPEATED"),
+            ("title", "STRING", "NULLABLE"),
+        ],
+    )
+
+    no_repeated_rules = sampled_schema.Rules(
+        metadata_types={"list": "OTHER"},
+        repeated_type=frozenset(),
+        parent_types=frozenset(),
+    )
+    no_repeated = sampled_schema.build(
+        [_field("items", "list")], no_repeated_rules
+    )
+    self.assertEqual(no_repeated.fields[0].mode, "NULLABLE")
+
+    for bad in (
+        "",
+        frozenset({""}),
+        frozenset({"list", ""}),
+        ["list"],
+        ("list",),
+        {"list"},
+        None,
+        frozenset({1}),
+    ):
+      with self.subTest(bad=bad):
+        with self.assertRaisesRegex(ValueError, "repeated type"):
+          sampled_schema.Rules(
+              metadata_types={},
+              repeated_type=bad,
+              parent_types=frozenset(),
+          )
+
+  def test_keep_first_duplicate_keeps_first_listing_and_parent_nesting(self):
+    rules = sampled_schema.Rules(
+        metadata_types={"text": "STRING", "count": "NUMBER", "group": "STRUCT"},
+        repeated_type="many",
+        parent_types=frozenset({"group"}),
+        keep_first_duplicate=True,
+    )
+    schema = sampled_schema.build(
+        [
+            _field("a.b", "text", nullable=False),
+            _field("first_sib", "count"),
+            _field("a", "group"),
+            _field("a.b", "count", nullable=True),
+            _field("first_sib", "text"),
+            _field("p", "text"),
+            _field("p", "group"),
+            _field("p.child", "count"),
+            _field("q", "group"),
+            _field("q", "text"),
+            _field("q.child", "count"),
+        ],
+        rules,
+    )
+    # Sibling order keeps the first listing's position.
+    self.assertEqual(
+        [f.name for f in schema.fields], ["first_sib", "a", "p", "q"]
+    )
+    by_name = {f.name: f for f in schema.fields}
+    self.assertEqual(schema.omitted_paths, ())
+    self.assertEqual(by_name["first_sib"].data_type, "count")
+    # `a.b` kept the first listing (`text`), nested under `Map` `a`.
+    (b_child,) = by_name["a"].fields
+    self.assertEqual(
+        (b_child.name, b_child.data_type, b_child.metadata_type),
+        ("b", "text", "STRING"),
+    )
+    # `p` kept the first listing's data_type (`text`) while nesting `child`.
+    self.assertEqual(
+        (by_name["p"].data_type, by_name["p"].metadata_type),
+        ("text", "STRUCT"),
+    )
+    self.assertEqual([c.name for c in by_name["p"].fields], ["child"])
+    # `q` listed as parent first keeps `group` and nests `child`.
+    self.assertEqual(
+        (by_name["q"].data_type, by_name["q"].metadata_type),
+        ("group", "STRUCT"),
+    )
+    self.assertEqual([c.name for c in by_name["q"].fields], ["child"])
+
+  def test_keep_first_duplicate_handles_invalid_and_empty_duplicates(self):
+    rules = sampled_schema.Rules(
+        metadata_types={"text": "STRING", "group": "STRUCT"},
+        repeated_type="many",
+        parent_types=frozenset({"group"}),
+        keep_first_duplicate=True,
+    )
+    schema = sampled_schema.build(
+        [
+            _field("", "text"),
+            _field("", "text"),
+            _field("@bad", "text"),
+            _field("@bad", "text"),
+            _field("m", "group"),
+            _field("m.", "text"),
+            _field("m.", "group"),
+            _field("m..b", "text"),
+            _field("ok", "text"),
+        ],
+        rules,
+    )
+    self.assertEqual([f.name for f in schema.fields], ["m", "ok"])
+    self.assertEqual(schema.fields[0].fields, ())
+    self.assertEqual(schema.omitted_paths, ("", "@bad", "m.", "m..b"))
+
+  def test_per_table_required_fields_and_primary_key(self):
+    schema = sampled_schema.build(
+        [
+            _field("key", "text", nullable=False),
+            _field("pk", "text", nullable=False),
+            _field("sk", "count", nullable=False),
+            _field("nullable_key", "text", nullable=True),
+            _field("nested", "group"),
+            _field("nested.pk", "text", nullable=False),
+        ],
+        _RULES,
+        required_fields=("pk", "sk", "nullable_key"),
+        primary_key=("pk", "sk"),
+    )
+    self.assertEqual(schema.primary_key, ("pk", "sk"))
+    by_name = {f.name: f for f in schema.fields}
+    # Both `rules.required_field` ("key") and per-table `required_fields` apply.
+    self.assertEqual(by_name["key"].mode, "REQUIRED")
+    self.assertEqual(by_name["pk"].mode, "REQUIRED")
+    self.assertEqual(by_name["sk"].mode, "REQUIRED")
+    self.assertEqual(by_name["nullable_key"].mode, "NULLABLE")
+    self.assertEqual(by_name["nested"].fields[0].mode, "NULLABLE")
+
+    # Dropping any primary_key column drops schema.primary_key entirely.
+    omitted_pk = sampled_schema.build(
+        [
+            _field("bad@pk", "text", nullable=False),
+            _field("sk", "count", nullable=False),
+        ],
+        _RULES_WITHOUT_REQUIRED_FIELD,
+        required_fields=("bad@pk", "sk"),
+        primary_key=("bad@pk", "sk"),
+    )
+    self.assertEqual(omitted_pk.primary_key, ())
+    self.assertEqual(omitted_pk.omitted_paths, ("bad@pk",))
+    self.assertEqual(omitted_pk.fields[0].mode, "REQUIRED")
+
+    with self.assertRaisesRegex(ValueError, "required_fields"):
+      sampled_schema.build([], _RULES, required_fields="pk")
+    with self.assertRaisesRegex(ValueError, "primary_key"):
+      sampled_schema.build([], _RULES, primary_key="pk")
+    with self.assertRaisesRegex(ValueError, "duplicate"):
+      sampled_schema.build(
+          [_field("pk", "text", nullable=False)],
+          _RULES,
+          primary_key=("pk", "pk"),
+      )
+
+  def test_build_accepts_non_dict_mapping_fields_and_type_wrappers(self):
+    readonly_field = types.MappingProxyType({
+        "fieldPath": "id",
+        "nullable": False,
+        "nativeDataType": "text",
+        "type": types.MappingProxyType({
+            "type": types.MappingProxyType(
+                {"com.linkedin.schema.StringType": types.MappingProxyType({})}
+            )
+        }),
+    })
+    schema = sampled_schema.build(
+        [readonly_field],
+        _RULES_WITHOUT_REQUIRED_FIELD,
+        required_fields=("id",),
+        primary_key=("id",),
+    )
+    self.assertEqual(schema.primary_key, ("id",))
+    self.assertEqual(
+        (
+            schema.fields[0].name,
+            schema.fields[0].metadata_type,
+            schema.fields[0].mode,
+        ),
+        ("id", "STRING", "REQUIRED"),
+    )
 
 
 if __name__ == "__main__":
