@@ -34,6 +34,7 @@ from kc_connector.profiles import delta_lake
 from kc_connector.profiles import dlt
 from kc_connector.profiles import dynamodb
 from kc_connector.profiles import elasticsearch
+from kc_connector.profiles import fivetran
 from kc_connector.profiles import flink
 from kc_connector.profiles import glue
 from kc_connector.profiles import grafana
@@ -71,6 +72,7 @@ _PROFILES: tuple[model.Profile, ...] = (
     dlt.DltProfile(),
     dynamodb.DynamoDbProfile(),
     elasticsearch.ElasticsearchProfile(),
+    fivetran.FivetranProfile(),
     flink.FlinkProfile(),
     glue.GlueProfile(),
     grafana.GrafanaProfile(),

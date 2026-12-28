@@ -30,6 +30,7 @@ To change the connector or to add a source, see
 | `dlt` | [dlt](docs/dlt.md) |
 | `dynamodb` | [Amazon DynamoDB](docs/dynamodb.md) |
 | `elasticsearch` | [Elasticsearch](docs/elasticsearch.md) |
+| `fivetran` | [Fivetran](docs/fivetran.md) |
 | `flink` | [Apache Flink](docs/flink.md) |
 | `glue` | [AWS Glue Data Catalog](docs/glue.md) |
 | `grafana` | [Grafana](docs/grafana.md) |
