@@ -56,11 +56,18 @@ _EXTRAS_WITHOUT_DATAHUB_EXTRA = frozenset({"dlt"})
 _EXTRAS_WITH_EXPLICIT_DEPS = frozenset({
     "abs",
     "delta-lake",
+    "fivetran",
     "hive-metastore",
     "redshift",
     "s3",
 })
-_EXTRAS_WITH_PATCHED_WCMATCH = frozenset({"abs", "delta-lake", "redshift", "s3"})
+_EXTRAS_WITH_PATCHED_WCMATCH = frozenset({
+    "abs",
+    "delta-lake",
+    "fivetran",
+    "redshift",
+    "s3",
+})
 _EXTRAS_WITH_PATCHED_UJSON = frozenset({"abs", "delta-lake", "s3"})
 
 
@@ -96,6 +103,14 @@ class PackagingTest(unittest.TestCase):
             self.assertTrue(
                 any(r.startswith("wcmatch>=11.2") for r in reqs),
                 f"Expected patched wcmatch>=11.2 in {reqs!r}",
+            )
+          if source_type == "fivetran":
+            self.assertTrue(
+                any(
+                    r.startswith("snowflake-connector-python>=4.8.1")
+                    for r in reqs
+                ),
+                f"Expected patched snowflake-connector-python>=4.8.1 in {reqs!r}",
             )
           if source_type == "redshift":
             self.assertTrue(
