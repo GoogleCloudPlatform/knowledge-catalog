@@ -24,9 +24,8 @@
 // This is the only place kcmd looks up a source's dialect. A command looks
 // every such source up once, before it loads the model, and passes the
 // dialects to the load (LoadOptions.sourceDialects). Push, kcmd profiles and
-// the runtime commands look up no source of a model file whose version is a
-// string this kcmd does not support, nor of that file's profile files (see
-// labeledFiles).
+// the runtime commands look up no source of a model file whose version this
+// kcmd does not support, nor of that file's profile files (see labeledFiles).
 
 import * as yaml from 'yaml';
 

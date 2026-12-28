@@ -492,6 +492,7 @@ export function scenarios(
 // The two-phase push's messages, without the `Error: ` prefix.
 export const at = (d: string) => `[commerce] deployment '${d}'`;
 export const msg = {
+  CHECKING: 'Checking sources in Knowledge Catalog...',
   VALIDATED: 'Validation complete; no changes applied.',
   // The refusal of each flag push no longer takes, by the flag as typed.
   // The refusal of `--profile <profile>`, which names the profile given.

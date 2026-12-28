@@ -458,7 +458,7 @@ becomes one part of that graph:
 |---|---|---|
 | Model | `PROPERTY GRAPH` | named by the deployment-target URI |
 | Entity | `NODE TABLE` | backed by the entity's `source` table, keyed by its primary key. The node table lists the entity's bound fields and its measures, and one with neither is written with `NO PROPERTIES`. A measure over a field that reads another column also adds that column as a property, and a measure over other SQL adds a property named `<metric>_input`. A column whose name another property in the graph already has goes through a `<metric>_input` property too. |
-| Relationship | `EDGE TABLE` | connects the two entities' node tables (`from` backs `ManyToOne` and `OneToOne`, `to` backs `OneToMany`; self-relationships and opposite-direction relationships are supported); a relationship declares no fields of its own, so it is written with `NO PROPERTIES` and exposes none of its table's columns |
+| Relationship | `EDGE TABLE` | connects the two entities' node tables (`from` backs `ManyToOne` and `OneToOne`, `to` backs `OneToMany`; self-relationships and opposite-direction relationships are supported; see below for the `GRAPH_EXPAND` cycle caveat on self-relationships); a relationship declares no fields of its own, so it is written with `NO PROPERTIES` and exposes none of its table's columns |
 | Metric (model-level or entity-scoped) | `MEASURE` on a node table | must resolve to a single concrete leaf entity and read every field inside `SUM`, `AVG`, `COUNT`, `MIN` or `MAX`, each over one operand; BigQuery's built-in scalar SQL may combine them, as in `SUM(orders.amount) / COUNT(orders.order_id)`, but a user-defined function may not, and one inside an aggregate must be written with its project (otherwise the push is rejected; see [Validation](#validation)) |
 | Entity `extends` | extra `LABEL` clauses on the subclass node table | the subclass also matches its supertypes; the supertypes' fields flatten down; a supertype forms no node table of its own (see [Class hierarchies](#class-hierarchies-extends--labels)) |
 | Action | *nothing* | an action reaches Knowledge Catalog only (see below); the BigQuery push deploys none and warns once |
@@ -470,6 +470,12 @@ the graph without one, and then `GRAPH_EXPAND` and
 properties. Only `GRAPH_EXPAND` reads measures, so none of the graph's measures
 can be read. Push warns when a graph has more than one node table and no edge
 table, and still deploys it.
+
+A graph with a self-relationship creates cleanly and answers GQL queries, but
+`GRAPH_EXPAND` and `BQ.SHOW_GRAPH_EXPAND_SCHEMA` can fail with a cycle error.
+Because only `GRAPH_EXPAND` reads measures, measures in the graph may not be
+readable. Push warns when a graph has both a self-relationship and a measure,
+and still deploys it.
 
 `push` reads the target dataset's location (`bigquery.datasets.get`) so the
 statement runs in the right region; without that permission it falls back to
@@ -1181,7 +1187,9 @@ opens. A `[` or `{` closed by the wrong kind of bracket keeps YAML's position.
   an uncovered referenced side warns when the referenced entity declares a key.
   For `OneToOne`, an uncovered `from_columns` warns whenever `from` declares a
   key, on both graph-deployed and off-graph bindings. Self-relationships and
-  opposite-direction relationships are supported. *(static)*
+  opposite-direction relationships are supported; on BigQuery, push warns when a
+  graph has both a self-relationship and a measure because `GRAPH_EXPAND` can
+  fail with a cycle error. *(static)*
 * **Every action is well-formed.** Each action parameter must settle on one
   scalar datatype: projected from a field it names with `concept` and `field`,
   or stated as its own `type`. Naming an entity as a `type`, or restating a
@@ -1336,7 +1344,8 @@ opens. A `[` or `{` closed by the wrong kind of bracket keeps YAML's position.
   node column it references. Push also reads the database's
   `INFORMATION_SCHEMA`. It refuses a graph whose name matches a table, view,
   index, sequence, change stream, schema, role, constraint or model of the
-  database, ignoring case. It refuses a node or edge table whose key columns
+  database, ignoring case, or an existing property graph whose name differs
+  only in letter case. It refuses a node or edge table whose key columns
   hold neither the table's primary key nor the columns of a unique index. Push
   does not check the key of a view. Spanner accepts a view's key only when it
   is the primary key of the one table the view reads, or the view's `GROUP BY`

@@ -341,7 +341,7 @@ export const DATA_TYPES = [
 
 export type DataType = typeof DATA_TYPES[number];
 
-const CANONICAL_DATA_TYPES = DATA_TYPES.filter(
+export const CANONICAL_DATA_TYPES = DATA_TYPES.filter(
     (t): t is Exclude<DataType, 'Opaque'> => t !== 'Opaque');
 
 /**

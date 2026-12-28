@@ -21,7 +21,7 @@ import {deploySpanner} from './deploy_spanner';
 import {alloyDbTargets, graphDeploymentProfiles, isGraphEngine, ResolvedDeployment, resolveModelDeployments, SpannerGraphTarget, spannerGraphTargets, tablesOutsideTarget} from './deployment_target';
 import {expressionProblems, ifResolvable, inlineDialectProblems, placementProblems, resolvableFieldNames} from './expression_checks';
 import {GraphElement, resolveKeyFieldColumn} from './graph_ddl';
-import {Action, ActionParameter, allMetrics, checkedJoinSides, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionDialectFor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, hasUsableKey, isFieldBound, matchesKey, Metric, ProfileSpec, referencedSide, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
+import {Action, ActionParameter, allMetrics, CANONICAL_DATA_TYPES, checkedJoinSides, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionDialectFor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, hasUsableKey, isFieldBound, matchesKey, Metric, ProfileSpec, referencedSide, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
 import {article, databaseOf, dialectLookupKey, entitiesWord, entityWord, flavorOf, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, uncoveredJoinMessage, undefinedEndpointProblem, writtenSource} from './loader';
 import {declaredName, lowerAscii, MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem} from './names';
 import {bindScalar, followedBy, storeCodeFor, storeMessage} from './parameters';
@@ -1786,8 +1786,8 @@ function parameterTypeErrors(
               // at the action instead of at the field that is missing one.
               `${where} has parameter '${param.name}' projected from field '${
                   param.concept}.${param.field}', which declares no ` +
-                  `datatype. Give that field a scalar 'type' (${
-                      DATA_TYPES.join('/')}) and the parameter takes it.` :
+                  `datatype. Give that field a scalar 'datatype' (${
+                      CANONICAL_DATA_TYPES.join('/')}) and the parameter takes it.` :
               `${where} has parameter '${param.name}' with no type. A ` +
                   `parameter states a scalar 'type' (${
                       DATA_TYPES.join('/')}), or projects one from a field ` +
@@ -2926,12 +2926,14 @@ function probeableRef(dataSource: string|undefined): string|null {
 }
 
 
-// The schema objects of a Spanner database's default schema, other than
-// property graphs, and the database's roles, whose name matches @graph
-// ignoring case: each row gives the kind of object and its name. A graph
-// cannot share a name with any of them. The constraints Spanner names for a
-// primary key or a NOT NULL column are left out, since a graph can take their
-// names.
+// The schema objects of a Spanner database's default schema, including any
+// existing property graph whose name differs only in letter case, and the
+// database's roles, whose name matches @graph ignoring case: each row gives
+// the kind of object and its name. A graph cannot share a name with any of
+// them. An exact-case match on an existing property graph is allowed because
+// push replaces it with CREATE OR REPLACE PROPERTY GRAPH. The constraints
+// Spanner names for a primary key or a NOT NULL column are left out, since a
+// graph can take their names.
 const SPANNER_NAMES_SQL = `SELECT kind, name FROM (
   SELECT IF(TABLE_TYPE = 'VIEW', 'view', 'table') AS kind, TABLE_NAME AS name
     FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = ''
@@ -2950,6 +2952,9 @@ const SPANNER_NAMES_SQL = `SELECT kind, name FROM (
       AND NOT STARTS_WITH(CONSTRAINT_NAME, 'CK_IS_NOT_NULL_')
   UNION ALL SELECT 'model', MODEL_NAME FROM INFORMATION_SCHEMA.MODELS
     WHERE MODEL_SCHEMA = ''
+  UNION ALL SELECT 'property graph', PROPERTY_GRAPH_NAME
+    FROM INFORMATION_SCHEMA.PROPERTY_GRAPHS
+    WHERE PROPERTY_GRAPH_SCHEMA = '' AND PROPERTY_GRAPH_NAME != @graph
 ) WHERE LOWER(name) = LOWER(@graph)`;
 
 // The key columns of each primary key and unique index on the tables whose
@@ -3021,10 +3026,16 @@ export async function validateSpannerGraph(
     if (named.status !== 200) return [failed('read the schema of', named)];
     for (const [kind, found] of named.result?.rows ?? []) {
       errors.push(
-          `${at}: Spanner database ${name} already has ${
-              kind === 'index' ? 'an' : 'a'} ${kind} named '${found}', and ` +
-          `a graph cannot share its name with another object of its ` +
-          `database, compared ignoring case; rename the graph in the target.`);
+          kind === 'property graph' ?
+              `${at}: Spanner database ${name} already has a property graph ` +
+                  `named '${found}'. Spanner cannot replace a property graph ` +
+                  `under a different letter case; use '${found}' to replace ` +
+                  `it, or rename the graph in the target.` :
+              `${at}: Spanner database ${name} already has ${
+                  kind === 'index' ? 'an' : 'a'} ${kind} named '${found}', ` +
+                  `and a graph cannot share its name with another object of ` +
+                  `its database, compared ignoring case; rename the graph ` +
+                  `in the target.`);
     }
 
     // The table each element reads as written, its name, and its schema and

@@ -9,7 +9,7 @@ import {checkCatalogAspects} from './deploy_knowledge_catalog';
 import {deploymentTargetError, targetProblem} from './deployment_target';
 import {emptyArgFilterMessage} from './expression_checks';
 import {ALLOWED_DIALECTS, isFieldBound, normalizeDataType, OSSIE_0_3_VERSION, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
-import {bareNameParts, bareNameSegments, blockDataError, ConstructPlacement, dialectLookupKey, dottedPartProblem, entityWord, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, joinKeyLoadWarnings, keepsBlockProfiles, listed, loadModels, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, parseSource, SemanticModelError, SOURCE_NAMES, TABLE_FORMS, tableSourceProblem, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
+import {bareNameParts, bareNameSegments, blockDataError, ConstructPlacement, dialectLookupKey, dottedPartProblem, entityWord, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, joinKeyLoadWarnings, keepsBlockProfiles, listed, loadModels, looksLikeResourceOrEntry, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, parseSource, SemanticModelError, SOURCE_NAMES, systemEntrySourceProblem, TABLE_FORMS, tableSourceProblem, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
 import {isRegularOssieIdentifier, lowerAscii, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem, unquoteOssieIdentifier, upperAscii} from './names';
 import {SerializedFile} from './osi_converter';
 import {sentence} from './parameters';
@@ -258,7 +258,7 @@ function prefixKinds(prefix?: ParsedSourcePrefix):
 // when none ran, completes the name, or else why the table cannot be named.
 function sourceWarning(
     ctx: string, source: string, prefix?: ParsedSourcePrefix): string {
-  const problem = oldSourceForm(source);
+  const problem = oldSourceForm(source) ?? systemEntrySourceProblem(source);
   if (problem !== undefined) {
     return `${ctx}: source '${source}' is ${problem}. 'kcmd push' rejects ` +
         `the file until it is repointed.`;
@@ -275,10 +275,11 @@ function sourceWarning(
   const segments = bareNameSegments(source, true);
   const spaced = segments.slice(0, -1).some(s => /\s/.test(s)) ||
       /[^\S ]|\s$/.test(segments.at(-1) ?? '');
-  const cannot = !bare || rerun ? undefined :
-      spaced                   ? NO_SPACE :
-      quoted                   ? NO_QUOTE :
-                                 undefined;
+  const cannot = hasUnquotedWhitespace(source) ? NO_SPACE :
+      !bare || rerun                           ? undefined :
+      spaced                                   ? NO_SPACE :
+      quoted                                   ? NO_QUOTE :
+                                                 undefined;
   // Dotted-part diagnostics name a service, so run them only when prefix names one.
   const dotted = !prefix || !bare || rerun || cannot ?
       undefined :
@@ -1519,8 +1520,10 @@ function repairDataset(ds: Record<string, any>, doc: ImportDocument): void {
   const reported = doc.warnings.length;
   if (typeof ds.source === 'string') {
     const trimmed = ds.source.trim();
+    const isQuery =
+        hasUnquotedWhitespace(trimmed) && !looksLikeResourceOrEntry(trimmed);
     // Push rejects whitespace around a source. A query is reported below.
-    if (trimmed !== ds.source && !hasUnquotedWhitespace(trimmed)) {
+    if (trimmed !== ds.source && !isQuery) {
       doc.repair(
           `${dsLabel}: removed the whitespace around source '${trimmed}'.`,
           `${dsLabel}: remove the whitespace around source '${trimmed}'.`);
@@ -1543,7 +1546,7 @@ function repairDataset(ds: Record<string, any>, doc: ImportDocument): void {
     const spannerDot = exact && 'spannerDot' in exact ? exact.spannerDot :
         fold && 'spannerDot' in fold                  ? fold.spannerDot :
                                                         undefined;
-    if (hasUnquotedWhitespace(trimmed)) {
+    if (isQuery) {
       if (flavorOf(doc.targetVersion) === 'ossie') {
         // A strict import with '--flavor google' rejects the source too.
         const google = doc.strict ? '' :

@@ -3,7 +3,7 @@
 
 import {describe, expect, test} from 'bun:test';
 
-import {Action, Entity, Field, Metric, ProfileSpec, SemanticModel, SqlDialect} from '../../../src/libts/semantic/ir';
+import {Action, CANONICAL_DATA_TYPES, Entity, Field, Metric, ProfileSpec, SemanticModel, SqlDialect} from '../../../src/libts/semantic/ir';
 import {listed, LoadedModel, LoadOptions, loadModels} from '../../../src/libts/semantic/loader';
 import {applyProfile, applyProfileFile, pruneUnavailable} from '../../../src/libts/semantic/resolve_profiles';
 import {bindingJoinKeyWarnings, DeploymentPlan, inlineBindingWarnings, pruningLines, validateBigQueryActionStatements, validateBigQueryDataSources, validateDeployments, validateExpressionReferences, validateInheritance, validateInheritedColumns, validateInlineDialects, validatePushRequirements, validateSpannerActionStatements} from '../../../src/libts/semantic/validate';
@@ -246,6 +246,30 @@ describe('action parameters', () => {
     dataSource: 'p.d.orders',
     keys: ['id'],
     fields: [{name: 'id', type: 'Integer', expression: 'id'}],
+  });
+
+  test('a projected parameter on an untyped field asks for a non-Opaque scalar datatype', () => {
+    const untyped: Entity = {
+      name: 'Order',
+      dataSource: 'p.d.orders',
+      keys: ['id'],
+      fields: [{name: 'id', expression: 'id'}],
+    };
+    const m = model(
+        {
+          entities: [untyped],
+          actions: [{
+            name: 'Close',
+            parameters: [{name: 'order_id', concept: 'Order', field: 'id'}],
+          }],
+        },
+        [BQ_TARGET]);
+    const errs = validatePushRequirements([loaded(m)]);
+    expect(errs).toHaveLength(1);
+    expect(errs[0]).toContain(
+        `Give that field a scalar 'datatype' (${CANONICAL_DATA_TYPES.join('/')})`);
+    expect(errs[0]).not.toContain("scalar 'type'");
+    expect(errs[0]).not.toContain('Opaque');
   });
 
   test('an entity named as a `type` is told to project a field instead', () => {

@@ -416,7 +416,7 @@
     }
   ],
   "warnings": [
-    "model 'sales': 1 action(s) published as semantic-action entries (Knowledge Catalog is the only system an action reaches).",
-    "model 'sales': 5 constraint(s) published as semantic-constraint entries (Knowledge Catalog is the only system a constraint reaches)."
+    "model 'sales': push publishes 1 action(s) as semantic-action entries (Knowledge Catalog is the only system an action reaches).",
+    "model 'sales': push publishes 5 constraint(s) as semantic-constraint entries (Knowledge Catalog is the only system a constraint reaches)."
   ]
 }

@@ -1738,7 +1738,25 @@ describe('sources', () => {
     [
       'system entry name',
       'projects/acme/locations/us/entryGroups/@bigquery/entries/orders', {},
-      `is not a valid GCP resource name; ${PUSH}`
+      "is a Knowledge Catalog entry name in the system entry group '@bigquery'; " +
+          "write the table's resource name instead, such as " +
+          `'bigquery.googleapis.com/projects/<p>/datasets/<d>/tables/<t>'. ${PUSH}`,
+    ],
+    [
+      'system entry name with table resource id',
+      `projects/acme/locations/us/entryGroups/@bigquery/entries/${BQ_TABLE}`, {},
+      "is a Knowledge Catalog entry name in the system entry group '@bigquery'; " +
+          `write the table's resource name instead: '${BQ_TABLE}'. ${PUSH}`,
+    ],
+    [
+      'GCP resource name with space outside table name',
+      'bigquery.googleapis.com/projects/acme/datasets/my sales/tables/orders', {},
+      `is not a valid GCP resource name, and a source can hold a space in the table's own name, but not at its end. ${PUSH}`,
+    ],
+    [
+      'third-party entry name with space in group',
+      'projects/acme/locations/us/entryGroups/my group/entries/orders', {},
+      `is not a valid GCP resource name, and a source can hold a space in the table's own name, but not at its end. ${PUSH} ${ADVICE}`,
     ],
     ['bare name with a doubled quote', `'"a""b"'`, {sourcePrefix: BQ_PREFIX}, `${NO_QUOTE} ${PUSH} ${ADVICE}`],
     ['bare name with an unclosed quote', `'sales."orders'`, {sourcePrefix: BQ_PREFIX}, `${NO_QUOTE} ${PUSH} ${ADVICE}`],
@@ -1932,6 +1950,67 @@ describe('sources', () => {
                     ossieDoc({source: query}), {flavor: 'ossie', strict: true}))
                    .errors)
             .toEqual([`${rejected}.`]);
+      });
+
+  test(
+      'reports whitespace in resource and entry names and exact resource names for system entries under first-party and third-party import',
+      async () => {
+        const spacedBq =
+            'bigquery.googleapis.com/projects/p1/datasets/d 1/tables/orders';
+        const spacedEntry =
+            'projects/p1/locations/us/entryGroups/my group/entries/orders';
+        const spacedPartial = 'projects/p 1/datasets/d1';
+        const spacedSnowflake = 'snowflake:acme.retail.my schema.orders';
+        const systemEntry =
+            'projects/p1/locations/us/entryGroups/@bigquery/entries/' +
+            'bigquery.googleapis.com/projects/p1/datasets/d1/tables/orders';
+        const NO_SPACE =
+            "a source can hold a space in the table's own name, but not at its end";
+
+        for (const source of [
+          spacedBq, spacedEntry, spacedPartial, spacedSnowflake,
+        ]) {
+          for (const flavor of ['google', 'ossie'] as const) {
+            const strict = await importSemanticModelYaml(
+                googleDoc({source}), {flavor, strict: true});
+            expect(strict.ok).toBe(false);
+            expect(strict.errors.join('\n')).toContain(NO_SPACE);
+            expect(strict.errors.join('\n')).not.toContain('is a query');
+            expect(strict.errors.join('\n')).not.toContain('query-valued');
+
+            const thirdParty = await importSemanticModelYaml(
+                ossieDoc({source}), {flavor});
+            expect(thirdParty.ok).toBe(true);
+            expect(thirdParty.warnings.join('\n')).toContain(NO_SPACE);
+            expect(thirdParty.warnings.join('\n')).not.toContain('is a query');
+            expect(thirdParty.warnings.join('\n')).not.toContain('query-valued');
+            expect(thirdParty.files[0].content).toContain(`source: ${source}`);
+          }
+        }
+
+        const sysStrict = await importSemanticModelYaml(
+            googleDoc({source: systemEntry}),
+            {flavor: 'google', strict: true});
+        expect(sysStrict.ok).toBe(false);
+        expect(sysStrict.errors.join('\n')).toContain(
+            "write the table's resource name instead: " +
+            "'bigquery.googleapis.com/projects/p1/datasets/d1/tables/orders'.");
+
+        // Profile file source with whitespace outside table name reports the
+        // whitespace rule instead of calling it a SQL query.
+        const profileContent =
+            `name: prod\nentities:\n  - name: orders\n    source: ${spacedBq}\n`;
+        const withProfile = await importSemanticModelYaml(
+            googleDoc({}), {
+              flavor: 'google',
+              strict: true,
+              profileFiles: [
+                {fileName: 'sales.profile.prod.yaml', content: profileContent},
+              ],
+            });
+        expect(withProfile.ok).toBe(false);
+        expect(withProfile.errors.join('\n')).toContain(NO_SPACE);
+        expect(withProfile.errors.join('\n')).not.toContain('SQL query');
       });
 });
 

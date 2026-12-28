@@ -119,7 +119,7 @@ export function actionEntries(
   // Counted from what was emitted rather than from the model, so a name
   // collision that skipped an action does not inflate the number.
   if (entries.length) warnings.push(
-      `model '${model.name}': ${entries.length} action(s) published as ` +
+      `model '${model.name}': push publishes ${entries.length} action(s) as ` +
       `${ACTION_TYPE_ID} entries (Knowledge Catalog is the only system an ` +
       `action reaches).`);
   return entries;

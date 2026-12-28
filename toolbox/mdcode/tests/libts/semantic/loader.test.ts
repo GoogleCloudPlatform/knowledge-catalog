@@ -13,8 +13,8 @@ import {readFileSync} from 'fs';
 import {join} from 'path';
 
 import { googleDeploymentTargets } from '../../../src/libts/semantic/deployment_target';
-import {DATA_TYPES, isTimeDimension} from '../../../src/libts/semantic/ir';
-import {bareNameSegments, databaseOf, flavorOf, fromDocument, googleBlockProfiles, googleVersionOf, HALF_BOUND_JOIN_PROBLEM, isFormatVersion, isImportVersion, isOlderStoredVersion, isStoredVersion, loadModels, LoadOptions, loadSemanticModels, writtenSource, writtenVersion} from '../../../src/libts/semantic/loader';
+import {CANONICAL_DATA_TYPES, DATA_TYPES, isTimeDimension} from '../../../src/libts/semantic/ir';
+import {bareNameSegments, databaseOf, flavorOf, fromDocument, googleBlockProfiles, googleVersionOf, HALF_BOUND_JOIN_PROBLEM, isFormatVersion, isImportVersion, isOlderStoredVersion, isStoredVersion, loadModels, LoadOptions, loadSemanticModels, unsupportedVersion, writtenSource, writtenVersion} from '../../../src/libts/semantic/loader';
 import { resolveInheritance } from '../../../src/libts/semantic/resolve_inheritance';
 import { loadProfileFile, validateProfileCompleteness, validateProfileConsistency } from '../../../src/libts/semantic/resolve_profiles';
 
@@ -830,6 +830,25 @@ semantic_model:
     expect(() => fromDocument({ semantic_model: [] })).toThrow(new Error(
       `Semantic model load error: missing 'version'; declare '${VANILLA}' (vanilla Ossie) or ` +
       `'${GOOGLE}' (the extended profile) at the top level.`));
+    for (const missing of [undefined, null, '']) {
+      expect(unsupportedVersion({ version: missing })).toBeUndefined();
+      expect(() => fromDocument({ version: missing, name: 'm', datasets: [] })).toThrow(new Error(
+        `Semantic model load error: missing 'version'; declare '${VANILLA}' (vanilla Ossie) or ` +
+        `'${GOOGLE}' (the extended profile) at the top level.`));
+    }
+    for (const [value, shown] of [
+      [0.3, '0.3'],
+      [0, '0'],
+      [true, 'true'],
+      [false, 'false'],
+      [[0.3], '[0.3]'],
+      [{ major: 0 }, '{"major":0}'],
+    ] as Array<[unknown, string]>) {
+      expect(unsupportedVersion({ version: value })).toBe(shown);
+      expect(() => fromDocument({ version: value, name: 'm', datasets: [] })).toThrow(new Error(
+        `Semantic model load error: version '${shown}' is not supported by this kcmd; ` +
+        `expected '${VANILLA}' or '${GOOGLE}'.`));
+    }
     for (const doc of [
       { version: VANILLA_02, semantic_model: [{ name: 'm', datasets: [] }] },
       { version: GOOGLE_02, semantic_model: [{ name: 'm', entities: [] }] },
@@ -3506,13 +3525,37 @@ describe('strict entity sources', () => {
     // 1. Query-valued source. A space after a quote that never closes is
     // unquoted.
     const TABLE = 'bigquery.googleapis.com/projects/acme/datasets/sales/tables';
-    for (const query of ['SELECT * FROM orders', 'public."order items', 'public.`order items']) {
+    for (const query of ['SELECT * FROM orders', '(SELECT id FROM t)', 'public."order items', 'public.`order items']) {
       expect(() => loadSource(query)).toThrow(`entity 'orders': source '${query}' looks like a SQL query; a query-valued source is not supported yet.`);
     }
+    // Whitespace outside the table's own name in a resource or entry name
+    // reports the whitespace rule instead of calling it a SQL query.
+    const NO_SPACE = "a source can hold a space in the table's own name, but not at its end.";
+    for (const spaced of [
+      'bigquery.googleapis.com/projects/p1/datasets/d 1/tables/orders',
+      '//bigquery.googleapis.com/projects/p1/datasets/d 1/tables/orders',
+      'projects/p1/locations/us/entryGroups/my group/entries/orders',
+      'projects/p1/locations/us/entryGroups/sf/entries/order items',
+      'projects/p 1/datasets/d1',
+    ]) {
+      expect(() => loadSource(spaced)).toThrow(
+        `entity 'orders': source '${spaced}' contains invalid whitespace; ${NO_SPACE}`);
+    }
+    const spacedSys =
+        'projects/p1/locations/us/entryGroups/@bigquery/entries/' +
+        'bigquery.googleapis.com/projects/p1/datasets/d 1/tables/orders';
+    expect(() => loadSource(spacedSys)).toThrow(
+      `in the system entry group '@bigquery', and ${NO_SPACE}`);
+    // A spaced third-party Knowledge Catalog name tells the author directly to
+    // write the Knowledge Catalog entry name instead of calling it a SQL query.
+    const spacedThirdParty = 'snowflake:acme.retail.my schema.orders';
+    expect(() => loadSource(spacedThirdParty)).toThrow(
+      `entity 'orders': source '${spacedThirdParty}' is a Knowledge Catalog ` +
+      `name; write the entry name of the table's Knowledge Catalog entry ` +
+      `instead, such as 'projects/<p>/locations/<l>/entryGroups/<g>/entries/<id>'.`);
     // A space inside double quotes or backticks belongs to a name. A table's
     // own name may hold one, but not at its end, and no other name may. The
     // message then says how to write a table outside Google Cloud.
-    const NO_SPACE = "a source can hold a space in the table's own name, but not at its end.";
     for (const bare of ['"my schema".orders', 'public."orders "']) {
       expect(() => loadSource(bare)).toThrow(
         `bare table name '${bare}' is not a valid source, and ${NO_SPACE} ` +
@@ -4023,4 +4066,29 @@ describe('names are checked on load', () => {
       expect(() => load(GOOGLE, { ...doc(), ...over })).toThrow(want);
     }
   });
+});
+
+test('projected action parameter on untyped or Opaque field warns with datatype and excludes Opaque', () => {
+  for (const field of [{name: 'id', expression: expr('id')},
+                       {name: 'id', datatype: 'Opaque', expression: expr('id')}]) {
+    const {warnings} = fromDocument({
+      version: GOOGLE,
+      name: 'm',
+      entities: [{
+        name: 'orders',
+        source: bqTable('orders'),
+        primary_key: ['id'],
+        fields: [field],
+      }],
+      actions: [{
+        name: 'close',
+        parameters: [{name: 'order_id', concept: 'orders', field: 'id'}],
+      }],
+    });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(
+        `Give that field a scalar 'datatype' (${CANONICAL_DATA_TYPES.join('/')}).`);
+    expect(warnings[0]).not.toContain('scalar type');
+    expect(warnings[0]).not.toContain('Opaque');
+  }
 });
