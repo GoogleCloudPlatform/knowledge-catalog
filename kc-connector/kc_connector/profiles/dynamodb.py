@@ -43,24 +43,20 @@ sampled fields are all omitted by Knowledge Catalog limits likewise omit the
 `projects/{project}/instances/{key}[/schemas/{table}]`.
 """
 
-from collections.abc import Collection, Mapping, Sequence
-import dataclasses
+from collections.abc import Mapping, Sequence
 import re
 import types
 from typing import Any
 
 from kc_connector.categories import database
 from kc_connector.core import model
-from kc_connector.core import schema_tree
+from kc_connector.profiles import sampled_schema
 
 _AWS_REGION_SETTING = "aws_region"
 _SAMPLING_SIZE_SETTING = "schema_sampling_size"
 
 _STRUCT = "STRUCT"
 _OTHER = "OTHER"
-_NULLABLE = "NULLABLE"
-_REQUIRED = "REQUIRED"
-_REPEATED = "REPEATED"
 
 # Matches AWS DynamoDB table ARNs across standard, China, and GovCloud
 # partitions, validating the 12-digit AWS account ID and AWS table name rules
@@ -98,18 +94,16 @@ _REPEATED_TYPES: frozenset[str] = frozenset({
 # Lists are not expanded by DataHub's DynamoDB extractor.
 _PARENT_TYPES: frozenset[str] = frozenset({"Map", "mixed"})
 
-
-@dataclasses.dataclass(frozen=True)
-class _FieldFacts:
-  """What DataHub reports for one sampled DynamoDB attribute.
-
-  Attributes:
-    native_type: DataHub's nativeDataType string.
-    nullable: DataHub's nullable boolean flag.
-  """
-
-  native_type: str
-  nullable: bool
+# DataHub's DynamoDB extractor sorts fields by descending frequency then
+# ascending path, so keeping the first listing preserves the higher-frequency
+# entry when a literal dotted top-level attribute collides with a nested map
+# key under a Map/mixed parent of the same prefix.
+_SCHEMA_RULES = sampled_schema.Rules(
+    metadata_types=_METADATA_TYPES,
+    repeated_type=_REPEATED_TYPES,
+    parent_types=_PARENT_TYPES,
+    keep_first_duplicate=True,
+)
 
 
 class DynamoDbProfile(model.Profile):
@@ -427,57 +421,23 @@ def _build_schema(
   if not datahub_fields:
     return None, ()
 
-  listed_fields: list[tuple[str, _FieldFacts]] = []
-  for number, field in enumerate(datahub_fields, start=1):
-    parsed = _read_field(number, field)
-    if isinstance(parsed, str):
-      return parsed
-    listed_fields.append(parsed)
-
-  # Only nest below fields DataHub listed with a container type (`Map` or
-  # `mixed`) so literal dots in attribute names (e.g. `col.with.dot`) remain
-  # intact as top-level field names.
-  parent_paths = frozenset(
-      path
-      for path, facts in listed_fields
-      if facts.native_type in _PARENT_TYPES
-  )
-  flat_fields = [
-      schema_tree.FlatField(
-          segments=_segments(path, parent_paths),
-          raw_path=path,
-          payload=facts,
-      )
-      for path, facts in listed_fields
-  ]
-  nodes, omitted = schema_tree.build(flat_fields)
-  if not nodes:
-    return None, omitted
-
-  key_set = frozenset(
-      _key_fields(partition_key, sort_key, schema_aspect.get("primaryKeys"))
-  )
+  raw_primary_keys = schema_aspect.get("primaryKeys")
+  key_set = frozenset(_key_fields(partition_key, sort_key, raw_primary_keys))
   ordered_key_names = _ordered_primary_key(
-      partition_key, sort_key, schema_aspect.get("primaryKeys")
+      partition_key, sort_key, raw_primary_keys
   )
-  fields = tuple(_to_schema_field(node, key_set) for node in nodes)
-  top_level_names = frozenset(field.name for field in fields)
-  # The core refuses any primary key naming a field that was omitted (for
-  # example because the attribute name contained `@` or `*`).
-  primary_key = (
-      ordered_key_names
-      if ordered_key_names
-      and all(col in top_level_names for col in ordered_key_names)
-      else ()
-  )
-  return (
-      model.Schema(
-          fields=fields,
-          omitted_paths=omitted,
-          primary_key=primary_key,
-      ),
-      (),
-  )
+  try:
+    schema = sampled_schema.build(
+        datahub_fields,
+        _SCHEMA_RULES,
+        required_fields=key_set,
+        primary_key=ordered_key_names,
+    )
+  except sampled_schema.MalformedSchemaError as error:
+    return str(error)
+  if not schema.fields:
+    return None, schema.omitted_paths
+  return schema, ()
 
 
 def _key_fields(
@@ -518,93 +478,3 @@ def _ordered_primary_key(
   if partition_key is None and sort_key is not None:
     return ()
   return _key_fields(partition_key, sort_key, raw_primary_keys)
-
-
-def _read_field(number: int, field: Any) -> tuple[str, _FieldFacts] | str:
-  """Reads one field of DataHub's `schemaMetadata.fields`."""
-  where = f"field {number} of the dataset's schema"
-  if not isinstance(field, Mapping):
-    return f"{where} is not a JSON object"
-  path = field.get("fieldPath")
-  native_type = field.get("nativeDataType")
-  nullable = field.get("nullable")
-  if not isinstance(path, str):
-    return f"{where} has no fieldPath"
-  if not isinstance(native_type, str) or not native_type:
-    return f"{where} has no nativeDataType"
-  if not isinstance(nullable, bool):
-    return f"{where} has no nullable flag"
-  if not _has_type(field):
-    return f"{where} has no type"
-  return path, _FieldFacts(native_type=native_type, nullable=nullable)
-
-
-def _has_type(field: Mapping[str, Any]) -> bool:
-  """Returns whether `field` carries DataHub's SchemaFieldDataType wrapper."""
-  outer = field.get("type")
-  wrapper = outer.get("type") if isinstance(outer, Mapping) else None
-  return isinstance(wrapper, Mapping) and len(wrapper) == 1
-
-
-def _segments(path: str, parent_paths: Collection[str]) -> tuple[str, ...]:
-  """Splits `path` only at dots that follow a listed parent field path."""
-  names_from_last: list[str] = []
-  while True:
-    dot = path.rfind(".")
-    while dot != -1 and path[:dot] not in parent_paths:
-      dot = path.rfind(".", 0, dot)
-    if dot == -1:
-      names_from_last.append(path)
-      break
-    names_from_last.append(path[dot + 1 :])
-    path = path[:dot]
-  return tuple(reversed(names_from_last))
-
-
-def _to_schema_field(
-    node: schema_tree.Node, key_fields: frozenset[str]
-) -> model.SchemaField:
-  """Converts a `schema_tree.Node` into a `model.SchemaField` iteratively."""
-  stack: list[tuple[schema_tree.Node, bool, bool]] = [(node, True, False)]
-  built: list[model.SchemaField] = []
-  while stack:
-    current, is_top_level, expanded = stack.pop()
-    if expanded:
-      child_count = len(current.children)
-      children = tuple(built[-child_count:])
-      del built[-child_count:]
-      built.append(_make_field(current, is_top_level, key_fields, children))
-    elif not current.children:
-      built.append(_make_field(current, is_top_level, key_fields, ()))
-    else:
-      stack.append((current, is_top_level, True))
-      for child in reversed(current.children):
-        stack.append((child, False, False))
-  return built[0]
-
-
-def _make_field(
-    node: schema_tree.Node,
-    is_top_level: bool,
-    key_fields: frozenset[str],
-    children: tuple[model.SchemaField, ...],
-) -> model.SchemaField:
-  """Builds one `model.SchemaField` from `node` and its built children."""
-  facts: _FieldFacts = node.payload
-  metadata_type = (
-      _STRUCT if children else _METADATA_TYPES.get(facts.native_type, _OTHER)
-  )
-  if facts.native_type in _REPEATED_TYPES:
-    mode = _REPEATED
-  elif is_top_level and not facts.nullable and node.name in key_fields:
-    mode = _REQUIRED
-  else:
-    mode = _NULLABLE
-  return model.SchemaField(
-      name=node.name,
-      data_type=facts.native_type,
-      metadata_type=metadata_type,
-      mode=mode,
-      annotations={},
-      fields=children,
-  )

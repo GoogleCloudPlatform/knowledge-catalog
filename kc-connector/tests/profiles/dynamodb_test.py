@@ -96,7 +96,7 @@ def _table_entity(
     arn: str | None = None,
     custom_properties: dict[str, str] | None = None,
     fields: list[dict[str, Any]] | None = None,
-    primary_keys: list[str] | None = None,
+    primary_keys: list[Any] | None = None,
     include_schema: bool = True,
 ) -> model.Entity:
   """Builds a realistic DataHub DynamoDB dataset entity."""
@@ -476,15 +476,22 @@ class SchemaMappingTest(unittest.TestCase):
     )
 
   def test_parent_guided_nesting_preserves_literal_dotted_attributes(self):
+    # Include non-parent prefixes (`col` String, `profile.ui` String, `items`
+    # List) alongside dotted names sharing those prefixes so removing the
+    # `_PARENT_TYPES` filter would fail this test.
     entity = _table_entity(
         "nested_and_dotted",
         custom_properties={"Partition Key": "id"},
         fields=[
             _field("id", "String", nullable=False),
+            _field("col", "String"),
             _field("col.with.dot", "Numbers", type_class="NumberType"),
+            _field("items", "List", type_class="ArrayType"),
+            _field("items.name", "String"),
             _field("profile", "Map", type_class="RecordType"),
             _field("profile.address", "Map", type_class="RecordType"),
             _field("profile.address.city", "String"),
+            _field("profile.ui", "String"),
             _field("profile.ui.theme", "String"),
             _field("poly", "mixed", type_class="UnionType"),
             _field("poly.k", "String"),
@@ -494,22 +501,95 @@ class SchemaMappingTest(unittest.TestCase):
 
     (obj,) = _convert_one(entity).objects
     self.assertIsNotNone(obj.schema)
+    self.assertEqual(
+        [
+            (f.name, f.data_type, f.metadata_type, f.mode)
+            for f in obj.schema.fields
+        ],
+        [
+            ("id", "String", "STRING", "REQUIRED"),
+            ("col", "String", "STRING", "NULLABLE"),
+            ("col.with.dot", "Numbers", "NUMBER", "NULLABLE"),
+            ("items", "List", "OTHER", "REPEATED"),
+            ("items.name", "String", "STRING", "NULLABLE"),
+            ("profile", "Map", "STRUCT", "NULLABLE"),
+            ("poly", "mixed", "STRUCT", "NULLABLE"),
+        ],
+    )
     by_name = {f.name: f for f in obj.schema.fields}
-    self.assertIn("col.with.dot", by_name)
-    self.assertEqual(by_name["col.with.dot"].metadata_type, "NUMBER")
+    self.assertEqual(by_name["col"].fields, ())
+    self.assertEqual(by_name["items"].fields, ())
 
-    profile_field = by_name["profile"]
-    self.assertEqual(profile_field.metadata_type, "STRUCT")
-    profile_children = {f.name: f for f in profile_field.fields}
-    self.assertIn("ui.theme", profile_children)
-    self.assertEqual(profile_children["address"].fields[0].name, "city")
+    self.assertEqual(
+        [
+            (f.name, f.data_type, f.metadata_type, f.mode)
+            for f in by_name["profile"].fields
+        ],
+        [
+            ("address", "Map", "STRUCT", "NULLABLE"),
+            ("ui", "String", "STRING", "NULLABLE"),
+            ("ui.theme", "String", "STRING", "NULLABLE"),
+        ],
+    )
+    profile_children = {f.name: f for f in by_name["profile"].fields}
+    self.assertEqual(profile_children["ui"].fields, ())
+    self.assertEqual(
+        [
+            (f.name, f.data_type, f.metadata_type, f.mode)
+            for f in profile_children["address"].fields
+        ],
+        [("city", "String", "STRING", "NULLABLE")],
+    )
 
     # `mixed` with children becomes STRUCT.
-    self.assertEqual(by_name["poly"].metadata_type, "STRUCT")
-    self.assertEqual(by_name["poly"].fields[0].name, "k")
+    self.assertEqual(
+        [
+            (f.name, f.data_type, f.metadata_type, f.mode)
+            for f in by_name["poly"].fields
+        ],
+        [("k", "String", "STRING", "NULLABLE")],
+    )
+
+  def test_duplicate_field_path_keeps_first_higher_frequency_entry(self):
+    # DataHub sorts fields by (-count, fieldPath); when top-level literal `a.b`
+    # appears in 10 items and `a` (Map) -> `b` appears in 1 item, the extractor
+    # emits two `a.b` entries. Keeping the first preserves the higher-frequency
+    # listing (`String`), and if `a.b` was the partition key, nesting it under
+    # `a` omits `schema.primaryKey` cleanly.
+    entity = _table_entity(
+        "dotted_collision",
+        custom_properties={"Partition Key": "a.b"},
+        fields=[
+            _field("a.b", "String", nullable=False),
+            _field("a", "Map", type_class="RecordType"),
+            _field("a.b", "Numbers", type_class="NumberType", nullable=True),
+        ],
+        primary_keys=["a.b", "a.b"],
+    )
+
+    (obj,) = _convert_one(entity).objects
+    self.assertIsNotNone(obj.schema)
+    self.assertEqual(obj.schema.omitted_paths, ())
+    self.assertEqual(obj.schema.primary_key, ())
+    self.assertEqual(obj.properties["partition_key"], "a.b")
+    (a_field,) = obj.schema.fields
+    self.assertEqual((a_field.name, a_field.metadata_type), ("a", "STRUCT"))
+    (b_child,) = a_field.fields
+    self.assertEqual(
+        (b_child.name, b_child.data_type, b_child.metadata_type, b_child.mode),
+        ("b", "String", "STRING", "NULLABLE"),
+    )
 
   def test_empty_table_omits_schema_aspect_and_schema_source(self):
-    entity = _table_entity("empty_tbl", fields=[], primary_keys=[])
+    entity = _table_entity(
+        "empty_tbl",
+        custom_properties={
+            "schema.downsampled": "True",
+            "schema.totalFields": "350",
+        },
+        fields=[],
+        primary_keys=[],
+    )
     output = entities_lib.DatahubOutput(
         entities=(entity,),
         records=4,
@@ -526,6 +606,8 @@ class SchemaMappingTest(unittest.TestCase):
     self.assertIsNone(obj.schema)
     self.assertEqual(obj.omitted_schema_fields, ())
     self.assertNotIn("schema_source", obj.properties)
+    self.assertNotIn("schema_downsampled", obj.properties)
+    self.assertNotIn("schema_total_fields", obj.properties)
     self.assertNotIn("partition_key", obj.properties)
     self.assertEqual(obj.properties, {"schema_sampling_size": "100"})
     table_entry = items[1]["entry"]
@@ -541,6 +623,8 @@ class SchemaMappingTest(unittest.TestCase):
         custom_properties={
             "Partition Key": "bad@pk",
             "table.totalItems": "42",
+            "schema.downsampled": "True",
+            "schema.totalFields": "350",
         },
         fields=[
             _field("bad@pk", "String", nullable=False),
@@ -564,6 +648,8 @@ class SchemaMappingTest(unittest.TestCase):
     self.assertIsNone(obj.schema)
     self.assertEqual(obj.omitted_schema_fields, ("bad@pk", "bad*col"))
     self.assertNotIn("schema_source", obj.properties)
+    self.assertNotIn("schema_downsampled", obj.properties)
+    self.assertNotIn("schema_total_fields", obj.properties)
     self.assertNotIn("table.totalItems", obj.properties)
     self.assertNotIn("table.arn", obj.properties)
     table_entry = items[1]["entry"]
@@ -655,6 +741,27 @@ class SchemaMappingTest(unittest.TestCase):
     self.assertEqual(by_name["a_sk"].mode, "REQUIRED")
     self.assertEqual(by_name["payload"].mode, "NULLABLE")
 
+  def test_omitted_partition_key_drops_primary_key_keeps_sk_required(self):
+    entity = _table_entity(
+        "omitted_pk_kept_sk",
+        custom_properties={"Partition Key": "bad@pk", "Sort Key": "sk"},
+        fields=[
+            _field("bad@pk", "String", nullable=False),
+            _field("sk", "Numbers", type_class="NumberType", nullable=False),
+        ],
+        primary_keys=["bad@pk", "sk"],
+    )
+    (obj,) = _convert_one(entity).objects
+    self.assertIsNotNone(obj.schema)
+    self.assertEqual(obj.schema.primary_key, ())
+    self.assertEqual(obj.schema.omitted_paths, ("bad@pk",))
+    self.assertEqual(
+        [(f.name, f.mode) for f in obj.schema.fields],
+        [("sk", "REQUIRED")],
+    )
+    self.assertEqual(obj.properties["partition_key"], "bad@pk")
+    self.assertEqual(obj.properties["sort_key"], "sk")
+
   def test_primary_key_falls_back_to_schema_metadata_and_nested_stays_nullable(
       self,
   ):
@@ -662,32 +769,94 @@ class SchemaMappingTest(unittest.TestCase):
         "fallback_keys",
         fields=[
             _field("pk", "String", nullable=False),
+            _field("sk", "String", nullable=False),
             _field("meta", "Map", type_class="RecordType"),
             _field("meta.pk", "String", nullable=False),
         ],
-        primary_keys=["pk"],
+        primary_keys=["pk", "sk", "pk", 123, ""],
     )
     (obj,) = _convert_one(entity).objects
     self.assertIsNotNone(obj.schema)
-    self.assertEqual(obj.schema.primary_key, ("pk",))
+    self.assertEqual(obj.schema.primary_key, ("pk", "sk"))
     by_name = {f.name: f for f in obj.schema.fields}
     self.assertEqual(by_name["pk"].mode, "REQUIRED")
+    self.assertEqual(by_name["sk"].mode, "REQUIRED")
     self.assertEqual(by_name["meta"].fields[0].name, "pk")
     self.assertEqual(by_name["meta"].fields[0].mode, "NULLABLE")
 
+  def test_non_list_or_missing_primary_keys_and_nullable_key_stay_nullable(
+      self,
+  ):
+    non_list_entity = _table_entity(
+        "bad_pk_list",
+        fields=[_field("id", "String", nullable=False)],
+    )
+    non_list_entity.aspects["schemaMetadata"]["primaryKeys"] = "id"
+    (obj_non_list,) = _convert_one(non_list_entity).objects
+    self.assertIsNotNone(obj_non_list.schema)
+    self.assertEqual(obj_non_list.schema.primary_key, ())
+    self.assertEqual(obj_non_list.schema.fields[0].mode, "NULLABLE")
+
+    missing_pk_entity = _table_entity(
+        "missing_pk_list",
+        fields=[_field("id", "String", nullable=False)],
+    )
+    missing_pk_entity.aspects["schemaMetadata"].pop("primaryKeys", None)
+    (obj_missing,) = _convert_one(missing_pk_entity).objects
+    self.assertIsNotNone(obj_missing.schema)
+    self.assertEqual(obj_missing.schema.primary_key, ())
+    self.assertEqual(obj_missing.schema.fields[0].mode, "NULLABLE")
+
+    nullable_key_entity = _table_entity(
+        "nullable_key",
+        custom_properties={"Partition Key": "id"},
+        fields=[_field("id", "String", nullable=True)],
+        primary_keys=["id"],
+    )
+    (obj_nullable,) = _convert_one(nullable_key_entity).objects
+    self.assertIsNotNone(obj_nullable.schema)
+    self.assertEqual(obj_nullable.schema.primary_key, ("id",))
+    self.assertEqual(obj_nullable.schema.fields[0].mode, "NULLABLE")
+
+  def test_omitted_schema_sampling_size_not_written_to_properties(self):
+    entity = _table_entity(
+        "no_sampling_setting",
+        custom_properties={"Partition Key": "id"},
+        fields=[_field("id", "String", nullable=False)],
+        primary_keys=["id"],
+    )
+    settings_without_sampling = {
+        "platform_instance": "shop-prod",
+        "aws_region": "us-east-1",
+    }
+    (obj,) = _convert_one(entity, settings=settings_without_sampling).objects
+    self.assertNotIn("schema_sampling_size", obj.properties)
+    self.assertEqual(obj.properties["schema_source"], "SAMPLED")
+
   def test_missing_schema_metadata_aspect_omits_schema_and_schema_source(self):
-    entity = _table_entity("no_schema_aspect", include_schema=False)
+    entity = _table_entity(
+        "no_schema_aspect",
+        custom_properties={
+            "schema.downsampled": "True",
+            "schema.totalFields": "350",
+        },
+        include_schema=False,
+    )
     (obj,) = _convert_one(entity).objects
     self.assertIsNone(obj.schema)
     self.assertEqual(obj.omitted_schema_fields, ())
     self.assertNotIn("schema_source", obj.properties)
+    self.assertNotIn("schema_downsampled", obj.properties)
+    self.assertNotIn("schema_total_fields", obj.properties)
 
   def test_omits_fields_exceeding_max_depth(self):
     fields = [_field("id", "String", nullable=False)]
     path_parts = []
     for i in range(schema_tree.MAX_DEPTH + 2):
       path_parts.append(f"l{i}")
-      fields.append(_field(".".join(path_parts), "Map", type_class="RecordType"))
+      fields.append(
+          _field(".".join(path_parts), "Map", type_class="RecordType")
+      )
     entity = _table_entity(
         "deep_map",
         custom_properties={"Partition Key": "id"},

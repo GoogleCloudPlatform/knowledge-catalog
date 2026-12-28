@@ -27,6 +27,9 @@ this dependency means for versions, recipes, output, and network access, see
     reach the AWS DynamoDB HTTPS endpoint for your target region (for example
     `https://dynamodb.us-east-1.amazonaws.com`, or an HTTPS VPC endpoint
     configured with `aws_endpoint_url`). Connections use HTTPS by default.
+    Pre-flight recipe checks do not enforce `https://` on `aws_endpoint_url` or
+    `aws_proxy`, so keep `https://` for all non-loopback endpoints to avoid
+    sending AWS SigV4 headers and scanned items in plaintext.
 *   **Least-privilege read-only AWS credentials.** Provide credentials through
     the standard AWS credential chain (environment variables, IAM role / STS
     `aws_role`, or an AWS SSO / named profile) with minimal read-only
@@ -37,7 +40,12 @@ this dependency means for versions, recipes, output, and network access, see
         extractor samples up to `schema_sampling_size` items per table):
         `dynamodb:Scan` scoped to the tables included by `table_pattern`.
     *   Optional item-key sampling: `dynamodb:BatchGetItem` (only if you
-        configure `include_table_item`).
+        configure `include_table_item`). Because `include_table_item` places
+        real item primary keys in the recipe file, do not commit recipes that
+        use it to version control; automatic log redaction only masks string
+        recipe values of 4 or more characters, so non-string or shorter key
+        values can appear unmasked if the extractor logs `primary_key_list` on a
+        `BatchGetItem` failure.
     The extractor never writes to DynamoDB or modifies table settings.
 
 ## Install the connector
@@ -100,8 +108,11 @@ The following table describes the settings you are most likely to change:
 ## Run the connector
 
 1.  **Dry run (recommended first).** Omit `--bucket` to validate the recipe,
-    write the import file locally, and preview any entries the import would
-    delete—without changing Google Cloud:
+    write the import file locally, inspect the generated `.jsonl` output for
+    sensitive table, attribute, or nested `Map`-key names (including any
+    verbatim paths recorded in `schema_fields_omitted`), and preview any entries
+    the import would delete—without changing Google Cloud. Exclude affected
+    tables with `table_pattern` before uploading:
 
     ```bash
     kc-connector run \
@@ -221,7 +232,7 @@ carries no `properties` map.
 | `schema_sampling_size` | Table | `schema_sampling_size` of the recipe | When set in the recipe |
 | `schema_downsampled` | Table | `True`: the table has more fields than `max_schema_size` and the schema holds the most frequent ones only | When the entry has a `schema` aspect and the extractor reports it |
 | `schema_total_fields` | Table | Total number of fields found before downsampling | When the entry has a `schema` aspect and the extractor reports it |
-| `schema_fields_omitted` | Table | Count of fields omitted by Knowledge Catalog limits, with paths up to 4,096 bytes (for example `2 (*star, @ver)`); `0` if none | When the entry has a `schema` aspect or every sampled field was omitted |
+| `schema_fields_omitted` | Table | Count of fields omitted by Knowledge Catalog limits, with raw omitted field paths copied verbatim up to 4,096 bytes (including dynamic `Map` keys containing `@` or `*`, for example `2 (*star, user@example.com)`); `0` if none. Anyone with read access to the entry group can see `source-metadata.properties`; no redaction or schema-level stripping is applied to these paths. | When the entry has a `schema` aspect or every sampled field was omitted |
 
 Approximate item counts reported by the extractor (`table.totalItems`) are
 intentionally omitted from `source-metadata.properties` because DynamoDB updates
@@ -254,9 +265,14 @@ it; the connector does not rename it.
     `Number List`, and `Binary Set`; `REQUIRED` for a table's top-level
     partition key and sort key attributes when they appear in the sampled schema
     (which the extractor reports as not nullable); and `NULLABLE` for every
-    other field. When all key attributes are present in the top-level schema,
-    `schema.primaryKey` records them in canonical `[partition_key]` or
-    `[partition_key, sort_key]` order.
+    other field. When all key attributes reported by the extractor are present
+    in the top-level schema, `schema.primaryKey` records them in canonical
+    `[partition_key]` or `[partition_key, sort_key]` order. If a composite-key
+    table exceeds `max_schema_size` and downsampling drops the sort key while
+    keeping the partition key, the extractor reports only `Partition Key` and
+    `schema.primaryKey` records `[partition_key]` alone even though the
+    partition key is not unique without the sort key (check `schema_downsampled`
+    in `source-metadata.properties`).
 *   **Nested fields and dotted attribute names.** The extractor recursively
     expands `Map` attributes into dot-delimited field paths, but does not expand
     `List` attributes. A field with nested fields is a `STRUCT`, regardless of
@@ -273,9 +289,18 @@ it; the connector does not rename it.
     contains `@` or `*` or that has an empty part (such as an empty map key
     `m.` directly below a listed `Map` `m`), nesting deeper than 32 levels, or
     more than 10,000 fields in one table. The connector leaves those fields out
-    (never renaming them) and counts them in `schema_fields_omitted`. If every
-    sampled field of a table is omitted, the connector omits the `schema` aspect
-    and `schema_source` while still recording `schema_fields_omitted`.
+    of `schema.fields` (never renaming them) and records the count and **raw
+    omitted field paths verbatim** (up to 4,096 bytes) in
+    `source-metadata.properties.schema_fields_omitted`. Because the extractor
+    recursively expands nested `Map` (`M`) keys into field paths, dynamic map
+    keys containing `@` or `*` (such as email addresses or user IDs) are still
+    written verbatim into `schema_fields_omitted`—anyone with read access to the
+    entry group can see them, with no redaction or schema-level stripping
+    applied. Inspect the dry-run `.jsonl` output for sensitive table, attribute,
+    and nested map-key names and exclude affected tables with `table_pattern`
+    before uploading. If every sampled field of a table is omitted, the
+    connector omits the `schema` aspect and `schema_source` while still
+    recording `schema_fields_omitted`.
 
 ## Metadata that is not imported
 
@@ -331,14 +356,21 @@ name. To import the rest, leave the table out with `table_pattern`, or lower
     any specific items configured in `include_table_item` (up to 100 keys per
     table). An attribute that is in none of the scanned items is missing. An
     empty table—or a table whose key attributes are dropped during downsampling
-    above `max_schema_size`—has no key attributes reported, and an empty table
-    omits the `schema` aspect. Because aspect sync mode is `INCREMENTAL`, a
-    previously imported `schema` aspect stays on an entry if the table later
-    becomes empty.
+    above `max_schema_size`—has no key attributes reported (or, if only the sort
+    key of a composite-key table is dropped during downsampling, reports
+    `Partition Key` without `Sort Key` so `schema.primaryKey` holds only
+    `[partition_key]`), and an empty table omits the `schema` aspect. Because
+    aspect sync mode is `INCREMENTAL`, a previously imported `schema` aspect
+    stays on an entry if the table later becomes empty.
 *   **Dotted attribute names alongside a `Map` or `mixed` attribute of the same
     prefix.** If a table has both a `Map` (or `mixed`) attribute `a` and a
-    top-level attribute literally named `a.b`, the extractor emits `a.b` once
-    and the connector nests `b` under `a`.
+    top-level attribute literally named `a.b`, the extractor keys its internal
+    schema by path tuple (`("a.b",)` vs. `("a", "b")`) and therefore emits
+    **two** `SchemaField` entries with `fieldPath: "a.b"` (sorted by descending
+    frequency, then ascending path). Both map to child `b` under `a`; the
+    connector keeps the first (higher-frequency) listing and drops the duplicate
+    (if the literal top-level `a.b` was a key attribute, it is nested under `a`
+    and omitted from `schema.primaryKey`).
 *   **Lists are not expanded.** The extractor does not inspect elements inside a
     `List` (`L`) attribute, even when the list holds maps.
 *   **The deletion check does not catch every loss.** See
