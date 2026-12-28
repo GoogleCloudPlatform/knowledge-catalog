@@ -32,6 +32,7 @@ from kc_connector.profiles import cube
 from kc_connector.profiles import db2
 from kc_connector.profiles import delta_lake
 from kc_connector.profiles import dlt
+from kc_connector.profiles import dynamodb
 from kc_connector.profiles import elasticsearch
 from kc_connector.profiles import flink
 from kc_connector.profiles import glue
@@ -40,12 +41,14 @@ from kc_connector.profiles import hex as hex_profile
 from kc_connector.profiles import hive
 from kc_connector.profiles import hive_metastore
 from kc_connector.profiles import iceberg
+from kc_connector.profiles import informatica
 from kc_connector.profiles import informix
 from kc_connector.profiles import kafka
 from kc_connector.profiles import kinesis
 from kc_connector.profiles import mariadb
 from kc_connector.profiles import metabase
 from kc_connector.profiles import mongodb
+from kc_connector.profiles import neo4j
 from kc_connector.profiles import nifi
 from kc_connector.profiles import pulsar
 from kc_connector.profiles import redshift
@@ -66,6 +69,7 @@ _PROFILES: tuple[model.Profile, ...] = (
     db2.Db2Profile(),
     delta_lake.DeltaLakeProfile(),
     dlt.DltProfile(),
+    dynamodb.DynamoDbProfile(),
     elasticsearch.ElasticsearchProfile(),
     flink.FlinkProfile(),
     glue.GlueProfile(),
@@ -74,12 +78,14 @@ _PROFILES: tuple[model.Profile, ...] = (
     hive.HiveProfile(),
     hive_metastore.HiveMetastoreProfile(),
     iceberg.IcebergProfile(),
+    informatica.InformaticaProfile(),
     informix.InformixProfile(),
     kafka.KafkaProfile(),
     kinesis.KinesisProfile(),
     mariadb.MariaDbProfile(),
     metabase.MetabaseProfile(),
     mongodb.MongoDbProfile(),
+    neo4j.Neo4jProfile(),
     nifi.NifiProfile(),
     pulsar.PulsarProfile(),
     redshift.RedshiftProfile(),

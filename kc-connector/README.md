@@ -28,6 +28,7 @@ To change the connector or to add a source, see
 | `db2` | [IBM Db2](docs/db2.md) |
 | `delta-lake` | [Delta Lake](docs/delta-lake.md) |
 | `dlt` | [dlt](docs/dlt.md) |
+| `dynamodb` | [Amazon DynamoDB](docs/dynamodb.md) |
 | `elasticsearch` | [Elasticsearch](docs/elasticsearch.md) |
 | `flink` | [Apache Flink](docs/flink.md) |
 | `glue` | [AWS Glue Data Catalog](docs/glue.md) |
@@ -36,12 +37,14 @@ To change the connector or to add a source, see
 | `hive` | [Apache Hive](docs/hive.md) |
 | `hive-metastore` | [Hive Metastore](docs/hive-metastore.md) |
 | `iceberg` | [Apache Iceberg](docs/iceberg.md) |
+| `informatica` | [Informatica Cloud](docs/informatica.md) |
 | `informix` | [Informix](docs/informix.md) |
 | `kafka` | [Kafka](docs/kafka.md) |
 | `kinesis` | [Amazon Kinesis](docs/kinesis.md) |
 | `mariadb` | [MariaDB](docs/mariadb.md) |
 | `metabase` | [Metabase](docs/metabase.md) |
 | `mongodb` | [MongoDB](docs/mongodb.md) |
+| `neo4j` | [Neo4j](docs/neo4j.md) |
 | `nifi` | [Apache NiFi](docs/nifi.md) |
 | `pulsar` | [Apache Pulsar](docs/pulsar.md) |
 | `redshift` | [Amazon Redshift](docs/redshift.md) |

@@ -29,7 +29,7 @@ catalog looks the same for all of them:
 `{key}` is the top-level key from the recipe. The other names are the names at
 the source, encoded by the core (`import_items.encode_id_segment`).
 
-Two-level index and document sources without a database tier (Elasticsearch)
+Two-level sources without a database tier (Amazon DynamoDB, Elasticsearch)
 place `schema` directly under `instance`. Three-level document and key-value
 sources (MongoDB, Aerospike) use `instance`, `database` and `schema`.
 Three-level tabular sources without schemas (Cassandra, MariaDB, TiDB) place

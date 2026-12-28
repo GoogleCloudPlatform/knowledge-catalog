@@ -1,0 +1,86 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Recipe template for the Knowledge Catalog connector, source: Amazon DynamoDB.
+#
+# A recipe tells the extractor which AWS region to scan for DynamoDB tables and
+# how to sample items for schema inference. Copy this file, adjust the values
+# marked CHANGE, and pass the copy to the connector with --recipe.
+#
+# Credentials come from the standard AWS credential chain (environment
+# variables AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN,
+# IAM role, or AWS SSO profile). Never write AWS access keys into this file.
+# Connections use HTTPS by default; uncomment aws_endpoint_url only for a
+# private VPC endpoint or local testing.
+#
+# This file names no sink and has no transformers block. The connector sets
+# where the extractor writes, and refuses a recipe that has either.
+
+source:
+  type: dynamodb
+  config:
+    # ---- Connection ---------------------------------------------------------
+    # CHANGE. AWS region to extract (one region per recipe). Recorded in
+    # `source-metadata.region` on every entry and checked against each table's
+    # ARN.
+    aws_region: us-east-1
+    # Uncomment to assume an IAM role instead of using the ambient identity:
+    # aws_role: "arn:aws:iam::123456789012:role/kc-dynamodb-reader"
+    # Uncomment to use a named AWS CLI profile from ~/.aws/config:
+    # aws_profile: readonly-dynamodb
+    # Uncomment only for an HTTPS VPC endpoint (or local testing):
+    # aws_endpoint_url: "https://vpce-example.dynamodb.us-east-1.vpce.amazonaws.com"
+
+    # ---- Identity in Knowledge Catalog --------------------------------------
+    # CHANGE. Required. Names this DynamoDB account and region in Knowledge
+    # Catalog. It is part of every entry ID (instance/shop-prod/...), so choose
+    # it once and keep it. It must match ^[a-z0-9][a-z0-9_-]{0,62}$.
+    platform_instance: shop-prod
+    # Part of the extractor's identifiers during the extraction only. Nothing
+    # of it is recorded in Knowledge Catalog.
+    env: PROD
+
+    # ---- Sampling -----------------------------------------------------------
+    # Number of items scanned per table to infer its schema (whole number >= 1).
+    # Recorded in source-metadata.properties as schema_sampling_size.
+    schema_sampling_size: 100
+    # Maximum number of fields kept in one table's schema (whole number >= 1).
+    # Above this cap, the extractor keeps the most frequent fields and emits
+    # "Schema Size Too Large", which the connector accepts as normal.
+    max_schema_size: 300
+
+    # ---- What to extract ----------------------------------------------------
+    table_pattern:
+      # Regular expressions matched against REGION.TABLE (for example
+      # "^us-east-1\\.orders$"). CAUTION: narrowing this pattern deletes
+      # previously imported entries that no longer match.
+      allow:
+        - ".*"
+      deny: []
+
+    # Must stay false: table tags are not imported by the database category.
+    extract_table_tags: false
+
+    # Must stay false: classification reads sample item values and is not
+    # imported.
+    classification:
+      enabled: false
+
+    stateful_ingestion:
+      # Must stay false. There is no server that keeps such a state; the
+      # import job handles deletions.
+      enabled: false
+
+# CHANGE (optional). A label in the extractor's output only.
+pipeline_name: kc-dynamodb-shop-prod
