@@ -40,8 +40,10 @@ import {Action, AiContext, Constraint, CustomExtension, DATA_TYPES, DataType, En
 import {isActionEntry, readAction} from './kc_actions';
 import {isConstraintEntry, readConstraint} from './kc_constraints';
 import {entryIdOf} from './kc_ids';
-import {DEFAULT_DIALECT, entityWord, isGoogleVendor, isOlderStoredVersion, isRecord, isStoredVersion, readFieldExpression, sourceToDataSource} from './loader';
+import {DEFAULT_DIALECT, entityWord, flavorOf, isGoogleVendor, isOlderStoredVersion, isRecord, isStoredVersion, readFieldExpression, sourceToDataSource} from './loader';
 import {compact, nonEmpty} from './osi_converter';
+import {declaredFieldNames} from './resolve_inheritance';
+import {resolvedFields} from './resolve_profiles';
 import {YAML_OPTIONS} from './yaml_options';
 
 export interface ReadResult {
@@ -323,6 +325,51 @@ function readModelV2(
     if (excluded.length) {
       profile.metricsExclude =
           excluded.length === allExcluded.length ? '*' : excluded;
+    }
+  }
+
+  // Normalize stored key and join entries to declared field names so entries
+  // written before normalization match the model's catalog normal form.
+  const fieldNames = declaredFieldNames(
+      {name, version, entities, relationships, metrics: []});
+  const vanilla = flavorOf(version) === 'ossie';
+  const resolve = (entity: string|undefined, entries: readonly string[]) =>
+      resolvedFields(
+          entries,
+          entity === undefined ? undefined : fieldNames.get(entity)?.names,
+          vanilla);
+  for (const entity of entities) {
+    if (entity.keys.length) entity.keys = resolve(entity.name, entity.keys);
+    if (entity.uniqueKeys) {
+      entity.uniqueKeys = entity.uniqueKeys.map(k => resolve(entity.name, k));
+    }
+  }
+  const relByName = new Map(relationships.map(r => [r.name, r]));
+  for (const rel of relationships) {
+    if (rel.source.columns.length) {
+      rel.source.columns = resolve(rel.source.entity, rel.source.columns);
+    }
+    if (rel.destination.columns.length) {
+      rel.destination.columns =
+          resolve(rel.destination.entity, rel.destination.columns);
+    }
+  }
+  for (const profile of profiles.values()) {
+    for (const pe of profile.entities) {
+      if (pe.primaryKey) pe.primaryKey = resolve(pe.name, pe.primaryKey);
+      if (pe.uniqueKeys) {
+        pe.uniqueKeys = pe.uniqueKeys.map(k => resolve(pe.name, k));
+      }
+    }
+    for (const pr of profile.relationships) {
+      const rel = relByName.get(pr.name);
+      if (!rel) continue;
+      if (pr.fromColumns.length) {
+        pr.fromColumns = resolve(rel.source.entity, pr.fromColumns);
+      }
+      if (pr.toColumns.length) {
+        pr.toColumns = resolve(rel.destination.entity, pr.toColumns);
+      }
     }
   }
 

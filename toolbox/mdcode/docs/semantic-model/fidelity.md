@@ -192,7 +192,7 @@ agree on every structural row and differ only where a Spanner target has no
     its own `semantic-relationship` entry holding its endpoints and join fields.
     A `semantic-link` joins each ordered `(from, to)` pair of distinct related
     entities (including opposite-direction relationships, excluding
-    self-relationships) and lists their relationships in declaration order, so
+    self-relationships) and lists their relationships sorted by name, so
     several relationships in the same direction between the same two entities
     share one link. A `reference` link runs from each relationship's entry to
     each of its two entities (one `reference` link for a self-relationship).
@@ -228,8 +228,10 @@ provisions. A push references those types and never creates them (see
 [Reference → What gets created in Knowledge Catalog](reference.md#what-gets-created-in-knowledge-catalog)).
 
 Every push publishes the model file as written to Knowledge Catalog: every
-entity, metric, and relationship the document declares. A `pull` rebuilds the
-model and profile files from that metadata alone, and changes a local file only
+entity, metric, and relationship the document declares. Push stores each key
+and join entry as the field's declared name, replacing alternate letter case or
+quoting. A `pull` rebuilds the model and profile files from that metadata alone,
+and changes a local file only
 where it differs (see [What pull recovers](#what-pull-recovers)).
 
 A logical model still produces complete entries (footnote 10).
@@ -992,6 +994,11 @@ not prune the model to a deployment's profile first.
 - Entities, entity-scoped metrics within each entity, relationships,
   model-level metrics, actions, and constraints come back sorted by name. Field
   order within each entity is kept.
+- Key and join entries (`primary_key`, `unique_keys`, `from_columns`, and
+  `to_columns`) come back as each field's declared name, in the model file and
+  in each profile. Push stores the declared name, so alternate letter case and
+  double quoting do not survive a push and pull. Pull also returns declared
+  names for entries an older `kcmd` stored.
 
 **So a file pull writes whole is not your original file.** Treat a rebuilt
 document as a faithful copy of the catalog metadata rather than of the authored

@@ -39,8 +39,8 @@
 //
 // Each relationship is an entry, `<model>/relationships/<name>`, that carries
 // semantic-relationship. A `semantic-link` entry link joins each ordered pair
-// of distinct related entities and lists their relationships in declaration
-// order. A `reference` link runs from each relationship entry to each of its
+// of distinct related entities and lists their relationships sorted by name.
+// A `reference` link runs from each relationship entry to each of its
 // two entities (one link for a self-relationship), and from each entity entry
 // to the entry of each parent it extends. A many-to-many (association)
 // relationship is not published yet: the emitter warns and skips it, and the
@@ -53,10 +53,10 @@ import {AiContext, CustomExtension, DataType, DeploymentSpec, Entity, Field, Fie
 import {actionEntries} from './kc_actions';
 import {constraintEntries} from './kc_constraints';
 import {Namer, ownedEntryIdPrefixes, semanticLinkId} from './kc_ids';
-import {entityWord, SemanticModelError, writtenVersion} from './loader';
+import {entityWord, flavorOf, SemanticModelError, writtenVersion} from './loader';
 import {nonEmpty} from './osi_converter';
 import {declaredFieldNames, EntityFieldNames} from './resolve_inheritance';
-import {DEFAULT_PROFILE, statesKey} from './resolve_profiles';
+import {DEFAULT_PROFILE, resolvedFields, statesKey} from './resolve_profiles';
 
 export interface KcGenerateOptions {
   project: string;     // project the entries are created in (destination)
@@ -206,7 +206,7 @@ export function generateCatalogResources(
   }
 
   const relationships = relationshipResources(
-      names, model, modelEntryName, entityEntryName, warnings);
+      names, model, modelEntryName, entityEntryName, fieldNames, warnings);
   entries.push(...relationships.entries);
   // Each entry's sidecar fills the rest of its overview, beside the examples.
   for (const [id, sidecar] of opts.overviews ?? []) {
@@ -265,12 +265,13 @@ const ASSOCIATION_REASON =
 
 // The relationship entries and their links: an entry per relationship except
 // an association, a semantic-link per ordered pair of distinct entities
-// listing its relationships in order, and a reference link from each
+// listing its relationships sorted by name, and a reference link from each
 // relationship entry to each of its endpoints (one link for a
 // self-relationship).
 function relationshipResources(
     names: Namer, model: SemanticModel, modelEntryName: string,
     entityEntryName: ReadonlyMap<string, string>,
+    fieldNames: ReadonlyMap<string, EntityFieldNames>,
     warnings: string[]): {entries: Entry[]; links: EntryLink[]} {
   const entries: Entry[] = [];
   const references: EntryLink[] = [];
@@ -291,7 +292,8 @@ function relationshipResources(
       parentEntry: modelEntryName,
       entrySource: source(rel.name, rel.description),
       aspects: aspectMap(names, {
-        'semantic-relationship': relationshipAspectData(model, rel),
+        'semantic-relationship':
+            relationshipAspectData(model, rel, fieldNames),
         ...objectAspects(rel),
       }),
     });
@@ -315,7 +317,9 @@ function relationshipResources(
     ...directedLink(
         names, 'semantic-link', linkId, entityEntryName.get(from)!,
         entityEntryName.get(to)!),
-    aspects: aspectMap(names, {'semantic-link': {relationships}}),
+    aspects: aspectMap(names, {
+      'semantic-link': {relationships: relationships.sort(compareNames)},
+    }),
   }));
   return {entries, links: [...links, ...references]};
 }
@@ -350,18 +354,25 @@ const CARDINALITY_TO_KC: Record<RelationshipCardinality, string> = {
   OneToOne: 'ONE_TO_ONE',
 };
 
-// The semantic-relationship aspect, with join columns as written.
+// The semantic-relationship aspect, with each join field stored as its
+// declared field name.
 function relationshipAspectData(
-    model: SemanticModel, rel: Relationship): Record<string, any> {
+    model: SemanticModel, rel: Relationship,
+    fieldNames: ReadonlyMap<string, EntityFieldNames>): Record<string, any> {
+  const vanilla = flavorOf(model.version) === 'ossie';
+  const fields = (entity: string, entries: readonly string[]|undefined) =>
+      entries?.length ?
+      resolvedFields(entries, fieldNames.get(entity)?.names, vanilla) :
+      undefined;
   const endpoint = (end: Relationship['source']) =>
-      compact({name: end.entity, fields: nonEmpty(end.columns)});
+      compact({name: end.entity, fields: fields(end.entity, end.columns)});
   const profiles = namedProfiles(model).flatMap(p => {
     const bound = p.relationships?.find(r => r.name === rel.name);
     if (!bound) return [];
     return [compact({
       name: p.name,
-      sourceFields: nonEmpty(bound.fromColumns),
-      targetFields: nonEmpty(bound.toColumns),
+      sourceFields: fields(rel.source.entity, bound.fromColumns),
+      targetFields: fields(rel.destination.entity, bound.toColumns),
     })];
   });
   return compact({
@@ -605,7 +616,8 @@ function entityAspects(
     Record<string, Record<string, any>> {
   const fields = declaredFields(entity, fieldNames);
   return compact({
-    'semantic-entity': entityAspectData(model, entity),
+    'semantic-entity':
+        entityAspectData(model, entity, fieldNames.get(entity.name)?.names),
     'schema': schemaAspectData(fields),
     ...objectAspects(entity),
     ...Object.assign(
@@ -641,12 +653,14 @@ function schemaAspectData(fields: Field[]): Record<string, any> {
   };
 }
 
-// The semantic-entity aspect: the entity's source and keys as written, its
-// direct parents, whether it is abstract, its synonyms, and one record per
-// named profile that lists it, holding what that profile states. Anything
-// empty is left out.
+// The semantic-entity aspect: the entity's source as written, its keys stored
+// as declared field names, its direct parents, whether it is abstract, its
+// synonyms, and one record per named profile that lists it, holding what that
+// profile states. Anything empty is left out.
 function entityAspectData(
-    model: SemanticModel, entity: Entity): Record<string, any> {
+    model: SemanticModel, entity: Entity,
+    known: EntityFieldNames['names']|undefined): Record<string, any> {
+  const vanilla = flavorOf(model.version) === 'ossie';
   const profiles = namedProfiles(model).flatMap(p => {
     const bound = p.entities.find(b => b.name === entity.name);
     if (!bound) return [];
@@ -654,13 +668,13 @@ function entityAspectData(
       name: p.name,
       source: bound.source ? {resource: bound.source} : undefined,
       excludedFields: nonEmpty(bound.fieldsExclude),
-      ...keysData(bound.primaryKey, bound.uniqueKeys),
+      ...keysData(bound.primaryKey, bound.uniqueKeys, known, vanilla),
     })];
   });
   return compact({
     source: entity.authoredSource ? {resource: entity.authoredSource} :
                                     undefined,
-    ...keysData(entity.keys, entity.uniqueKeys),
+    ...keysData(entity.keys, entity.uniqueKeys, known, vanilla),
     profiles: nonEmpty(profiles),
     extends: nonEmpty(entity.extends),
     abstract: entity.abstract || undefined,
@@ -672,12 +686,22 @@ function entityAspectData(
 // record, each undefined when empty. A unique key with no column is left out.
 function keysData(
     primaryKey: readonly string[]|undefined,
-    uniqueKeys: readonly string[][]|undefined): Record<string, any> {
+    uniqueKeys: readonly string[][]|undefined,
+    known: EntityFieldNames['names']|undefined,
+    vanilla: boolean): Record<string, any> {
   return {
-    primaryKey: primaryKey?.length ? {fields: [...primaryKey]} : undefined,
+    primaryKey: primaryKey?.length ?
+        {fields: resolvedFields(primaryKey, known, vanilla)} :
+        undefined,
     uniqueConstraints: nonEmpty(
-        uniqueKeys?.filter(k => k.length).map(k => ({fields: [...k]}))),
+        uniqueKeys?.filter(k => k.length).map(
+            k => ({fields: resolvedFields(k, known, vanilla)}))),
   };
+}
+
+// Lexicographic UTF-16 code-unit order, matching sortedByName in kc_converter.
+function compareNames(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 // The sql-expressions aspect of an entity entry: the records of the entity's

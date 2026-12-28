@@ -1468,6 +1468,14 @@ export function resolveKeyOrJoinField(
   return declaredName(entry, false, known);
 }
 
+// Resolves each key or join entry to its declared field name in `known`,
+// keeping the written entry when none matches.
+export function resolvedFields(
+    entries: readonly string[], known: DeclaredNames|undefined,
+    vanilla: boolean): string[] {
+  return entries.map(e => resolveKeyOrJoinField(e, known, vanilla) ?? e);
+}
+
 // Maps 0.3.0 join entries (from_columns or to_columns) and side keys to
 // canonical field names, or undefined.
 export function resolveTargetKeys(

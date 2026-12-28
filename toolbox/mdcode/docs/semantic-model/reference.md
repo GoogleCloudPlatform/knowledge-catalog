@@ -72,8 +72,9 @@ Push runs in two phases:
    [Validation](#validation)). A graph whose DDL Spanner still rejects fails in
    the second phase below, after Knowledge Catalog is written.
 2. **Publish and deploy phase:** Publishes the model file (as written) and any
-   sibling `<model>.profile.<name>.yaml` files to Knowledge Catalog, then
-   deploys each selected deployment in order with the profile it names. An
+   sibling `<model>.profile.<name>.yaml` files to Knowledge Catalog, with key
+   and join entries stored as declared field names. Then it deploys each
+   selected deployment in order with the profile it names. An
    AlloyDB deployment deploys no graph. When a graph fails to deploy, push
    stops, and its error says that Knowledge Catalog already holds the new
    model. Fixing the cause and pushing again finishes the deploy. Last, when
