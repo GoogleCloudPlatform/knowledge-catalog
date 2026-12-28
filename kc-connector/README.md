@@ -41,6 +41,7 @@ To change the connector or to add a source, see
 | `mariadb` | [MariaDB](docs/mariadb.md) |
 | `metabase` | [Metabase](docs/metabase.md) |
 | `mongodb` | [MongoDB](docs/mongodb.md) |
+| `neo4j` | [Neo4j](docs/neo4j.md) |
 | `nifi` | [Apache NiFi](docs/nifi.md) |
 | `pulsar` | [Apache Pulsar](docs/pulsar.md) |
 | `redshift` | [Amazon Redshift](docs/redshift.md) |
