@@ -40,6 +40,7 @@ from kc_connector.profiles import hex as hex_profile
 from kc_connector.profiles import hive
 from kc_connector.profiles import hive_metastore
 from kc_connector.profiles import iceberg
+from kc_connector.profiles import informatica
 from kc_connector.profiles import informix
 from kc_connector.profiles import kafka
 from kc_connector.profiles import kinesis
@@ -75,6 +76,7 @@ _PROFILES: tuple[model.Profile, ...] = (
     hive.HiveProfile(),
     hive_metastore.HiveMetastoreProfile(),
     iceberg.IcebergProfile(),
+    informatica.InformaticaProfile(),
     informix.InformixProfile(),
     kafka.KafkaProfile(),
     kinesis.KinesisProfile(),

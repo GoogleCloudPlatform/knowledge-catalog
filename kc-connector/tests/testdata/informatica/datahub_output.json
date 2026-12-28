@@ -1,0 +1,1758 @@
+[
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:b93d5c4a220fdc949ebb1e4b2d874a8d",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "platform": "informatica",
+          "instance": "shop-informatica",
+          "env": "PROD",
+          "project_name": "Retail"
+        },
+        "name": "Retail",
+        "description": "Retail order ingestion and mart pipelines.",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400000,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:b93d5c4a220fdc949ebb1e4b2d874a8d",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:informatica",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400001,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:b93d5c4a220fdc949ebb1e4b2d874a8d",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Project"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400002,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:b93d5c4a220fdc949ebb1e4b2d874a8d",
+    "changeType": "UPSERT",
+    "aspectName": "globalTags",
+    "aspect": {
+      "json": {
+        "tags": [
+          {
+            "tag": "urn:li:tag:domain:retail"
+          },
+          {
+            "tag": "urn:li:tag:tier:core"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400003,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:b93d5c4a220fdc949ebb1e4b2d874a8d",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400004,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:4ca60de575da6caed9b48c342d9b62d0",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "platform": "informatica",
+          "instance": "shop-informatica",
+          "env": "PROD",
+          "project_name": "Default"
+        },
+        "name": "Default",
+        "description": "Auto-generated Default Project",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400005,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:4ca60de575da6caed9b48c342d9b62d0",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:informatica",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400006,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:4ca60de575da6caed9b48c342d9b62d0",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Project"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400007,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:4ca60de575da6caed9b48c342d9b62d0",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400008,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2c1e76a4a4b902deb479ea9bd8a0b191",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "platform": "informatica",
+          "instance": "shop-informatica",
+          "env": "PROD",
+          "project_name": "Retail",
+          "folder_name": "Daily"
+        },
+        "name": "Daily",
+        "description": "Nightly batch loads.",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400009,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2c1e76a4a4b902deb479ea9bd8a0b191",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:informatica",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400010,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2c1e76a4a4b902deb479ea9bd8a0b191",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:b93d5c4a220fdc949ebb1e4b2d874a8d"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400011,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2c1e76a4a4b902deb479ea9bd8a0b191",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Folder"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400012,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2c1e76a4a4b902deb479ea9bd8a0b191",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)"
+          },
+          {
+            "id": "urn:li:container:b93d5c4a220fdc949ebb1e4b2d874a8d",
+            "urn": "urn:li:container:b93d5c4a220fdc949ebb1e4b2d874a8d"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400013,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000001,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:informatica",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400014,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000001,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataFlowInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "v3Id": "0abcde0Z000000000001",
+          "objectType": "MTT",
+          "path": "Retail/Daily/mt_stage_orders",
+          "mappingId": "0abcde17000000000001",
+          "mappingName": "m_stage_orders",
+          "mappingV3Id": "m1A2bC3dE4fG5hI6jK7lM8",
+          "createdBy": "etl-admin@example.test",
+          "updatedBy": "etl-dev@example.test",
+          "createTime": "2026-11-02T10:00:00+00:00",
+          "updateTime": "2026-12-12T08:15:00+00:00"
+        },
+        "name": "mt_stage_orders",
+        "description": "Copies daily raw orders from Oracle into BigQuery staging.",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400015,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000001,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Mapping Task"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400016,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000001,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "globalTags",
+    "aspect": {
+      "json": {
+        "tags": [
+          {
+            "tag": "urn:li:tag:layer:staging"
+          },
+          {
+            "tag": "urn:li:tag:daily"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400017,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000001,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:2c1e76a4a4b902deb479ea9bd8a0b191"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400018,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000001,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)"
+          },
+          {
+            "id": "urn:li:container:b93d5c4a220fdc949ebb1e4b2d874a8d",
+            "urn": "urn:li:container:b93d5c4a220fdc949ebb1e4b2d874a8d"
+          },
+          {
+            "id": "urn:li:container:2c1e76a4a4b902deb479ea9bd8a0b191",
+            "urn": "urn:li:container:2c1e76a4a4b902deb479ea9bd8a0b191"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400019,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000001,PROD),transform)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:informatica",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400020,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000001,PROD),transform)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "v3Id": "0abcde0Z000000000001",
+          "objectType": "MTT",
+          "path": "Retail/Daily/mt_stage_orders",
+          "mappingId": "0abcde17000000000001",
+          "mappingName": "m_stage_orders",
+          "mappingV3Id": "m1A2bC3dE4fG5hI6jK7lM8",
+          "createdBy": "etl-admin@example.test",
+          "updatedBy": "etl-dev@example.test",
+          "createTime": "2026-11-02T10:00:00+00:00",
+          "updateTime": "2026-12-12T08:15:00+00:00"
+        },
+        "name": "mt_stage_orders.transform",
+        "description": "Copies daily raw orders from Oracle into BigQuery staging.",
+        "type": {
+          "string": "COMMAND"
+        },
+        "flowUrn": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000001,PROD)",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400021,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000001,PROD),transform)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Task Logic"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400022,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000001,PROD),transform)",
+    "changeType": "UPSERT",
+    "aspectName": "globalTags",
+    "aspect": {
+      "json": {
+        "tags": [
+          {
+            "tag": "urn:li:tag:layer:staging"
+          },
+          {
+            "tag": "urn:li:tag:daily"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400023,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000001,PROD),transform)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)"
+          },
+          {
+            "id": "urn:li:container:b93d5c4a220fdc949ebb1e4b2d874a8d",
+            "urn": "urn:li:container:b93d5c4a220fdc949ebb1e4b2d874a8d"
+          },
+          {
+            "id": "urn:li:container:2c1e76a4a4b902deb479ea9bd8a0b191",
+            "urn": "urn:li:container:2c1e76a4a4b902deb479ea9bd8a0b191"
+          },
+          {
+            "id": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000001,PROD)",
+            "urn": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000001,PROD)"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400024,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000002,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:informatica",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400025,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000002,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataFlowInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "v3Id": "0abcde0Z000000000002",
+          "objectType": "MTT",
+          "path": "Retail/Daily/mt_build_order_summary",
+          "mappingId": "0abcde17000000000002",
+          "mappingName": "m_build_order_summary",
+          "mappingV3Id": "m9N0oP1qR2sT3uV4wX5yZ6",
+          "createdBy": "etl-dev@example.test",
+          "updatedBy": "etl-dev@example.test",
+          "createTime": "2026-11-03T11:30:00+00:00",
+          "updateTime": "2026-12-13T16:45:00+00:00"
+        },
+        "name": "mt_build_order_summary",
+        "description": "Aggregates staged orders into the daily order summary table.",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400026,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000002,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Mapping Task"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400027,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000002,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "globalTags",
+    "aspect": {
+      "json": {
+        "tags": [
+          {
+            "tag": "urn:li:tag:layer:mart"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400028,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000002,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:2c1e76a4a4b902deb479ea9bd8a0b191"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400029,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000002,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)"
+          },
+          {
+            "id": "urn:li:container:b93d5c4a220fdc949ebb1e4b2d874a8d",
+            "urn": "urn:li:container:b93d5c4a220fdc949ebb1e4b2d874a8d"
+          },
+          {
+            "id": "urn:li:container:2c1e76a4a4b902deb479ea9bd8a0b191",
+            "urn": "urn:li:container:2c1e76a4a4b902deb479ea9bd8a0b191"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400030,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000002,PROD),transform)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:informatica",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400031,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000002,PROD),transform)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "v3Id": "0abcde0Z000000000002",
+          "objectType": "MTT",
+          "path": "Retail/Daily/mt_build_order_summary",
+          "mappingId": "0abcde17000000000002",
+          "mappingName": "m_build_order_summary",
+          "mappingV3Id": "m9N0oP1qR2sT3uV4wX5yZ6",
+          "createdBy": "etl-dev@example.test",
+          "updatedBy": "etl-dev@example.test",
+          "createTime": "2026-11-03T11:30:00+00:00",
+          "updateTime": "2026-12-13T16:45:00+00:00"
+        },
+        "name": "mt_build_order_summary.transform",
+        "description": "Aggregates staged orders into the daily order summary table.",
+        "type": {
+          "string": "COMMAND"
+        },
+        "flowUrn": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000002,PROD)",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400032,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000002,PROD),transform)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Task Logic"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400033,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000002,PROD),transform)",
+    "changeType": "UPSERT",
+    "aspectName": "globalTags",
+    "aspect": {
+      "json": {
+        "tags": [
+          {
+            "tag": "urn:li:tag:layer:mart"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400034,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000002,PROD),transform)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)"
+          },
+          {
+            "id": "urn:li:container:b93d5c4a220fdc949ebb1e4b2d874a8d",
+            "urn": "urn:li:container:b93d5c4a220fdc949ebb1e4b2d874a8d"
+          },
+          {
+            "id": "urn:li:container:2c1e76a4a4b902deb479ea9bd8a0b191",
+            "urn": "urn:li:container:2c1e76a4a4b902deb479ea9bd8a0b191"
+          },
+          {
+            "id": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000002,PROD)",
+            "urn": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000002,PROD)"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400035,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000003,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:informatica",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400036,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000003,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataFlowInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "v3Id": "0abcde0Z000000000003",
+          "objectType": "MTT",
+          "path": "Retail/mt_sync_customers",
+          "mappingId": "0abcde17000000000003",
+          "mappingName": "m_sync_customers",
+          "mappingV3Id": "m7Q8wE9rT0yU1iO2pA3sD4",
+          "createTime": "2026-11-05T07:00:00+00:00",
+          "updateTime": "2026-12-14T09:20:00+00:00"
+        },
+        "name": "mt_sync_customers",
+        "description": "Loads customer CSV extracts from GCS into BigQuery.",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400037,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000003,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Mapping Task"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400038,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000003,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:b93d5c4a220fdc949ebb1e4b2d874a8d"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400039,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000003,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)"
+          },
+          {
+            "id": "urn:li:container:b93d5c4a220fdc949ebb1e4b2d874a8d",
+            "urn": "urn:li:container:b93d5c4a220fdc949ebb1e4b2d874a8d"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400040,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000003,PROD),transform)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:informatica",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400041,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000003,PROD),transform)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "v3Id": "0abcde0Z000000000003",
+          "objectType": "MTT",
+          "path": "Retail/mt_sync_customers",
+          "mappingId": "0abcde17000000000003",
+          "mappingName": "m_sync_customers",
+          "mappingV3Id": "m7Q8wE9rT0yU1iO2pA3sD4",
+          "createTime": "2026-11-05T07:00:00+00:00",
+          "updateTime": "2026-12-14T09:20:00+00:00"
+        },
+        "name": "mt_sync_customers.transform",
+        "description": "Loads customer CSV extracts from GCS into BigQuery.",
+        "type": {
+          "string": "COMMAND"
+        },
+        "flowUrn": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000003,PROD)",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400042,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000003,PROD),transform)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Task Logic"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400043,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000003,PROD),transform)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)"
+          },
+          {
+            "id": "urn:li:container:b93d5c4a220fdc949ebb1e4b2d874a8d",
+            "urn": "urn:li:container:b93d5c4a220fdc949ebb1e4b2d874a8d"
+          },
+          {
+            "id": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000003,PROD)",
+            "urn": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000003,PROD)"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400044,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.tf_nightly_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:informatica",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400045,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.tf_nightly_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataFlowInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "v3Id": "3vuQ2ZNYpY1gc6EfiIo9Dw",
+          "objectType": "TASKFLOW",
+          "path": "Retail/Daily/tf_nightly_orders",
+          "createdBy": "etl-admin@example.test",
+          "updatedBy": "etl-dev@example.test",
+          "createTime": "2026-11-04T06:00:00+00:00",
+          "updateTime": "2026-12-14T12:00:00+00:00"
+        },
+        "name": "tf_nightly_orders",
+        "description": "Runs order staging and summary build in sequence each night.",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400046,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.tf_nightly_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Taskflow"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400047,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.tf_nightly_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "globalTags",
+    "aspect": {
+      "json": {
+        "tags": [
+          {
+            "tag": "urn:li:tag:sla:tier1"
+          },
+          {
+            "tag": "urn:li:tag:daily"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400048,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.tf_nightly_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:2c1e76a4a4b902deb479ea9bd8a0b191"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400049,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.tf_nightly_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)"
+          },
+          {
+            "id": "urn:li:container:b93d5c4a220fdc949ebb1e4b2d874a8d",
+            "urn": "urn:li:container:b93d5c4a220fdc949ebb1e4b2d874a8d"
+          },
+          {
+            "id": "urn:li:container:2c1e76a4a4b902deb479ea9bd8a0b191",
+            "urn": "urn:li:container:2c1e76a4a4b902deb479ea9bd8a0b191"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400050,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.tf_nightly_orders,PROD),orchestrate)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:informatica",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400051,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.tf_nightly_orders,PROD),orchestrate)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "mappingTaskCount": "2",
+          "stepOrder": "step_stage \u2192 step_summary \u2192 step_notify",
+          "stepSummary": "Stage Orders \u2192 mt_stage_orders | Build Summary \u2192 mt_build_order_summary | Send Alert (notification)"
+        },
+        "name": "tf_nightly_orders.orchestrate",
+        "description": "Runs 2 Mapping Task(s) in order: Stage Orders \u2192 mt_stage_orders \u2192 Build Summary \u2192 mt_build_order_summary \u2192 Send Alert (notification)",
+        "type": {
+          "string": "COMMAND"
+        },
+        "flowUrn": "urn:li:dataFlow:(informatica,shop-informatica.tf_nightly_orders,PROD)",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400052,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.tf_nightly_orders,PROD),orchestrate)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Taskflow Orchestration"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400053,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.tf_nightly_orders,PROD),orchestrate)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInputOutput",
+    "aspect": {
+      "json": {
+        "inputDatasets": [],
+        "outputDatasets": [],
+        "inputDatajobs": [
+          "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000002,PROD),transform)"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400054,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.tf_nightly_orders,PROD),orchestrate)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:informatica,shop-informatica)"
+          },
+          {
+            "id": "urn:li:container:b93d5c4a220fdc949ebb1e4b2d874a8d",
+            "urn": "urn:li:container:b93d5c4a220fdc949ebb1e4b2d874a8d"
+          },
+          {
+            "id": "urn:li:container:2c1e76a4a4b902deb479ea9bd8a0b191",
+            "urn": "urn:li:container:2c1e76a4a4b902deb479ea9bd8a0b191"
+          },
+          {
+            "id": "urn:li:dataFlow:(informatica,shop-informatica.tf_nightly_orders,PROD)",
+            "urn": "urn:li:dataFlow:(informatica,shop-informatica.tf_nightly_orders,PROD)"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400055,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:oracle,posdb.sales.raw_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400056,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:bigquery,shop_analytics.retail_stg.stg_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400057,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000001,PROD),transform)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInputOutput",
+    "aspect": {
+      "json": {
+        "inputDatasets": [
+          "urn:li:dataset:(urn:li:dataPlatform:oracle,posdb.sales.raw_orders,PROD)"
+        ],
+        "outputDatasets": [
+          "urn:li:dataset:(urn:li:dataPlatform:bigquery,shop_analytics.retail_stg.stg_orders,PROD)"
+        ],
+        "inputDatajobs": []
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400058,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:bigquery,shop_analytics.retail_stg.stg_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "upstreamLineage",
+    "aspect": {
+      "json": {
+        "upstreams": [
+          {
+            "auditStamp": {
+              "time": 0,
+              "actor": "urn:li:corpuser:unknown"
+            },
+            "dataset": "urn:li:dataset:(urn:li:dataPlatform:oracle,posdb.sales.raw_orders,PROD)",
+            "type": "TRANSFORMED"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400059,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:bigquery,shop_analytics.retail_mart.fct_daily_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400060,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000002,PROD),transform)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInputOutput",
+    "aspect": {
+      "json": {
+        "inputDatasets": [
+          "urn:li:dataset:(urn:li:dataPlatform:bigquery,shop_analytics.retail_stg.stg_orders,PROD)"
+        ],
+        "outputDatasets": [
+          "urn:li:dataset:(urn:li:dataPlatform:bigquery,shop_analytics.retail_mart.fct_daily_orders,PROD)"
+        ],
+        "inputDatajobs": [
+          "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000001,PROD),transform)"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400061,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:bigquery,shop_analytics.retail_mart.fct_daily_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "upstreamLineage",
+    "aspect": {
+      "json": {
+        "upstreams": [
+          {
+            "auditStamp": {
+              "time": 0,
+              "actor": "urn:li:corpuser:unknown"
+            },
+            "dataset": "urn:li:dataset:(urn:li:dataPlatform:bigquery,shop_analytics.retail_stg.stg_orders,PROD)",
+            "type": "TRANSFORMED"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400062,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:gcs,shop-landing/customers.csv,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400063,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:bigquery,shop_analytics.retail_mart.dim_customers,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400064,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000003,PROD),transform)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInputOutput",
+    "aspect": {
+      "json": {
+        "inputDatasets": [
+          "urn:li:dataset:(urn:li:dataPlatform:gcs,shop-landing/customers.csv,PROD)"
+        ],
+        "outputDatasets": [
+          "urn:li:dataset:(urn:li:dataPlatform:bigquery,shop_analytics.retail_mart.dim_customers,PROD)"
+        ],
+        "inputDatajobs": []
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400065,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:bigquery,shop_analytics.retail_mart.dim_customers,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "upstreamLineage",
+    "aspect": {
+      "json": {
+        "upstreams": [
+          {
+            "auditStamp": {
+              "time": 0,
+              "actor": "urn:li:corpuser:unknown"
+            },
+            "dataset": "urn:li:dataset:(urn:li:dataPlatform:gcs,shop-landing/customers.csv,PROD)",
+            "type": "TRANSFORMED"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400066,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.tf_nightly_orders,PROD),orchestrate)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInputOutput",
+    "aspect": {
+      "json": {
+        "inputDatasets": [],
+        "outputDatasets": [
+          "urn:li:dataset:(urn:li:dataPlatform:bigquery,shop_analytics.retail_mart.fct_daily_orders,PROD)"
+        ],
+        "inputDatajobs": [
+          "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000002,PROD),transform)"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400067,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:2c1e76a4a4b902deb479ea9bd8a0b191",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400068,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:4ca60de575da6caed9b48c342d9b62d0",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400069,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:b93d5c4a220fdc949ebb1e4b2d874a8d",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400070,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000001,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400071,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000002,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400072,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000003,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400073,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(informatica,shop-informatica.tf_nightly_orders,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400074,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000001,PROD),transform)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400075,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000002,PROD),transform)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400076,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.0abcde0Z000000000003,PROD),transform)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400077,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(informatica,shop-informatica.tf_nightly_orders,PROD),orchestrate)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400078,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "tag",
+    "entityUrn": "urn:li:tag:daily",
+    "changeType": "UPSERT",
+    "aspectName": "tagKey",
+    "aspect": {
+      "json": {
+        "name": "daily"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400079,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "tag",
+    "entityUrn": "urn:li:tag:domain:retail",
+    "changeType": "UPSERT",
+    "aspectName": "tagKey",
+    "aspect": {
+      "json": {
+        "name": "domain:retail"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400080,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "tag",
+    "entityUrn": "urn:li:tag:layer:mart",
+    "changeType": "UPSERT",
+    "aspectName": "tagKey",
+    "aspect": {
+      "json": {
+        "name": "layer:mart"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400081,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "tag",
+    "entityUrn": "urn:li:tag:layer:staging",
+    "changeType": "UPSERT",
+    "aspectName": "tagKey",
+    "aspect": {
+      "json": {
+        "name": "layer:staging"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400082,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "tag",
+    "entityUrn": "urn:li:tag:sla:tier1",
+    "changeType": "UPSERT",
+    "aspectName": "tagKey",
+    "aspect": {
+      "json": {
+        "name": "sla:tier1"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400083,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "tag",
+    "entityUrn": "urn:li:tag:tier:core",
+    "changeType": "UPSERT",
+    "aspectName": "tagKey",
+    "aspect": {
+      "json": {
+        "name": "tier:core"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797398400084,
+      "runId": "informatica-2026_12_16-00_00_00-fixture",
+      "lastRunId": "no-run-id-provided"
+    }
+  }
+]
