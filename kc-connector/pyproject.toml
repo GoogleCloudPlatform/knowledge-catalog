@@ -102,6 +102,7 @@ delta-lake = [
 # See docs/dlt.md.
 dlt = ["acryl-datahub==1.7.0.17"]
 dynamodb = ["acryl-datahub[dynamodb]==1.7.0.17"]
+elasticsearch = ["acryl-datahub[elasticsearch]==1.7.0.17"]
 # DataHub's fivetran extra pins wcmatch<11.0.0 (wcmatch==10.2.1,
 # GHSA-53pm-wgxf-c6qf, fixed in 11.2), cryptography<51.0.0 (while other extras
 # resolve cryptography 51.x), and snowflake-connector-python>=4.7.3 (vulnerable

@@ -1395,5 +1395,95 @@ class EndToEndRunWithProfileLevelsTest(unittest.TestCase):
     )
 
 
+class TwoLevelDatabaseTest(unittest.TestCase):
+  """Tests 2-level `database` profiles placing `schema` under `instance`."""
+
+  def test_converts_and_builds_instance_and_direct_schema_entries(self):
+    urn = "urn:li:dataset:(urn:li:dataPlatform:two-level-db,search-prod.orders-v1,PROD)"
+    entity = model.Entity(
+        urn=urn,
+        entity_type="dataset",
+        aspects={
+            "dataPlatformInstance": {
+                "platform": "urn:li:dataPlatform:two-level-db",
+                "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:two-level-db,search-prod)",
+            }
+        },
+    )
+
+    class _TwoLevelProfile(model.Profile):
+      source_type = "two-level-db"
+      platform = "two-level-db"
+      category = database.MAPPING
+      levels = (database.INSTANCE, database.SCHEMA)
+      entry_source_system = "ELASTICSEARCH"
+      properties_system = "ELASTICSEARCH"
+      fqn_system = "elasticsearch"
+      fqn_subtypes = {database.SCHEMA: "index"}
+      key_setting = "platform_instance"
+      recipe_settings = ("platform_instance",)
+      printable_settings = ()
+      recipe_rules = ()
+      normal_warnings = ()
+      aspects_read = frozenset({"schemaMetadata"})
+      resource_with_project = True
+
+      def top_level(self, key, settings):
+        return model.SourceObject(
+            level=database.INSTANCE,
+            name=key,
+            native_type="CLUSTER",
+            properties={},
+        )
+
+      def convert(self, entities, settings):
+        return model.Conversion(
+            (
+                model.SourceObject(
+                    level=database.SCHEMA,
+                    name="orders-v1",
+                    native_type="INDEX",
+                    properties={"schema_source": "DECLARED"},
+                    urn=urn,
+                    parent_urn=None,
+                ),
+            )
+        )
+
+    profile = _TwoLevelProfile()
+    target = import_items.Target(
+        project_number="123456789012",
+        location="us-central1",
+        entry_group="es-prod",
+        project_id="my-project",
+    )
+    converted = convert.convert(
+        profile,
+        "search-prod",
+        {"platform_instance": "search-prod"},
+        entities.DatahubOutput(
+            entities=(entity,),
+            records=1,
+            repeated_aspects=0,
+            run_id="r1",
+            last_observed_ms=1700000000000,
+        ),
+        allow_empty=False,
+    )
+    items = import_items.build(profile, converted, target)
+    self.assertEqual(len(items), 2)
+    inst, idx = items[0]["entry"], items[1]["entry"]
+    self.assertTrue(inst["name"].endswith("/entries/instance/search-prod"))
+    self.assertTrue(
+        idx["name"].endswith("/entries/instance/search-prod/schemas/orders-v1")
+    )
+    self.assertEqual(idx["parentEntry"], inst["name"])
+    self.assertEqual(idx["fullyQualifiedName"], "elasticsearch:index:search-prod.orders-v1")
+    self.assertEqual(
+        idx["entrySource"]["resource"],
+        "projects/my-project/instances/search-prod/schemas/orders-v1",
+    )
+
+
 if __name__ == "__main__":
   unittest.main()
