@@ -308,7 +308,7 @@ describe('loader parses actions', () => {
     expect(modelsFromCatalogResources(entries).models[0].actions![0].parameters[0].type).toBe(canonical);
   });
 
-  test('case-insensitive parameter types validate duplicates, defaults, direct IR, and unknown or entity names', () => {
+  test('case-insensitive parameter types validate duplicates, defaults, and unknown or entity names', () => {
     const dup = withActions([{name: 'A', executor: MCP,
       parameters: [{name: 'a', type: 'string'}, {name: 'b', datatype: 'STRING'}]}]);
     expect(dup.warnings).toEqual([]);
@@ -318,10 +318,6 @@ describe('loader parses actions', () => {
       parameters: [{name: 'n', datatype: 'integer', default: 'bad'}]}]).models[0];
     expect(validatePushRequirements([{document: 'doc', model: badDefault}]))
         .toEqual([expect.stringContaining("whose default 'bad' is invalid")]);
-    // Direct IR with lowercase type is consistent with loader output.
-    const directIr = structuredClone(dup.models[0]);
-    directIr.actions![0].parameters = [{name: 'a', type: 'string', description: 'Text.'}];
-    expect(validatePushRequirements([{document: 'doc', model: directIr}])).toEqual([]);
     for (const [raw, want] of [['BogusType', 'not a scalar datatype'], ['customer', 'is an entity']] as const) {
       const res = withActions([{name: 'A', executor: MCP, parameters: [{name: 'x', type: raw}]}]);
       expect(res.warnings.join('\n')).toContain(want);

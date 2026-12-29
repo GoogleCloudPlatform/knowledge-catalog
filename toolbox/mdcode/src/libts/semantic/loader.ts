@@ -762,7 +762,7 @@ const datasetBase = z.object({
   unique_keys: z.array(z.array(z.string())).optional(),
   // Supertype entity names (Ossie `extends`) -- entity-level inheritance. Only
   // datasets carry it; relationships have no `extends`.
-  extends: z.array(z.string()).min(1).optional(),
+  extends: z.array(z.string()).optional(),
   // Marks a conceptual entity with no physical table (see Entity.abstract): it
   // forms no node table and survives only as a label on its concrete
   // descendants. Distinct from an unbound `source` placeholder, which must fail
