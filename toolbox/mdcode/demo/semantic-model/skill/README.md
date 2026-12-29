@@ -922,7 +922,7 @@ above showing a judge reading `Orders` were recorded before the CLI action
 runner was removed.
 
 **A judgment can be wrong.** Writing this demo caught one returning non-JSON and
-one inventing an order total it could not read; the first fails closed,
+one inventing an order total it could not read; the first failed closed,
 correctly. A judgment that returns well-formed nonsense does not.
 Test every guard against a call it should refuse, not only against one it should
 allow.

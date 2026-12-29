@@ -237,15 +237,15 @@
             "$ref": "#/$defs/DialectExpression"
           },
           "allOf": [
-            { "not": { "contains": { "required": ["dialect"], "properties": { "dialect": { "const": "ANSI_SQL" } } }, "minContains": 2 } },
-            { "not": { "contains": { "required": ["dialect"], "properties": { "dialect": { "const": "BIGQUERY" } } }, "minContains": 2 } },
-            { "not": { "contains": { "required": ["dialect"], "properties": { "dialect": { "const": "SPANNER" } } }, "minContains": 2 } },
-            { "not": { "contains": { "required": ["dialect"], "properties": { "dialect": { "const": "MYSQL" } } }, "minContains": 2 } },
-            { "not": { "contains": { "required": ["dialect"], "properties": { "dialect": { "const": "POSTGRES" } } }, "minContains": 2 } },
-            { "not": { "contains": { "required": ["dialect"], "properties": { "dialect": { "const": "ALLOYDB" } } }, "minContains": 2 } },
-            { "not": { "contains": { "required": ["dialect"], "properties": { "dialect": { "const": "SNOWFLAKE" } } }, "minContains": 2 } },
-            { "not": { "contains": { "required": ["dialect"], "properties": { "dialect": { "const": "DATABRICKS" } } }, "minContains": 2 } },
-            { "not": { "contains": { "required": ["dialect"], "properties": { "dialect": { "const": "SQLSERVER" } } }, "minContains": 2 } }
+            { "not": { "contains": { "type": "object", "required": ["dialect"], "properties": { "dialect": { "const": "ANSI_SQL" } } }, "minContains": 2 } },
+            { "not": { "contains": { "type": "object", "required": ["dialect"], "properties": { "dialect": { "const": "BIGQUERY" } } }, "minContains": 2 } },
+            { "not": { "contains": { "type": "object", "required": ["dialect"], "properties": { "dialect": { "const": "SPANNER" } } }, "minContains": 2 } },
+            { "not": { "contains": { "type": "object", "required": ["dialect"], "properties": { "dialect": { "const": "MYSQL" } } }, "minContains": 2 } },
+            { "not": { "contains": { "type": "object", "required": ["dialect"], "properties": { "dialect": { "const": "POSTGRES" } } }, "minContains": 2 } },
+            { "not": { "contains": { "type": "object", "required": ["dialect"], "properties": { "dialect": { "const": "ALLOYDB" } } }, "minContains": 2 } },
+            { "not": { "contains": { "type": "object", "required": ["dialect"], "properties": { "dialect": { "const": "SNOWFLAKE" } } }, "minContains": 2 } },
+            { "not": { "contains": { "type": "object", "required": ["dialect"], "properties": { "dialect": { "const": "DATABRICKS" } } }, "minContains": 2 } },
+            { "not": { "contains": { "type": "object", "required": ["dialect"], "properties": { "dialect": { "const": "SQLSERVER" } } }, "minContains": 2 } }
           ]
         }
       },
@@ -1010,7 +1010,7 @@
           "$ref": "#/$defs/DataType"
         },
         "concept": {
-          "$ref": "#/$defs/NonEmptyText"
+          "$ref": "#/$defs/Identifier"
         },
         "field": {
           "$ref": "#/$defs/NonEmptyText"
@@ -1087,7 +1087,7 @@
           ],
           "properties": {
             "field": {
-              "pattern": "^[^.]+$"
+              "$ref": "#/$defs/FieldName"
             }
           },
           "not": {
@@ -1111,7 +1111,7 @@
           ],
           "properties": {
             "field": {
-              "pattern": "^[^.]+\\.[^.]+$"
+              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,127}\\.[A-Za-z_][A-Za-z0-9_]{0,127}$"
             }
           },
           "not": {
@@ -1150,7 +1150,7 @@
     "AffectedConcept": {
       "oneOf": [
         {
-          "$ref": "#/$defs/NonEmptyText"
+          "$ref": "#/$defs/Identifier"
         },
         {
           "type": "object",
@@ -1160,7 +1160,7 @@
           "additionalProperties": false,
           "properties": {
             "concept": {
-              "$ref": "#/$defs/NonEmptyText"
+              "$ref": "#/$defs/Identifier"
             },
             "operation": {
               "type": "string",
@@ -1173,7 +1173,7 @@
             "fields": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/NonEmptyText"
+                "$ref": "#/$defs/FieldName"
               },
               "uniqueItems": true
             }

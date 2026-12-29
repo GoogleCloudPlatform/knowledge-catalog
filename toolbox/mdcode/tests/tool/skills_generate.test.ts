@@ -994,4 +994,63 @@ entities_exclude: [Account]
       expect(await createSemanticRuntimes({path: dir, profile: 'ops', ctx: CTX}))
           .toEqual({error: expect.stringContaining("binds entity 'fulfillments' to third-party table")});
     });
+
+    test('validates non-action structure on unselected deployed profiles while skipping their action overrides and apply checks (b/601352639)', async () => {
+      writeModel('commerce.yaml', `version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: Account
+    source: ${SPANNER}/databases/commerce/tables/Accounts
+    primary_key: [account_id]
+    fields:
+      - name: account_id
+        datatype: String
+        expression:
+          nonportable_dialects: [{dialect: ANSI_SQL, expression: AccountId}]
+actions:
+  - name: rename_account
+    parameters:
+      - {name: account_id, concept: Account, field: account_id}
+    executor:
+      mcp: {server: ops-server, tool: rename_account}
+deployments:
+  - name: spanner_default
+    target: ${SPANNER}/databases/commerce/graphs/g_default
+  - name: spanner_other
+    target: ${SPANNER}/databases/commerce/graphs/g_other
+    profile: other
+`);
+      // Unselected deployed profile with an undeclared action override and an
+      // invalid action executor still passes skills-generate when default is selected.
+      writeModel('commerce.profile.other.yaml', `name: other
+entities:
+  - name: Account
+    fields:
+      - name: account_id
+        expression:
+          nonportable_dialects: [{dialect: ANSI_SQL, expression: AccountId}]
+actions:
+  - name: undeclared_action
+    executor:
+      mcp: {server: "", tool: ""}
+`);
+      const outDir = path.join(dir, 'skills-unselected');
+      expect(await skillsGenerate({out: outDir})).toBe(0);
+      expect(fs.existsSync(path.join(outDir, 'commerce', 'SKILL.md'))).toBe(true);
+
+      // An unknown non-action key on the unselected deployed profile fails skills-generate.
+      writeModel('commerce.profile.other.yaml', `name: other
+bogus_key: true
+entities:
+  - name: Account
+    source: ${SPANNER}/databases/commerce/tables/Accounts
+    fields:
+      - name: account_id
+        expression:
+          nonportable_dialects: [{dialect: ANSI_SQL, expression: AccountId}]
+`);
+      expect(await createSemanticRuntimes({path: dir, ctx: CTX}))
+          .toEqual({error: expect.stringContaining('bogus_key')});
+      expect(await skillsGenerate({out: path.join(dir, 'skills-bad'), force: true})).toBe(1);
+    });
 });

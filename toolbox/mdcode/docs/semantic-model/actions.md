@@ -873,9 +873,10 @@ on unused named profiles. A failure in any of the five checks stops the push:
   The list exists to answer *which actions change `Account`*. A typo is
   invisible on the page and would drop the action out of that answer.
 
-An action carrying a `sql` executor clears one more gate, and that one reads
-your database rather than your document: every statement is planned against the
-store your profile binds, as [described above](#statements-use-your-database-names).
+An action carrying a `sql` executor clears one more gate on a selected BigQuery
+or Spanner deployment, and that one reads your database rather than your
+document: every statement is planned against that store, as
+[described above](#statements-use-your-database-names).
 
 A model that breaks all five reports all five, one line each, and deploys
 nothing:

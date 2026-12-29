@@ -1005,8 +1005,12 @@ test('0.3.0.dev0/google schema nonportable_dialects uniqueness guards cover ever
   const dialects: string[] = defs.Dialect.enum;
   const np = defs.Expression.properties.nonportable_dialects;
   expect(np.maxItems).toBe(dialects.length);
-  const guarded = (np.allOf as any[]).map(c => c.not.contains.properties.dialect.const);
-  expect(guarded).toEqual(dialects);
+  const guards = np.allOf as any[];
+  expect(guards.map(c => c.not.contains.properties.dialect.const)).toEqual(dialects);
+  for (const c of guards) {
+    expect(c.not.minContains).toBe(2);
+    expect(c.not.contains.type).toBe('object');
+  }
 });
 
 describeAgreement('the 0.3.0.dev0/google schema and the loader agree on model documents',
@@ -1523,6 +1527,24 @@ describeAgreement('the 0.3.0.dev0/google schema and the loader agree on action p
         parameters: [{ name: 'x', type: 'Integer', required: true, default: 1 }],
       }];
     }), false],
+    ['a parameter with required true and null default', sales03(m => {
+      m.actions = [{
+        name: 'cancel_order',
+        parameters: [{ name: 'x', type: 'Integer', required: true, default: null }],
+      }];
+    }), false],
+    ['a parameter with whitespace-only concept', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ concept: '   ', field: 'order_id' }] }];
+    }), false],
+    ['a parameter with non-identifier concept', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ concept: '1bad', field: 'order_id' }] }];
+    }), false],
+    ['a parameter with whitespace-only field beside concept', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ concept: 'orders', field: '   ' }] }];
+    }), false],
+    ['a parameter with whitespace-only dotted field', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ field: ' . ' }] }];
+    }), false],
 
     // Duplicate parameters, guards, affects, and affects[].fields, plus empty string items.
     ['an action with exact duplicate parameters', sales03(m => {
@@ -1565,6 +1587,18 @@ describeAgreement('the 0.3.0.dev0/google schema and the loader agree on action p
       m.actions = [{
         name: 'cancel_order',
         affects: [{ concept: 'orders', operation: 'modify', fields: [''] }],
+      }];
+    }), false],
+    ['an action with a whitespace-only bare affects entry', sales03(m => {
+      m.actions = [{ name: 'cancel_order', affects: [' '] }];
+    }), false],
+    ['an action with a whitespace-only object affects concept', sales03(m => {
+      m.actions = [{ name: 'cancel_order', affects: [{ concept: ' ', operation: 'create' }] }];
+    }), false],
+    ['an action affects entry with a whitespace-only field name', sales03(m => {
+      m.actions = [{
+        name: 'cancel_order',
+        affects: [{ concept: 'orders', operation: 'modify', fields: [' '] }],
       }];
     }), false],
   ]);
