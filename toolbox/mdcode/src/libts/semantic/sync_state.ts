@@ -289,8 +289,8 @@ export class SemanticSyncState {
    * when `base.kcMetadata` is set and metadata storage is off. `listed` is the
    * entry group's listing; `readCatalog` reads the model as pull reads it, and
    * runs when an entry moved, a listed model entry carries
-   * `kcmd-push-state: writing`, or `base.kcMetadata` differs from the active
-   * metadata flag; `targetOf` maps a file name to its local path; `modelName`
+   * `kcmd-push-state: writing`, any recorded file has an active conflict, or
+   * `base.kcMetadata` differs from the active metadata flag; `targetOf` maps a file name to its local path; `modelName`
    * is the local model being pushed and scopes `pendingPush` retries to an
    * `UnfinishedPushError` for the pending or pushed model.
    */
@@ -325,8 +325,7 @@ export class SemanticSyncState {
         (err.anchorUpdateTime ??
           listedAnchors.find(
             e => modelNameOf(e) === err.model || entryIdOf(e.name) === err.model,
-          )?.updateTime ??
-          (listedAnchors.length === 1 ? listedAnchors[0].updateTime : undefined)) :
+          )?.updateTime) :
         undefined;
       const anchorMatches = !base.pendingAnchorUpdateTime ||
         (liveAnchorUpdateTime !== undefined &&

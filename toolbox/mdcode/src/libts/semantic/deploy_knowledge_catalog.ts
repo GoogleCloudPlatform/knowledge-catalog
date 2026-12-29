@@ -166,7 +166,8 @@ export interface KcDeployResult {
   // after the push. Set only by a dry run that finds something to remove.
   toRemove?: {entries: number; links: number};
   // True once any create, update, or delete RPC to Knowledge Catalog succeeds
-  // during `applyKnowledgeCatalog`, and false when no write succeeded.
+  // (2xx) or throws a transport error during `applyKnowledgeCatalog` (leaving
+  // server state unknown), and false when no write RPC succeeded or threw.
   mutatedCatalog?: boolean;
   // The model anchor's `updateTime` from the last successful anchor write
   // (or from the stored unchanged anchor when no write was needed).

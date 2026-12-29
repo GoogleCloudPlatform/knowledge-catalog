@@ -2750,7 +2750,7 @@ async function pullSemanticModel(
                   them :
                   quoted(deletedFiles)));
           const notes = [
-            ...vanillaProfiles.length ?
+            ...keeps && vanillaProfiles.length ?
                 [`Vanilla ${catalogModel!.version} models do not use sibling ` +
                  'profile files and keep profiles in their GOOGLE block.'] :
                 [],
