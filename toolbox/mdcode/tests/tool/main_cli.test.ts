@@ -276,7 +276,7 @@ describe('kcmd preserves numeric string CLI flags and positionals', () => {
     };
   }
 
-  test('import --out 0, 007, 123 and boolean-adjacent positional 007 write ' +
+  test('import --out 0, 007, 123 and boolean-adjacent positional 008 write ' +
            'to exact paths without touching the workspace model',
        () => {
          const {dir, modelPath, env} = makeWorkspace();
@@ -394,6 +394,57 @@ describe('kcmd preserves numeric string CLI flags and positionals', () => {
            const pr = runIn(dir, env, 'profiles', '--profile', '007');
            expect(pr.code).toBe(1);
            expect(pr.out).toContain("no profile '007'");
+         } finally {
+           fs.rmSync(dir, {recursive: true, force: true});
+         }
+       }, 60000);
+
+  test('empty string flags (--profile "", --out "", --path "") fail cleanly ' +
+           'without overwriting workspace models or duplicating errors',
+       () => {
+         const {dir, modelPath, env} = makeWorkspace();
+         try {
+           const inFile = path.join(dir, 'in.yaml');
+           fs.copyFileSync(IMPORT_FIXTURE, inFile);
+           const ttl = path.join(dir, 'sales.ttl');
+           fs.copyFileSync(OWL_FIXTURE, ttl);
+
+           const impEmpty = runIn(
+               dir, env, 'import', inFile, '--input', 'first-party',
+               '--flavor', 'google', '--out', '');
+           expect(impEmpty.code).toBe(1);
+           expect(impEmpty.out).toContain('--out requires a non-empty path');
+           expect(fs.readFileSync(modelPath, 'utf8')).toBe(WORKSPACE_SENTINEL);
+
+           const owlEmpty = runIn(dir, env, 'owl', 'import', ttl, '--out', '');
+           expect(owlEmpty.code).toBe(1);
+           expect(owlEmpty.out).toContain('--out requires a non-empty path');
+           expect(fs.readFileSync(modelPath, 'utf8')).toBe(WORKSPACE_SENTINEL);
+
+           const skEmpty = runIn(dir, env, 'skills-generate', '--out', '');
+           expect(skEmpty.code).toBe(1);
+           expect(skEmpty.out).toContain('--out requires a non-empty');
+           expect(fs.existsSync(path.join(dir, 'sales', 'SKILL.md')))
+               .toBe(false);
+
+           const mcpEmpty = runIn(dir, env, 'mcp', '--path', '');
+           expect(mcpEmpty.code).toBe(1);
+           expect(mcpEmpty.out).toContain('--path requires a non-empty path');
+
+           // profiles --profile "" rejects empty profile name cleanly even on a
+           // valid workspace or one with a broken profile (no duplicate rejects).
+           const prValid = runIn(dir, env, 'profiles', '--profile', '');
+           expect(prValid.code).toBe(1);
+           expect(prValid.out).toContain("no profile ''");
+
+           fs.writeFileSync(
+               path.join(path.dirname(modelPath), 'sales.profile.broken.yaml'),
+               'name: broken\nentities:\n  - name: missing_entity\n    source: bigquery.googleapis.com/projects/p/datasets/d/tables/t\n',
+               'utf8');
+           const prBroken = runIn(dir, env, 'profiles', '--profile', '');
+           expect(prBroken.code).toBe(1);
+           expect(prBroken.out).toContain("no profile ''");
+           expect(prBroken.out.match(/push rejects:/g)?.length ?? 0).toBe(1);
          } finally {
            fs.rmSync(dir, {recursive: true, force: true});
          }

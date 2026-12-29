@@ -184,26 +184,30 @@ export function collectEntityNames(entries: readonly Entry[]): string[] {
 }
 
 /**
- * Returns true when `entry` is owned by `owner`:
- *   * Non-semantic `Entry` values (those whose `entryType` does not satisfy
- *     `isSemanticEntryType`) are never owned, even when their ID matches
- *     `owner.ownedPrefixes`.
- *   * `EntryReference` values carry no `entryType` and match by prefix.
+ * Returns true when `entry` is a semantic `Entry` owned by `owner`:
+ *   * Non-semantic `Entry` values (those whose `entryType` is missing or does
+ *     not satisfy `isSemanticEntryType`) are never owned, even when their ID
+ *     matches `owner.ownedPrefixes`.
  *   * For `KcResources`, matches child entries under `owner.ownedPrefixes`
  *     (the model anchor itself is not a child prefix).
  *   * For `KcAnchor`, matches both the model anchor entry (`owner.anchorId`)
  *     and child entries under `owner.ownedPrefixes`.
  */
-export function isEntryOwner(
-    owner: KcOwner, entry: Entry|EntryReference): boolean {
-  if ('entryType' in entry && !isSemanticEntryType(entry.entryType ?? '')) {
-    return false;
-  }
+export function isEntryOwner(owner: KcOwner, entry: Entry): boolean {
+  if (!isSemanticEntryType(entry.entryType ?? '')) return false;
   if ('anchorId' in owner) {
     if (!owner.anchorId) return false;
-    if ('entryType' in entry && anchorId(entry) === owner.anchorId) return true;
+    if (anchorId(entry) === owner.anchorId) return true;
   }
   return startsWithAny(entryId(entry), owner.ownedPrefixes);
+}
+
+// EntryReference objects carry no `entryType`; link callers restrict candidate
+// links to semantic link types (`isModelLink`) before checking endpoint prefix
+// ownership.
+function isReferenceOwner(owner: KcOwner, ref: EntryReference): boolean {
+  if ('anchorId' in owner && !owner.anchorId) return false;
+  return startsWithAny(entryId(ref), owner.ownedPrefixes);
 }
 
 /**
@@ -212,8 +216,7 @@ export function isEntryOwner(
  */
 export function collectOwnedEntries(
     owner: KcOwner, entries: readonly Entry[]): Entry[] {
-  return entries.filter(
-      e => isSemanticEntryType(e.entryType ?? '') && isEntryOwner(owner, e));
+  return entries.filter(e => isEntryOwner(owner, e));
 }
 
 const LINK_CONTAINER_RE =
@@ -233,11 +236,11 @@ function collectOwnedReferences(
   //      `${m[1]}entries/` (`projects/<project>/locations/<location>/
   //      entryGroups/<entryGroup>/entries/`). A different prefix means `r`
   //      points to another entry group or project.
-  //   2. `isEntryOwner(owner, r)` is true (`r`'s entry ID belongs to `owner`).
+  //   2. `isReferenceOwner(owner, r)` is true (`r`'s entry ID belongs to `owner`).
   const m = link.name?.match(LINK_CONTAINER_RE);
   return link.entryReferences.filter(
       r => (!m || r.name.startsWith(`${m[1]}entries/`)) &&
-          isEntryOwner(owner, r));
+          isReferenceOwner(owner, r));
 }
 
 /**

@@ -312,6 +312,10 @@ cli.command('mcp', 'Run the Model Context Protocol (MCP) server')
     .action(async (options) => {
       const merged = withRawStringOptions(
           options, process.argv.slice(2), {strings: ['path']});
+      if (merged.path === '') {
+        console.error('Error: --path requires a non-empty path.');
+        process.exit(1);
+      }
       try {
         assertScopeSupported(merged.path ?? '.');
       } catch (err: any) {

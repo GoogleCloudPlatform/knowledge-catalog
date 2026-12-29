@@ -2021,13 +2021,14 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
       printRejects('    ', pushErrorsOf(doc.name, DEFAULT_PROFILE));
       continue;
     }
-    const available = only ? declared.filter(p => p.name === only) : declared;
+    const available =
+        only !== undefined ? declared.filter(p => p.name === only) : declared;
     // Naming a profile the model does not declare is a typo, not an empty
     // report: saying nothing would read as "this profile withholds nothing".
     // Checked before the inline-binding line below, because a model that
     // declares no profile documents still has to call a typo a typo -- saying
     // "no binding profiles" and exiting 0 answers a question nobody asked.
-    if (only && !available.length) {
+    if (only !== undefined && !available.length) {
       // A profile file under the reserved name is reported above, as push
       // reports it. So is a model file that does not load.
       if (modelProfiles.some(p => p.name === only) || !ownModel) continue;
@@ -2055,7 +2056,7 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
     const modelReported: ReadonlySet<string> = !ownModel ? new Set() :
         profileDeployed(ownModel.deployments, DEFAULT_PROFILE) ?
         missingText.inline.get(doc.name) ?? new Set() :
-        new Set(only ? [] : inline.items);
+        new Set(only !== undefined ? [] : inline.items);
     // The fields a named profile leaves to the model file's report, as push's
     // profile checks record them. When push stopped before those checks, they
     // run here against modelReported, only to learn that; nothing they give
@@ -2133,7 +2134,7 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
       // profile's warning that the full report prints under 'default', such as
       // the model file's restated unique keys, is left out here.
       const printedUnderDefault = (w: string) =>
-          !!ownModel && !only && inline.warnings.includes(w);
+          !!ownModel && only === undefined && inline.warnings.includes(w);
       let bindingInput: {spec: ProfileSpec; label: string}|undefined;
       if (model || ownModel) {
         try {
@@ -2182,7 +2183,7 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
     }
     // A deployment that names no profile deploys the inline bindings. They
     // are reported when push rejects them.
-    if (!only && ownModel) {
+    if (only === undefined && ownModel) {
       const errors = pushErrorsOf(doc.name, DEFAULT_PROFILE);
       if (errors.length) console.log(inlineHeader);
       printInline(ownModel, inline.warnings, errors.length > 0);
@@ -3354,6 +3355,9 @@ export async function owl(
         `(usage: kcmd owl import <file.ttl>).`);
     return 1;
   }
+  if (options.out === '') {
+    return printErrors('--out requires a non-empty path.');
+  }
 
   if (!fs.existsSync(file)) {
     console.error(`Error: file not found: ${file}`);
@@ -3609,6 +3613,9 @@ async function planOneImport(
         `--input '${input}' is not supported; use 'third-party' or ` +
         `'first-party'.`);
   }
+  if (options.out === '') {
+    return fail('--out requires a non-empty path.');
+  }
   const files = io.files ?? diskFiles;
   if (!io.source && !files.exists(file)) return fail(`file not found: ${file}`);
 
@@ -3857,6 +3864,9 @@ export interface SkillsGenerateOptions {
 // Returns a process exit code (0 on success).
 export async function skillsGenerate(options: SkillsGenerateOptions = {}):
     Promise<number> {
+  if (options.out === '') {
+    return printErrors('--out requires a non-empty directory path.');
+  }
   const ctx = context.ApiContext.default();
   const snapshot = await kcmd.CatalogSnapshot.fromPath('.', ctx);
   const legacy = legacyProfileFormErrors(snapshot);
@@ -3872,7 +3882,7 @@ export async function skillsGenerate(options: SkillsGenerateOptions = {}):
     ctx,
     transpileOutcomes,
     spannerDialects,
-    oneModel: options.name ?
+    oneModel: options.name !== undefined ?
         count => `--name applies to one skill, and this scope has ${
             count} models. Drop it and each takes its model's name.` :
         false,

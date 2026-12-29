@@ -96,6 +96,9 @@ export function parseRawCliArgs(
         continue;
       }
       if (singles.has(key)) {
+        // Single-value flags use last-value-wins rather than mri's array
+        // accumulation, matching standard CLI overrides and avoiding TypeError
+        // crashes on repeated flags such as `--out a --out b`.
         options[key] = itemVal;
       } else if (repeated.has(key)) {
         const prev = options[key];

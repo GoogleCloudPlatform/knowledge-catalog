@@ -368,6 +368,8 @@ describe(
                   'projects/dest/locations/us/entryGroups/eg/entries/' +
                   'shop/entities/MissingType',
             } as Entry;
+            expect(isEntryOwner(shopResources, missingTypeEntry)).toBe(false);
+            expect(isEntryOwner(shopAnchor, missingTypeEntry)).toBe(false);
             expect(
                 collectOwnedEntries(
                     shopResources, [...nonSemanticEntries, missingTypeEntry]))
@@ -393,14 +395,6 @@ describe(
             expect(isEntryOwner(shopAnchor, makeEntry('shop', MODEL_TYPE)))
                 .toBe(true);
 
-            const ref: EntryReference = {
-              name:
-                  'projects/dest/locations/us/entryGroups/eg/entries/' +
-                  'shop/entities/Orders',
-              type: 'SOURCE',
-            };
-            expect(isEntryOwner(shopResources, ref)).toBe(true);
-            expect(isEntryOwner(shopAnchor, ref)).toBe(true);
             const link = makeLink(
                 'shop-link', SEMANTIC_RELATIONSHIP_LINK_TYPE,
                 ['shop/entities/Orders', 'shop/entities/Customers']);

@@ -168,7 +168,7 @@ function stubClient(opts: {
   const update = spyOn(CatalogClient.prototype, 'updateEntry')
                      .mockImplementation(async () => opts.update ?? ok({}));
   const DEFAULT_SEMANTIC_TYPE =
-      'projects/dataplex-types/locations/global/entryTypes/semantic-entry';
+      'projects/dataplex-types/locations/global/entryTypes/semantic-action';
   const listed = (opts.existing ?? []).map(e => {
     const id = typeof e === 'string' ? e : e.id;
     const entryType = typeof e === 'string' ?
@@ -1986,6 +1986,7 @@ describe('deployKnowledgeCatalog: delete reconciliation', () => {
            {id: 'sales.entities.Help', type: CONCEPT_TYPE},
            {id: 'sales/metrics/KPI', type: DOC_TYPE},
            {id: 'sales/relationships/Notes', type: DOC_TYPE},
+           {id: 'sales/entities/Untyped', type: ''},
          ];
          const emitted = generateCatalogResources(models(DOCS)[0].model, OPTS);
          const held = new Map(emitted.entries.map((e, i) => {
