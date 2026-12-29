@@ -126,6 +126,7 @@ export function writeScope(dir: string, s: Scope): void {
   fs.writeFileSync(
       path.join(dir, 'catalog.yaml'),
       'scope: semantic-model.test-project.us.commerce_eg\n');
+  fs.rmSync(path.join(dir, '.kcmd'), {recursive: true, force: true});
   const eg = path.join(dir, 'catalog', 'EntryGroups', 'commerce_eg');
   fs.rmSync(eg, {recursive: true, force: true});
   fs.mkdirSync(eg, {recursive: true});

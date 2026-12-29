@@ -24,7 +24,7 @@ import {catalogForm} from '../../src/libts/semantic/pull_update';
 import {loadProfileFile} from '../../src/libts/semantic/resolve_profiles';
 import {loadSqlEngine} from '../../src/libts/semantic/sql_parser';
 import {readSyncState} from '../../src/libts/okf/sync_state';
-import {catalogFileDigests, SemanticSyncState} from '../../src/libts/semantic/sync_state';
+import {catalogFileDigests, entryTimes, SemanticSyncState} from '../../src/libts/semantic/sync_state';
 import {readSyncStateDocument, sha256Text, syncStatePath, writeSyncStateSection} from '../../src/libts/sync_state';
 import {importModel, owl, profiles, pull, push} from '../../src/tool/commands';
 import {passCatalogPreflight, passGraphChecks, passSourceCheck} from '../libts/mocks';
@@ -2421,6 +2421,11 @@ describe('sync recovery and staleLocal safety (b/601548256..b/601549598)', () =>
     writeCorruptSyncState('{bad json');
     expect(() => readSyncState(dir, GROUP))
         .toThrow(/locally edited files that differ from Knowledge Catalog will be preserved and reported as conflicts/);
+    expect(() => writeSyncStateSection(
+        dir, GROUP, 'semanticModel', {model: 'commerce', files: {}}, 'semantic'))
+        .toThrow(/Back up any locally edited model, profile, and overview files first/);
+    expect(() => writeSyncStateSection(dir, GROUP, 'entries', {}, 'split'))
+        .toThrow(/OKF bundle files are preserved as conflicts, whereas semantic model files are overwritten/);
 
     for (const flag of ['0', '1'] as const) {
       await withOssie03KcMetadata(flag, async () => {
@@ -2584,6 +2589,40 @@ describe('sync recovery and staleLocal safety (b/601548256..b/601549598)', () =>
         expect(record().files[PROFILE_PATH].remoteDeleted).toBe(true);
         expect(record().files[PROFILE_PATH].conflictRemoteDigest).toBeUndefined();
         expect(fs.readFileSync(profCopy, 'utf8')).toContain('was deleted in Knowledge Catalog');
+        // 4. Active conflict bypasses planPull's `unmoved` fast-path even when
+        //    listed timestamps match base.entries, and reverting the catalog to
+        //    rec.remoteDigest clears conflict flags and `.remote.*` while
+        //    preserving local edits.
+        fs.rmSync(dir, {recursive: true, force: true});
+        fs.mkdirSync(dir, {recursive: true});
+        process.chdir(dir);
+        writeWorkspace();
+        baseMocks();
+        catalogHolds(MODEL, listing('t1'));
+        expect(await pull()).toBe(0);
+        const edited4 = describedLocally(fs.readFileSync(modelFile(), 'utf8'));
+        fs.writeFileSync(modelFile(), edited4);
+        baseMocks();
+        catalogHolds(CHANGED, listing('t2'));
+        expect(await pull()).toBe(1);
+        expect(record().entries).toEqual(entryTimes(listing('t1')));
+        // Delete .remote.yaml and pull unseen CHANGED2 with t1 timestamps
+        // (matching base.entries): !hasConflict forces live digest check.
+        fs.rmSync(conflictCopy());
+        baseMocks();
+        catalogHolds(CHANGED2, listing('t1'));
+        expect(await pull()).toBe(1);
+        expect(fs.readFileSync(conflictCopy(), 'utf8')).toContain('Unseen W2 push.');
+        expect(record().files[MODEL_PATH].conflictRemoteDigest).toBe(digestOf(CHANGED2));
+        // Catalog reverts to MODEL (matching rec.remoteDigest): clears conflict
+        // flag, conflictRemoteDigest, and .remote.yaml while keeping edited4.
+        baseMocks();
+        catalogHolds(MODEL, listing('t1'));
+        expect(await pull()).toBe(0);
+        expect(record().files[MODEL_PATH].conflict).toBeUndefined();
+        expect(record().files[MODEL_PATH].conflictRemoteDigest).toBeUndefined();
+        expect(fs.existsSync(conflictCopy())).toBe(false);
+        expect(fs.readFileSync(modelFile(), 'utf8')).toBe(edited4);
       });
     }
 
@@ -2731,6 +2770,17 @@ describe('sync recovery and staleLocal safety (b/601548256..b/601549598)', () =>
         expect(record().pendingPush).toBe(true);
         expect(record().pendingAnchorUpdateTime).toBe('t2');
 
+        // A retry that fails before mutating the catalog restores the prior
+        // {pendingPush, pendingAnchorUpdateTime} record intact.
+        baseMocks();
+        stubKcForWrite('anchor', 't2');
+        spyOn(pullKc, 'pullKnowledgeCatalog').mockRejectedValue(
+            new pullKc.UnfinishedPushError(
+                'commerce', "its model entry's kcmd-push-state label still says writing", 't2'));
+        expect(await push({skipSourceCheck: true})).toBe(1);
+        expect(record().pendingPush).toBe(true);
+        expect(record().pendingAnchorUpdateTime).toBe('t2');
+
         // W2 later crashes leaving anchor writing at t3 (!== t2) -> W1 refuses!
         baseMocks();
         const blockedW2 = preflightLists(listing('t3'));
@@ -2765,14 +2815,32 @@ describe('sync recovery and staleLocal safety (b/601548256..b/601549598)', () =>
         .toThrow('Malformed semantic model sync state');
   });
 
-  test('b/601549282: post-push listEntries race omits entries timestamps when W2 moved or marked anchor writing', async () => {
+  test('b/601549282: post-push listEntries race omits entries timestamps on newer, writing, missing, or multi-anchor listings', async () => {
+    const anchorEntry = listing('t2').find(e => e.entryType?.endsWith('/entryTypes/semantic-model'))!;
+    const cases: ReadonlyArray<{
+      label: string;
+      postListing: Entry[];
+      anchorUpdateTime: string | undefined;
+      emptyNextCatalog?: boolean;
+    }> = [
+      {label: 'newer W2 anchor updateTime', postListing: listing('t3'), anchorUpdateTime: 't2'},
+      {
+        label: 'W2 anchor labeled writing',
+        postListing: listing('t2').map(e => e.entryType?.endsWith('/entryTypes/semantic-model') ?
+          {...e, entrySource: {labels: {'kcmd-push-state': 'writing'}}} as Entry : e),
+        anchorUpdateTime: 't2',
+      },
+      {label: 'missing anchor with anchorUpdateTime', postListing: [], anchorUpdateTime: 't2', emptyNextCatalog: true},
+      {label: 'missing anchor without anchorUpdateTime', postListing: [], anchorUpdateTime: undefined, emptyNextCatalog: true},
+      {
+        label: 'multiple anchors',
+        postListing: [...listing('t2'), {...anchorEntry, name: `${anchorEntry.name}_other`} as Entry],
+        anchorUpdateTime: 't2',
+      },
+    ];
     for (const flag of ['0', '1'] as const) {
       await withOssie03KcMetadata(flag, async () => {
-        for (const [label, postListing] of [
-          ['newer W2 anchor updateTime', listing('t3')],
-          ['W2 anchor labeled writing', listing('t2').map(e => e.entryType?.endsWith('/entryTypes/semantic-model') ?
-            {...e, entrySource: {labels: {'kcmd-push-state': 'writing'}}} as Entry : e)],
-        ] as const) {
+        for (const {label, postListing, anchorUpdateTime, emptyNextCatalog} of cases) {
           fs.rmSync(dir, {recursive: true, force: true});
           fs.mkdirSync(dir, {recursive: true});
           process.chdir(dir);
@@ -2782,16 +2850,22 @@ describe('sync recovery and staleLocal safety (b/601548256..b/601549598)', () =>
           preflightLists(listing('t1')).mockResolvedValue({
             success: true, created: 0, updated: 1, unchangedEntries: 0,
             deleted: 0, linked: 0, unchangedLinks: 0, unlinked: 0,
-            warnings: [], plan: [], mutatedCatalog: true, anchorUpdateTime: 't2',
+            warnings: [], plan: [], mutatedCatalog: true,
+            ...(anchorUpdateTime !== undefined ? {anchorUpdateTime} : {}),
           });
           listsAfterPush(postListing);
           expect(await push({}), label).toBe(0);
           expect(record().entries, label).toBeUndefined();
 
-          // Next push reads the catalog instead of trusting W2's timestamps, sees W2's change, and refuses.
+          // Next push reads the catalog instead of trusting an untrusted listing
+          // (including an empty catalog where the model was deleted) and refuses.
           baseMocks();
           const blocked = preflightLists(postListing);
-          catalogHolds(CHANGED, postListing);
+          if (emptyNextCatalog) {
+            spyOn(pullKc, 'pullKnowledgeCatalog').mockResolvedValue({models: [], warnings: []});
+          } else {
+            catalogHolds(CHANGED, postListing);
+          }
           expect(await push({}), label).toBe(1);
           expect(blocked, label).not.toHaveBeenCalled();
         }
@@ -2860,6 +2934,27 @@ describe('sync recovery and staleLocal safety (b/601548256..b/601549598)', () =>
 
     // Following the advice makes both pull and push --validate-only succeed.
     fs.rmSync(path.join(groupDir(), 'mysales.profile.prod.yaml'));
+    fs.renameSync(path.join(groupDir(), 'mysales.yaml'), modelFile());
+    baseMocks();
+    catalogHolds(vanillaModel, listing('t1'));
+    expect(await pull()).toBe(0);
+    baseMocks();
+    preflightLists(listing('t1'));
+    expect(await push({validateOnly: true, deployment: false, skipSourceCheck: true})).toBe(0);
+
+    // Stray profile already at the target stem (`commerce.profile.prod.yaml`)
+    // beside renamed `mysales.yaml` is flagged for deletion so renaming does
+    // not leave a forbidden sibling profile next to the vanilla model.
+    fs.rmSync(path.join(dir, '.kcmd'), {recursive: true, force: true});
+    writeWorkspace();
+    fs.renameSync(modelFile(), path.join(groupDir(), 'mysales.yaml'));
+    baseMocks();
+    catalogHolds(vanillaModel, listing('t1'));
+    const errStray = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await pull()).toBe(1);
+    const strayMsg = errors(errStray);
+    expect(strayMsg).toContain("delete 'commerce.profile.prod.yaml' and rename 'mysales.yaml' to 'commerce.yaml'");
+    fs.rmSync(profileFile());
     fs.renameSync(path.join(groupDir(), 'mysales.yaml'), modelFile());
     baseMocks();
     catalogHolds(vanillaModel, listing('t1'));

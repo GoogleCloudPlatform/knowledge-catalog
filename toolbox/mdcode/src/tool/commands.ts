@@ -1592,10 +1592,8 @@ async function recordSemanticPush(
     const anchor = anchors.length === 1 ? anchors[0] : undefined;
     const writing = anchors.some(
         e => e.entrySource?.labels?.[PUSH_STATE_LABEL] === PUSH_WRITING);
-    const mismatch = anchors.length > 1 ||
-        (!!anchorUpdateTime &&
-         (!anchor ||
-          (!!anchor.updateTime && anchor.updateTime !== anchorUpdateTime)));
+    const mismatch = !anchor ||
+        (!!anchorUpdateTime && anchor.updateTime !== anchorUpdateTime);
     if (writing || mismatch) listed = undefined;
   }
   syncState.recordPush(
