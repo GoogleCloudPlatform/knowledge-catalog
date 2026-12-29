@@ -1463,8 +1463,9 @@ describe('parameter description, required, and default', () => {
       });
 
   // Temporal scalar defaults: Time has no date or zone, DateTime is strictly
-  // civil, and DateTimeTz requires RFC 3339 / SQL:2003 form (`Z`/`z` or
-  // `±HH:MM` within -14:00..+14:00, UTC instant in years 0001..9999).
+  // civil, and DateTimeTz requires RFC 3339 `Z`/`z` or `±HH:MM` syntax with
+  // offsets in -14:00..+14:00 (BigQuery, Spanner, XSD dateTimeStamp) and UTC
+  // instants in years 0001..9999.
   test.each<[string, string, string|null]>([
     ['Date', '0001-01-01', null],
     ['Date', '0000-01-01', 'not one'],

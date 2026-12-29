@@ -92,10 +92,12 @@ export function storeMessage(
 }
 
 // What temporal parameters accept. DateTime is strictly civil (no timezone or
-// offset); DateTimeTz requires RFC 3339 / SQL:2003 form (`Z`/`z` or `±HH:MM`
-// within -14:00..+14:00, with UTC instant in 0001..9999); Time is time-of-day
-// with no date or timezone. BigQuery accepts any RFC 3339 offset natively, and
-// a Spanner runtime normalizes RFC 3339 offsets to UTC `Z`.
+// offset); DateTimeTz requires RFC 3339 syntax (`Z`/`z` or colon-separated
+// `±HH:MM`, colon also required by SQL:2003) with offsets within -14:00..+14:00
+// (BigQuery, Spanner, and XSD `dateTimeStamp` bounds) and UTC instants in
+// 0001..9999 (SQL:2003, BigQuery, and Spanner); Time is time-of-day with no
+// date or timezone. BigQuery accepts offsets in this range natively, and a
+// Spanner runtime normalizes them to UTC `Z`.
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_TIME = /^(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?$/;
 const DATE_TIME =

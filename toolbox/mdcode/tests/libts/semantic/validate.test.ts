@@ -624,6 +624,7 @@ describe('action statement pre-flight', () => {
       for (const actionsYaml of [
         '  - {name: Touch, executor: null}\n  - {name: Touch, executor: {sql: {statements: ["UPDATE account SET updated_at = @at WHERE id = @id"]}}}',
         '  - {name: Touch}\n  - {name: Touch, executor: {sql: {statements: ["UPDATE account SET updated_at = @at WHERE id = @id"]}}}',
+        '  - {name: Touch, executor: {sql: {statements: ["UPDATE account SET updated_at = @at WHERE id = @id"]}}}\n  - {name: Touch}',
       ]) {
         const r = await runWithActions(actionsYaml);
         expect('errors' in r).toBe(true);
@@ -641,6 +642,38 @@ describe('action statement pre-flight', () => {
         if ('errors' in r) {
           expect(r.errors[0].error).toContain('Omit the timezone');
         }
+      }
+
+      // Inline default Spanner deployment also suppresses "Omit the timezone"
+      // in localChecks even though kcErrors strips Spanner deployments from m.
+      const inlineText = [
+        'version: "0.3.0.dev0/google"',
+        'name: m',
+        'entities:',
+        '  - name: account',
+        '    source: spanner.googleapis.com/projects/p/instances/i/databases/db/tables/account',
+        '    primary_key: [id]',
+        `    fields: [{name: id, datatype: Integer, expression: ${ansi('id')}}, {name: updated_at, datatype: DateTime, expression: ${ansi('updated_at')}}]`,
+        `deployments: [{name: sp, target: ${SPANNER_TARGET}}]`,
+        'actions:',
+        '  - name: Touch',
+        '    executor: {sql: {statements: ["UPDATE account SET updated_at = @at WHERE id = @id"]}}',
+        '    parameters: [{field: account.id}, {name: at, field: account.updated_at, default: "2024-01-01T10:00:00Z"}]',
+      ].join('\n');
+      const inlineLoaded = loadModels(inlineText);
+      const inlineBase = {document: 'm.yaml', model: inlineLoaded.models[0]};
+      const inlineRes = await localChecks({
+        docs: [{name: 'm.yaml', text: inlineText}],
+        loaded: {models: [inlineBase], warnings: inlineLoaded.warnings},
+        models: [inlineBase],
+        profileDocs: () => [],
+        declaredBy: () => [],
+        load: {},
+      }, () => {});
+      expect('errors' in inlineRes).toBe(true);
+      if ('errors' in inlineRes) {
+        expect(inlineRes.errors[0].error).toContain("Change 'account.updated_at' to DateTimeTz");
+        expect(inlineRes.errors[0].error).not.toContain('Omit the timezone');
       }
     });
 

@@ -3231,4 +3231,30 @@ entities:
   expect(readCalls).toBe(0);
   expect(res.warnings).toEqual([]);
   expect(res.errors.some(e => e.includes('remove the whitespace around source'))).toBe(true);
+
+  const targetInput = `version: "0.3.0.dev0/google"
+name: shop
+deployments:
+  - name: prod
+    target: " cloudsql.googleapis.com/projects/p/locations/us/instances/i/databases/d/tables/orders"
+entities:
+  - name: orders
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
+    primary_key: [id]
+    fields:
+      - name: id
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}
+`;
+  let targetReadCalls = 0;
+  const targetRes = await importSemanticModelYaml(targetInput, {
+    flavor: 'google',
+    strict: true,
+    readDialects: async () => {
+      targetReadCalls++;
+      return {dialects: new Map(), databases: new Map(), failures: new Map()};
+    },
+  });
+  expect(targetRes.ok).toBe(false);
+  expect(targetReadCalls).toBe(0);
+  expect(targetRes.errors.some(e => e.includes('remove the whitespace around target'))).toBe(true);
 });
