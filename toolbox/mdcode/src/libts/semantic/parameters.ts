@@ -91,16 +91,20 @@ export function storeMessage(
   return sentence(withoutRepeatedStatement(text));
 }
 
-// What Spanner accepts for a DATE and a TIMESTAMP parameter. The zone is
-// required rather than defaulted, because a timestamp written without one
-// means a different instant to every reader who supplies the missing part.
+// What temporal parameters accept. DateTime is strictly civil (no timezone or
+// offset); DateTimeTz requires Z/z or a ±HH:MM / ±HHMM offset within
+// -14:00..+14:00; Time is time-of-day with no date or timezone.
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
-const RFC3339_TIMESTAMP =
-    /^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[-+]\d{2}:?\d{2})$/;
-// What a DateTime takes: a date and time, with a zone or without one. BigQuery
-// reads a DateTime as a DATETIME, a civil date and time with no zone.
+const ISO_TIME = /^(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?$/;
 const DATE_TIME =
-    /^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[-+]\d{2}:?\d{2})?$/;
+    /^(\d{4}-\d{2}-\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?$/;
+const RFC3339_TIMESTAMP =
+    /^(\d{4}-\d{2}-\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:([Zz])|[-+](\d{2}):?(\d{2}))$/;
+
+const MIN_INT64 = -9223372036854775808n;
+const MAX_INT64 = 9223372036854775807n;
+const MAX_NUMERIC_WHOLE_DIGITS = 29;
+const MAX_NUMERIC_FRACTIONAL_DIGITS = 9;
 
 // Whether `text` is a day that exists, written the one way Spanner reads.
 // `Date.parse` answers neither question: it accepts '03/04/2026', and it reads
@@ -110,6 +114,22 @@ function isCalendarDay(text: string): boolean {
   if (!ISO_DATE.test(text)) return false;
   const utc = new Date(`${text}T00:00:00Z`);
   return !Number.isNaN(utc.getTime()) && utc.toISOString().startsWith(text);
+}
+
+function isValidClock(hh: number, mm: number, ss: number): boolean {
+  return hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59 && ss >= 0 && ss <= 59;
+}
+
+function isValidOffset(offH: number, offM: number): boolean {
+  return offH >= 0 && offH <= 14 && offM >= 0 && offM <= 59 &&
+      (offH < 14 || offM === 0);
+}
+
+function isValidDateTimeTz(text: string): boolean {
+  const m = RFC3339_TIMESTAMP.exec(text);
+  return m !== null && isCalendarDay(m[1]) &&
+      isValidClock(Number(m[2]), Number(m[3]), Number(m[4])) &&
+      (m[5] !== undefined || isValidOffset(Number(m[6]), Number(m[7])));
 }
 
 /**
@@ -199,17 +219,34 @@ export function bindScalar(
         };
       }
       return {value: text, code};
-    case 'DateTime':
-      if (!DATE_TIME.test(text) || !isCalendarDay(text.slice(0, 10))) {
+    case 'Time': {
+      const m = ISO_TIME.exec(text);
+      if (!m || !isValidClock(Number(m[1]), Number(m[2]), Number(m[3]))) {
         return {
-          error: `'${param.name}' is a DateTime, but '${
-              text}' is not a date and time. Write it like ` +
-              `2026-03-04T10:00:00.`,
+          error: `'${param.name}' is a Time, but '${
+              text}' is not a time of day. Times are written HH:MM:SS without ` +
+              `a date or timezone.`,
         };
       }
       return {value: text, code};
+    }
+    case 'DateTime': {
+      const m = DATE_TIME.exec(text);
+      if (!m || !isCalendarDay(m[1]) ||
+          !isValidClock(Number(m[2]), Number(m[3]), Number(m[4]))) {
+        return {
+          error: isValidDateTimeTz(text) ?
+              `'${param.name}' is a DateTime, which has no timezone, but '${
+                  text}' includes one. Omit the timezone or use DateTimeTz.` :
+              `'${param.name}' is a DateTime, but '${
+                  text}' is not a date and time. Write it like ` +
+                  `2026-03-04T10:00:00 without a timezone.`,
+        };
+      }
+      return {value: text, code};
+    }
     case 'DateTimeTz':
-      if (!RFC3339_TIMESTAMP.test(text) || !isCalendarDay(text.slice(0, 10))) {
+      if (!isValidDateTimeTz(text)) {
         return {
           error: `'${param.name}' is a ${type}, but '${
                      text}' is not a timestamp. Timestamps are written like ` +
@@ -224,5 +261,65 @@ export function bindScalar(
       // -- the caller's text altered on the way to the store, by a rule
       // nothing states.
       return {value: `${raw}`, code};
+  }
+}
+
+function temporalPrecisionError(
+    name: string, text: string, storeName: string, sqlType: string,
+    maxDigits: number): string|undefined {
+  const frac = /\.(\d+)/.exec(text)?.[1].length ?? 0;
+  return frac > maxDigits ?
+      `'${name}' has ${frac} fractional second digits, but ${
+          storeName} ${sqlType} allows at most ${maxDigits}.` :
+      undefined;
+}
+
+/**
+ * Returns an error when `param.default` does not fit the SQL type limits of
+ * `store`, or `undefined` when it fits or has no valid scalar default.
+ */
+export function storeDefaultError(
+    param: ActionParameter, store: 'bigquery'|'spanner'): string|undefined {
+  if (param.default === undefined || param.default === null ||
+      param.type === undefined || 'error' in bindScalar(param, param.default)) {
+    return undefined;
+  }
+  const text = `${param.default}`.trim();
+  const storeName = store === 'bigquery' ? 'BigQuery' : 'Spanner';
+  switch (param.type) {
+    case 'Integer': {
+      const value = BigInt(text.startsWith('+') ? text.slice(1) : text);
+      return value < MIN_INT64 || value > MAX_INT64 ?
+          `'${param.name}' overflows ${storeName} INT64 ` +
+              `(${MIN_INT64} to ${MAX_INT64}).` :
+          undefined;
+    }
+    case 'Decimal': {
+      const [rawWhole, rawFrac = ''] = text.replace(/^[-+]/, '').split('.');
+      const whole = rawWhole.replace(/^0+/, '');
+      return whole.length > MAX_NUMERIC_WHOLE_DIGITS ||
+              rawFrac.length > MAX_NUMERIC_FRACTIONAL_DIGITS ?
+          `'${param.name}' exceeds ${storeName} NUMERIC limits (at most ` +
+              `${MAX_NUMERIC_WHOLE_DIGITS} whole digits and ` +
+              `${MAX_NUMERIC_FRACTIONAL_DIGITS} fractional digits).` :
+          undefined;
+    }
+    case 'DateTime':
+      return store === 'spanner' ?
+          `'${param.name}' is a civil DateTime, but Spanner has no DATETIME ` +
+              `type and binds DateTime as TIMESTAMP, which requires a ` +
+              `timezone. Use DateTimeTz with a timezone offset or omit the ` +
+              `default.` :
+          temporalPrecisionError(param.name, text, storeName, 'DATETIME', 6);
+    case 'Time':
+      return store === 'bigquery' ?
+          temporalPrecisionError(param.name, text, storeName, 'TIME', 6) :
+          undefined;
+    case 'DateTimeTz':
+      return temporalPrecisionError(
+          param.name, text, storeName, 'TIMESTAMP',
+          store === 'bigquery' ? 6 : 9);
+    default:
+      return undefined;
   }
 }

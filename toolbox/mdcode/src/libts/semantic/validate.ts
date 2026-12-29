@@ -24,7 +24,7 @@ import {GraphElement, resolveKeyFieldColumn} from './graph_ddl';
 import {Action, ActionParameter, allMetrics, CANONICAL_DATA_TYPES, checkedJoinSides, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionDialectFor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, hasUsableKey, isFieldBound, matchesKey, Metric, ProfileSpec, referencedSide, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
 import {article, databaseOf, dialectLookupKey, entitiesWord, entityWord, flavorOf, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, uncoveredJoinMessage, undefinedEndpointProblem, writtenSource} from './loader';
 import {declaredName, lowerAscii, MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem} from './names';
-import {bindScalar, followedBy, storeCodeFor, storeMessage} from './parameters';
+import {bindScalar, followedBy, storeCodeFor, storeDefaultError, storeMessage} from './parameters';
 import {DeclaredConcept, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance, survivingModel} from './resolve_inheritance';
 import {appliedProfileWarnings, applyProfile, AvailabilityReport, columnBinding, DeclaredProfiles, DEFAULT_PROFILE, DialectLoad, effectiveProfileJoin, effectiveProfileKeys, excludedEntitiesOf, fieldLabel, hasStatedProfileJoin, importHint, inheritanceErrorOf, isHalfBoundProfileJoin, keyAndJoinFieldRoles, loadProfileFile, LocalCheckError, MissingTextRecord, missingTextRecord, namedProfileErrors, profileDeployed, ProfileFiles, profileKeyState, profileUncoveredJoinMessage, ProfileWarning, pruneUnavailable, readProfileSpecs, reservedProfileNameError, resolvedEntities, sourcesDialect, targetKeysFor, transpileAdvice, TranspileOutcomes, undeclaredProfileError, unknownKeyOrJoinFieldErrors, unresolvedEntities} from './resolve_profiles';
 import {fieldExpression as spannerFieldExpression, generateSpannerPropertyGraph} from './spanner';
@@ -110,12 +110,12 @@ export function validatePushRequirements(
           opts.load?.siblingProfiles?.get(document)));
     }
 
-    // An action reaches Knowledge Catalog only, so its checks are
+    // An action reaches Knowledge Catalog only, so most checks are
     // target-independent: each parameter's type must resolve to something in
     // the ontology, the executor must carry the coordinates a runtime needs to
     // dispatch it, and each guard must name a constraint the model declares.
-    // (The "exactly one executor kind" rule is already guaranteed by the loader
-    // schema, so it cannot reach here.)
+    // SQL actions targeting BigQuery or Spanner also check parameter defaults
+    // against that store's type limits.
     errors.push(...validateActions(
         model, document, !!opts.fieldsPruned, true, opts.load ?? {}));
 
@@ -1085,9 +1085,9 @@ export function validateActions(
       undefined;
   // A deployment that applies a profile refuses a sql executor in the model
   // file, and reads the profile's own statements in its tables' dialect.
-  const dialects = actions.some(a => a.executor?.kind === 'sql') ?
-      modelStatementDialects(model, load) :
-      [];
+  const hasSql = actions.some(a => a.executor?.kind === 'sql');
+  const dialects = hasSql ? modelStatementDialects(model, load) : [];
+  const stores: Array<'bigquery'|'spanner'> = hasSql ? actionStores(model) : [];
   for (const action of actions) {
     const where =
         `action '${action.name}' in model '${model.name}' (${document})`;
@@ -1115,6 +1115,15 @@ export function validateActions(
         if ('error' in bound) {
           errors.push(`${where} has parameter '${param.name}' whose default '${
               param.default}' is invalid: ${bound.error}`);
+        } else if (action.executor?.kind === 'sql') {
+          for (const store of stores) {
+            const storeErr = storeDefaultError(param, store);
+            if (storeErr) {
+              errors.push(
+                  `${where} has parameter '${param.name}' whose default '${
+                      param.default}' is invalid: ${storeErr}`);
+            }
+          }
         }
       }
       const identity = param.type ?? '';
@@ -1211,6 +1220,15 @@ export function validateActions(
     }
   }
   return errors;
+}
+
+// The distinct SQL target stores declared on `model`.
+function actionStores(model: SemanticModel): Array<'bigquery'|'spanner'> {
+  const {bigQuery, spanner} = googleDeploymentTargets(model);
+  return [
+    ...(bigQuery.length ? ['bigquery' as const] : []),
+    ...(spanner.length ? ['spanner' as const] : []),
+  ];
 }
 
 // The dialect the statements of `model` are read in: that of its tables, or
@@ -3259,11 +3277,40 @@ function statementParameterTypes(
   return types;
 }
 
-// BigQuery's type for a declared parameter type. BigQuery has DATETIME, a date
-// and time with no time zone, for `DateTime`. Spanner has no such type and
-// takes TIMESTAMP for it, as storeCodeFor gives.
+// BigQuery's type for a declared parameter type. BigQuery has DATETIME for
+// `DateTime` and TIME for `Time`. Spanner has neither type and binds them as
+// TIMESTAMP and STRING, as storeCodeFor returns.
 function bigQueryCodeFor(type: string): string {
-  return type === 'DateTime' ? 'DATETIME' : storeCodeFor(type);
+  if (type === 'DateTime') return 'DATETIME';
+  if (type === 'Time') return 'TIME';
+  return storeCodeFor(type);
+}
+
+// Store-specific parameter default errors for parameters referenced by
+// `pending.sql`, deduplicated by declared parameter name.
+function statementStoreDefaultErrors(
+    pending: PendingStatement, names: string[],
+    store: 'bigquery'|'spanner'): string[] {
+  const byName = new Map(pending.action.parameters.map(p => [p.name, p]));
+  const declared = [...byName.keys()];
+  const seen = new Set<string>();
+  const errors: string[] = [];
+  for (const name of names) {
+    const paramName = boundParameter(name, declared);
+    if (!paramName || seen.has(paramName)) continue;
+    seen.add(paramName);
+    const param = byName.get(paramName)!;
+    const error = storeDefaultError(param, store);
+    if (error) {
+      errors.push(
+          `action '${pending.action.name}' in model '${pending.model}' (${
+              pending.document}): statement ${
+              pending.index + 1} binds parameter '${
+              param.name}' whose default '${param.default}' is invalid: ${
+              error}`);
+    }
+  }
+  return errors;
 }
 
 
@@ -3307,6 +3354,18 @@ export async function validateSpannerActionStatements(
 
   const errors: string[] = [];
   for (const {target, statements} of byDatabase.values()) {
+    const toPlan: Array<{pending: PendingStatement; names: string[]}> = [];
+    for (const pending of statements) {
+      const names = referencedParameters(pending.sql);
+      const defaultErrors =
+          statementStoreDefaultErrors(pending, names, 'spanner');
+      if (defaultErrors.length) {
+        errors.push(...defaultErrors);
+      } else {
+        toPlan.push({pending, names});
+      }
+    }
+    if (!toPlan.length) continue;
     const store = `Spanner database '${target.project}/${target.instance}/${
         target.database}'`;
     const opened = await spanner.createSession(
@@ -3318,15 +3377,14 @@ export async function validateSpannerActionStatements(
       // statements must not proceed as though it had.
       errors.push(
           `could not open a session on ${store} to verify the sql executor ` +
-          `statements in model '${statements[0].model}' (${
-              statements[0].document}): ${
+          `statements in model '${toPlan[0].pending.model}' (${
+              toPlan[0].pending.document}): ${
               storeMessage(opened.message, opened.status)}`);
       continue;
     }
     try {
-      for (const pending of statements) {
-        const types = statementParameterTypes(
-            pending.action, referencedParameters(pending.sql));
+      for (const {pending, names} of toPlan) {
+        const types = statementParameterTypes(pending.action, names);
         const params: Record<string, null> = {};
         const paramTypes: Record<string, {code: string}> = {};
         for (const [name, code] of Object.entries(types)) {
@@ -3377,6 +3435,12 @@ export async function validateBigQueryActionStatements(
       // BigQuery infers parameter types only when the request declares none,
       // so a statement that reads an untyped parameter declares none.
       const names = referencedParameters(pending.sql);
+      const defaultErrors =
+          statementStoreDefaultErrors(pending, names, 'bigquery');
+      if (defaultErrors.length) {
+        errors.push(...defaultErrors);
+        continue;
+      }
       const types =
           statementParameterTypes(pending.action, names, bigQueryCodeFor);
       const declared = pending.action.parameters.map(p => p.name);
