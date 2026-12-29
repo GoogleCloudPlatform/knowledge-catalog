@@ -22,12 +22,10 @@
 # effect, since a rule takes effect where something references it.
 #
 # One of the judgments compares the call against a row in the database, which
-# a judge can settle only if it can read the database. Running this demo
-# therefore takes a judge that has been given one -- a `store` on the judge the
-# agent hires. Giving a judge your tables belongs to whoever embeds the
-# runtime, so no kcmd flag offers it. No kcmd command line runs an action or
-# hires a judge, so the rules below are settled only by an application that
-# embeds the runtime.
+# a host or agent can check only if it reads the database first. `kcmd`
+# validates and publishes these actions and constraints and generates the
+# Agent Skill; it does not run actions or evaluate guards. Enforcing the rules
+# below belongs to the calling agent or external host.
 #
 # What this costs: every gate is a model call, and a model can answer two
 # identical calls differently. Don't copy the `$25` ceiling below -- a threshold
@@ -154,9 +152,9 @@ actions:
       - {concept: LineItem, operation: create, fields: [type, amount, memo]}
       - {concept: Order, operation: modify, fields: [total]}
     # Which rules this call must pass, and the only place a constraint
-    # takes effect. Each one costs at least one model call, and the first
-    # also costs a read, because it is about a number that is in the
-    # database rather than in the call.
+    # takes effect. An external host or judge evaluates each rule before
+    # writing, and the first rule depends on an order total stored in the
+    # database rather than passed in the arguments.
     guards:
       - CreditWithinOrderTotal
       - CreditUnderReviewThreshold
@@ -172,10 +170,10 @@ actions:
         total. A rule reads the memo, so a fact left out of it is a fact
         the rule cannot weigh.
 
-# The rules, settled by a judge reading the attempted call and, where the
-# rule is about something on record, the record. All four are what
-# `IssueCredit` guards on, and they carry all three consequences: escalate,
-# warn and reject.
+# The rules that gate `IssueCredit`, carrying all three on_violation
+# outcomes: escalate, warn, and reject. A host or agent checking them
+# evaluates the attempted call and, where a rule depends on stored data,
+# obtains that data before deciding.
 constraints:
   - name: CreditWithinOrderTotal
     judgment: >-

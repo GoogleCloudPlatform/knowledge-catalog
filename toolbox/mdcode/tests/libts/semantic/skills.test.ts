@@ -58,9 +58,8 @@ function rt(model: SemanticModel, over: Partial<SemanticRuntime> = {}):
   };
 }
 
-// The fixture's action is performed by MCP, which the runtime will not wrap.
-// Most tests here want the case an agent actually meets, so they give it a
-// `sql` executor and no guard.
+// The fixture's action is performed by MCP, which omits SQL transaction rules.
+// Most tests here want a `sql` executor and no guard.
 const RUNNABLE: Partial<Action> = {
   executor: {
     kind: 'sql',
@@ -347,18 +346,25 @@ describe('the rules on a reference page', () => {
   });
 });
 
-describe('when the runtime would refuse the call', () => {
+describe('when an action is runnable or blocked', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
 
-  test('a guarded action is runnable, because the runtime settles it', () => {
-    // The guard is settled in words, which is the runtime's job and not the
-    // reading agent's: an agent that judged its own call would be the
-    // constrained thing certifying itself. So the skill is written for a
-    // runtime that has a judge, and carries no flag about one.
+  test('a guarded action is runnable when its executor, store, and guards resolve', () => {
+    // `skills-generate` takes no judge flag; guard evaluation belongs to the
+    // host framework that wraps these actions as tools.
     const out = generate(rt(withAction(model, {executor: RUNNABLE.executor})));
     expect(out.files['SKILL.md']).not.toContain('--judge');
     expect(out.files['SKILL.md'])
         .toContain('puts the action\'s guards to a judge');
+    expect(out.files['SKILL.md'])
+        .toContain('Check every rule before opening a write transaction.');
+    expect(out.files['SKILL.md'])
+        .not.toContain('Every rule is settled before the write opens a transaction');
+    expect(out.files['references/place-order.md'])
+        .toContain(
+            'Check each rule before writing. If a rule depends on stored data, ' +
+            'obtain that data before deciding; do not treat a rule as passed ' +
+            'when the required data is missing.');
     expect(out.warnings.join(' ')).not.toContain('runnable');
   });
 
@@ -425,7 +431,7 @@ describe('when the runtime would refuse the call', () => {
   });
 });
 
-describe('what a key matching nothing costs', () => {
+describe('what a key matching nothing requires from the caller or host', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
 
   // The model-level instruction tells an agent never to invent an identifier,
@@ -444,22 +450,26 @@ describe('what a key matching nothing costs', () => {
     expect(out).toContain('the key has to come from somewhere else');
   });
 
-  test('a sql executor promises the refusal it performs', () => {
-    // Every argument is a scalar, so a wrong key reaches the statement rather
-    // than failing a resolve ahead of it. This runtime runs the statement, so
-    // it can say what happens next: no rows written, action failed, rolled
-    // back. An agent that does not know this hedges on a call that is safe to
-    // get wrong.
-    expect(generate(rt(noEntities)).files['SKILL.md'])
-        .toContain('costs you the call rather than the data');
+  test('a sql executor instructs the caller or host to verify keys and roll back empty matches', () => {
+    // No in-repo runner executes `sql` actions or rolls back zero-row writes;
+    // the skill frames key verification and empty-match rollback as caller or
+    // host responsibilities.
+    const out = generate(rt(noEntities)).files['SKILL.md'];
+    expect(out).toContain(
+        'For a `sql` action, the caller or host executes the statements ' +
+        'against the store.');
+    expect(out).toContain(
+        'Verify the key before writing, and roll back the transaction if a ' +
+        'statement matches no rows');
+    expect(out).not.toContain('costs you the call rather than the data');
   });
 
-  test('another kind does not promise what it does not perform', () => {
-    // The fixture's own executor is MCP. Another system does the write, and
-    // nothing here knows whether that system refuses a statement matching no
-    // row -- so the section is still emitted, without the promise.
+  test('a remote executor omits the sql transaction guidance', () => {
+    // The fixture's own executor is MCP, which calls another system rather
+    // than running SQL statements directly.
     const out = generate(rt(model)).files['SKILL.md'];
     expect(out).toContain('## Finding a record');
+    expect(out).not.toContain('For a `sql` action');
     expect(out).not.toContain('costs you the call rather than the data');
   });
 });
@@ -852,17 +862,15 @@ describe('golden skill: the fixture generates these exact files', () => {
   // executor the action carries, and whether the profile bound a store. Each
   // golden is named for its pair, so the axis reads off the filename.
   //
-  //   sql_bound     sql executor, store bound      -- runs
-  //   sql_unbound   sql executor, no store         -- nothing to run against
-  //   mcp           mcp executor, store bound      -- store is fine, the write
-  //                                                   cannot be rolled back
+  //   sql_bound     sql executor, store bound      -- runnable
+  //   sql_unbound   sql executor, no store         -- no bound store
+  //   mcp           mcp executor, store bound      -- runnable with MCP coords
   //
-  // The fourth pair is not here on purpose: an unbound profile refuses every
-  // action whatever its executor, so mcp_unbound would re-check sql_unbound.
+  // The fourth pair is omitted because an unbound profile still marks an MCP
+  // executor runnable; sql_unbound covers the no-store case.
   //
-  // The fixture performs PlaceOrder over MCP, which `kcmd` does not wrap, so
-  // the two `sql` cases swap the executor in. Guards are untouched throughout
-  // -- `guardedSql` changes the executor and nothing else.
+  // The two `sql` cases swap a `sql` executor into the fixture while leaving
+  // its guards untouched.
   const guardedSql = withAction(model, {
     executor: {
       kind: 'sql',
@@ -872,25 +880,22 @@ describe('golden skill: the fixture generates these exact files', () => {
 
   const CASES = [
     {
-      // The case an agent actually meets: bound to a store, so the guarded
-      // action is runnable and the section carries a command line.
+      // Bound to a store, so the guarded `sql` action is runnable and the read
+      // snippet is emitted.
       golden: 'actions_place_order.sql_bound.skill.golden.md',
       runtime: rt(guardedSql),
     },
     {
-      // The same action under a profile that binds no store. Calling one
-      // needs a store, so nothing here runs -- and the snippet that reads the
-      // store directly goes too, which is the one thing a binding changes
-      // outside "Running an action".
+      // The same action under a profile that binds no store. A `sql` action
+      // needs a store, so nothing here is runnable and the store read snippet
+      // is omitted.
       golden: 'actions_place_order.sql_unbound.skill.golden.md',
       runtime: rt(guardedSql, {store: undefined}),
     },
     {
-      // The authored MCP executor, still bound to a store. Reads work and the
-      // `gcloud` snippet stays; only the write is refused, because it would
-      // commit outside the transaction. The one case whose executor kind is
-      // not `sql`, so it is what checks that the reference page does not move
-      // when the executor does.
+      // The authored MCP executor, bound to a store. Emits MCP coordinates in
+      // "Running an action" and verifies that the reference page stays
+      // byte-identical when the executor changes.
       golden: 'actions_place_order.mcp.skill.golden.md',
       runtime: rt(model),
     },

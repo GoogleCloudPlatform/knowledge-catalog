@@ -984,22 +984,23 @@
     },
     "ActionParameter": {
       "type": "object",
+      "description": "One scalar parameter of an action: either standalone (with name and type or datatype) or projected from a field (with concept and field, or field as Concept.field; name defaults to the field name).",
       "additionalProperties": false,
       "properties": {
         "name": {
           "$ref": "#/$defs/NonEmptyText"
         },
         "type": {
-          "type": "string"
+          "$ref": "#/$defs/DataType"
         },
         "datatype": {
-          "type": "string"
+          "$ref": "#/$defs/DataType"
         },
         "concept": {
-          "type": "string"
+          "$ref": "#/$defs/NonEmptyText"
         },
         "field": {
-          "type": "string"
+          "$ref": "#/$defs/NonEmptyText"
         },
         "description": {
           "$ref": "#/$defs/NonEmptyText"
@@ -1014,12 +1015,129 @@
           "type": "boolean"
         },
         "default": {}
+      },
+      "oneOf": [
+        {
+          "required": [
+            "name",
+            "type"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "datatype"
+                ]
+              },
+              {
+                "required": [
+                  "concept"
+                ]
+              },
+              {
+                "required": [
+                  "field"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "required": [
+            "name",
+            "datatype"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "type"
+                ]
+              },
+              {
+                "required": [
+                  "concept"
+                ]
+              },
+              {
+                "required": [
+                  "field"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "required": [
+            "concept",
+            "field"
+          ],
+          "properties": {
+            "field": {
+              "pattern": "^[^.]+$"
+            }
+          },
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "type"
+                ]
+              },
+              {
+                "required": [
+                  "datatype"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "required": [
+            "field"
+          ],
+          "properties": {
+            "field": {
+              "pattern": "^[^.]+\\.[^.]+$"
+            }
+          },
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "concept"
+                ]
+              },
+              {
+                "required": [
+                  "type"
+                ]
+              },
+              {
+                "required": [
+                  "datatype"
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "not": {
+        "required": [
+          "required",
+          "default"
+        ],
+        "properties": {
+          "required": {
+            "const": true
+          }
+        }
       }
     },
     "AffectedConcept": {
       "oneOf": [
         {
-          "type": "string"
+          "$ref": "#/$defs/NonEmptyText"
         },
         {
           "type": "object",
@@ -1029,7 +1147,7 @@
           "additionalProperties": false,
           "properties": {
             "concept": {
-              "type": "string"
+              "$ref": "#/$defs/NonEmptyText"
             },
             "operation": {
               "type": "string",
@@ -1042,8 +1160,9 @@
             "fields": {
               "type": "array",
               "items": {
-                "type": "string"
-              }
+                "$ref": "#/$defs/NonEmptyText"
+              },
+              "uniqueItems": true
             }
           },
           "if": {
@@ -1086,19 +1205,23 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/ActionParameter"
-          }
+          },
+          "uniqueItems": true
         },
         "guards": {
           "type": "array",
           "items": {
-            "type": "string"
-          }
+            "$ref": "#/$defs/NonEmptyText"
+          },
+          "uniqueItems": true
         },
         "affects": {
           "type": "array",
+          "description": "JSON Schema rejects exact duplicate entries via uniqueItems; kcmd also rejects any repeated (concept, operation) pair.",
           "items": {
             "$ref": "#/$defs/AffectedConcept"
-          }
+          },
+          "uniqueItems": true
         },
         "ai_context": {
           "$ref": "#/$defs/AiContext"

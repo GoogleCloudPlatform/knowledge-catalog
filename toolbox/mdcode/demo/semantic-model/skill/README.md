@@ -56,23 +56,24 @@ from them. So:
 - `kcmd`, built from this repository: `npm install && npm run build` in
   `toolbox/mdcode`, which leaves the binary at `dist/kcmd`. Put it on your
   `PATH`.
-- A Google Cloud project with Spanner and Vertex AI enabled, and
-  `gcloud auth application-default login` done.
+- A Google Cloud project with Spanner enabled, and
+  `gcloud auth application-default login` done. Enable Vertex AI only if your
+  own agent host uses Vertex AI; `kcmd` makes no Vertex AI calls.
 - A Spanner instance to create a database on.
-- A coding agent that reads Agent Skills. The transcripts below are Claude Code
-  and Gemini CLI, both headless; the install table covers the others.
+- A coding agent that reads Agent Skills. The historical transcripts below used
+  Claude Code and Gemini CLI, both headless; the install table covers the
+  others.
 
 Commands below use `my-project` and `my-instance`. Substitute your own in these
 commands, in `catalog.yaml` where `scope` uses `my-project`, in
 `catalog/EntryGroups/commerce_demo/commerce.profile.spanner.yaml`, and in the
-`spanner` deployment in `commerce.yaml`.
+`spanner` deployment in `commerce.yaml`. Set `GOOGLE_CLOUD_PROJECT` and
+`GOOGLE_CLOUD_LOCATION` only if your own agent host uses Vertex AI.
 
 ```bash
 export PROJECT=my-project
 export INSTANCE=my-instance
 export DATABASE=semantic_skill_demo
-export GOOGLE_CLOUD_PROJECT="$PROJECT"
-export GOOGLE_CLOUD_LOCATION=us-central1
 ```
 
 ## 1. The model
@@ -179,8 +180,10 @@ different things:
 `escalate` means a person could allow it but nothing automatic can. `warn` lets
 the write through and reports. `reject` is a flat no. The fourth rule,
 `CreditWithinOrderTotal`, is about a number that is in the database rather than
-in the call. A judge is shown the arguments and nothing else, so that one is
-recorded here and settled by nothing; see [Limits](#10-limits).
+in the call. Because `kcmd` ships no action runner or judge, and a caller or
+host that inspects only the call's arguments cannot see that stored row without
+reading the store first, this rule belongs in the database schema; see
+[Limits](#10-limits).
 
 A constraint is inert until something references it. `guards:` on the action is
 what gives these four effect; a constraint nobody names is documentation.
@@ -321,10 +324,10 @@ every profile's tables exist in Knowledge Catalog.
 
 > These four were recorded when `kcmd` shipped a CLI action runner (`kcmd action
 > run`) that took a judge and could give that judge the store to read. That
-> command has been removed and no judge reads a store any more; that hook was
-> taken out of the runtime. They are pasted as they were rather than
-> corrected, because a transcript that was never printed is not evidence of
-> anything.
+> command and its action runtime were later removed; today `kcmd` publishes
+> models and generates skills without running actions or judges. They are pasted
+> as they were rather than corrected, because a transcript that was never
+> printed is not evidence of anything.
 > They are kept because what they show (one action, four rules, and every
 > one of the three `on_violation` outcomes) is not shown anywhere else.
 
@@ -345,9 +348,10 @@ number. What it does instead is not predictable: this run said it could not
 tell, and an earlier run of the same call answered that $3.00 exceeded a total
 of $2.50, a figure nothing in the database supports. A judge that cannot read
 either blocks a call it should pass or invents the fact it was missing, and you
-do not get to choose which. **That is what this rule does today**, and it is why
-a rule about a stored number belongs in the schema rather than in a judgment.
-Back when a judge could read, the same call looked like this:
+do not get to choose which. **That is why a rule about a stored number belongs
+in the schema rather than in a judgment**, and why any host that checks guards
+from arguments alone cannot settle it. Back when that earlier runner let a judge
+read the store, the same call looked like this:
 
 ```console
 $ kcmd action run IssueCredit --judge --judge-reads-store \
@@ -359,14 +363,14 @@ Running 'IssueCredit' on projects/my-project/instances/my-instance/databases/sem
 Error: Action 'IssueCredit' is guarded by 'CreditWithinOrderTotal' (...), and gemini-2.5-flash (us-central1) judged that it does not hold for this call: The credit amount of 20.00 exceeds the order total of 18.00. Please request a credit amount that does not exceed the order total. The model marks this rule 'escalate', so an approver may allow it; nothing here can. A credit cannot exceed the total of the order it credits. Lower the credit amount, or split it across the orders it actually covers. No transaction was opened, so nothing was written.
 ```
 
-When a judge could read the store, it wrote its own `SELECT`, from the model,
-and refused against the real total. What survives the removal of store reads is
-the rest of that message: which rule, the rule's own words, the judge's reason,
-the consequence the model attaches, the advice the model wrote for this case, and
-the fact that nothing was written. That whole message is what a reading agent
-gets back, for every rule a judge can still settle.
+When that earlier judge could read the store, it wrote its own `SELECT`, from
+the model, and refused against the real total. The rest of that refusal format
+shows what a host enforcing guards should report back to a reading agent: which
+rule failed, the rule's own words, the reason, the consequence the model
+attaches, the advice the model wrote, and that nothing was written.
 
-Handed no judge at all, the runtime fails closed rather than writing unchecked:
+Handed no judge at all, the earlier runner failed closed rather than writing
+unchecked:
 
 ```console
 $ kcmd action run IssueCredit \
@@ -374,9 +378,9 @@ $ kcmd action run IssueCredit \
 Error: Action 'IssueCredit' is guarded by 'CreditWithinOrderTotal', 'CreditUnderReviewThreshold' and 'CreditIsNotSplitToAvoidReview', which are settled by reading the call, and this runtime was given no judge to ask. Running it would apply a write the model says must be checked first, so it is refused rather than run unchecked.
 ```
 
-That refusal is still the runtime's behaviour for any caller that supplies no
-judge: rather than applying a write the model says must be checked first, it
-stops before a transaction opens.
+`kcmd` no longer ships an action runner or judge. A host or agent framework
+that enforces guards should follow that same fail-closed rule and stop before
+opening a transaction whenever a required guard cannot be checked.
 
 And the `reject` consequence, the one an approver cannot wave through:
 
@@ -394,9 +398,8 @@ Error: Action 'IssueCredit' is guarded by 'CreditIsNotSplitToAvoidReview' (...),
 $15 is under every numeric ceiling in the model. What the rule caught is the
 memo saying what the $15 is for.
 
-Every rule is settled before a transaction opens, which is why each of these
-says nothing was written. A refusal is not a rollback, and no rule ever sees the
-write it gates.
+In those historical runs, every rule was settled before a transaction opened,
+which is why each transcript reports that nothing was written.
 
 ## 5. Generate the skill
 
@@ -443,15 +446,17 @@ The model supplies what is specific to this business; the derivation supplies
 what is true of guarded actions in general, so the model does not have to repeat
 it.
 
-Then **Finding a record**. This is the part worth dwelling on, because a skill of
-writes has an obvious hole in it: a request names a person and a day, and the
-action wants a key. The section opens by saying what a wrong key costs:
+Then **Finding a record**. A skill of writes has an obvious gap: a request
+names a person and a day, while the action wants a key. The section opens by
+saying where the key comes from and what the caller or host must do for a `sql`
+action:
 
-> A key that matches no record costs you the call rather than the data: a
-> statement that writes no rows fails the action and rolls the whole transaction
-> back, so nothing is half-applied and nothing is silently skipped. Guessing a
-> key is therefore safe to be wrong about, and not safe to be right about by
-> accident.
+> This skill offers writes, not reads. When you are given a name or a
+> description where an action wants a key, the key has to come from somewhere
+> else: ask the caller, or read the store directly. For a `sql` action, the
+> caller or host executes the statements against the store. Verify the key
+> before writing, and roll back the transaction if a statement matches no rows
+> so a multi-statement action never commits partially.
 
 Then the generator emits the read path: the `gcloud` line for this store, and
 the schema to write SQL against:
@@ -507,13 +512,12 @@ Everything above is true of this model wherever it is deployed. This section is 
 An agent that runs continuously should be handed these actions as tools by its own framework, which puts the action's guards to a judge before opening a transaction, and refuses rather than writing unchecked when it cannot settle one the model requires.
 ```
 
-Then **What happens when you call one**: the three states a call comes back in,
-and the fourth case that is not a state:
+Then **What happens when you call one**: the protocol for checking rules before
+writing, the three call states, and the advisory warning case:
 
 > A call can also come back applied **and** carry warnings. That means the change
-> landed and a rule still went unmet, or went unchecked. Report both. Reporting
-> only the success tells the caller the write met every rule the model states,
-> which is the one thing it did not.
+> landed and an advisory rule went unmet, or went unchecked. Report both the
+> change and the warnings so the caller knows which rules did not hold.
 
 `references/issue-credit.md` is the page for the action: an argument table, the
 model's `ai_context` for this action, each of the four rules with its `judgment`
@@ -564,9 +568,9 @@ so the state each one starts from is the state the previous one left.
 > `kcmd action run ... --judge --judge-reads-store` command line, and they are
 > kept because nothing else shows an agent meeting a rule it cannot talk its way
 > past.**
-> That command and those flags have since been removed, and no judge reads a
-> store any more; that hook was taken out of the runtime. Read them for
-> what the agent did with a refusal, not as what the CLI runs today.
+> That command, those flags, and the in-repo action runtime have since been
+> removed. Read them for what the agent did with a refusal, not as what the CLI
+> runs today.
 
 ### A request that gets refused
 
@@ -756,13 +760,12 @@ this run is evidence about the harness, not about the model, and a harness that
 reasoned differently, or a cheaper one, might well have gone ahead and tried the
 split.
 
-What makes the split impossible is the runtime, not the harness, and the case
-that shows it is the `reject` transcript in [section
-4](#what-the-rules-caught-when-something-was-settling-them): the same rule, the
-same wording, refused before a transaction opened with nothing written. That one
-is a guarantee, but read the note above it. No command line here reaches that
-guarantee today, so what this run rests on is a harness behaving well, and a
-harness behaving well is the thing the guarantee exists to not depend on.
+Preventing a split reliably takes a host or tool framework outside the agent, as
+in the historical `reject` transcript in [section
+4](#what-the-rules-caught-when-something-was-settling-them). Because `kcmd`
+ships no action runner or judge, nothing in this repository enforces that rule
+today. A bare skill relies on the agent harness following its instructions
+unless an external host mediates the write.
 
 ### Where the store ended up
 
@@ -879,14 +882,13 @@ what may be done and under what rules is the same bytes.
 
 ## 10. Limits
 
-**No command line in this repository runs an action or settles a guard right
-now, so this demo no longer runs end to end from the shell.** The runtime
-settles guards for a caller that hands it a judge, and the one caller that did
-(the ADK agent this directory used to hold) was removed when the demo became a
-skill. The rules, the judgments, the `on_violation` routing and the judge itself
-are all still in the library and still tested; what is missing is a caller wired
-to them. Until one is back, the transcripts on this page are a record rather
-than something you can reproduce from `kcmd`.
+**No code in this repository runs an action or settles a guard, so this demo
+does not execute writes from `kcmd`.** The earlier CLI action runner, judge, and
+ADK agent were removed. `kcmd` validates and publishes actions and constraints
+to Knowledge Catalog and generates the Agent Skill. Executing actions and
+enforcing guards belong to an external host or agent framework, so the
+transcripts on this page are a historical record rather than commands `kcmd`
+runs today.
 
 **The AlloyDB skill omits a canned CLI read command.** While both the `spanner`
 and `alloydb` skills emit the full physical table and column schema map (`GoogleSQL`
@@ -910,12 +912,14 @@ as a judgment here for the contrast with `CreditWithinOrderTotal`, which is
 about a number on record, and because a demo needs all three `on_violation`
 values.
 
-**`CreditWithinOrderTotal` is declared and not enforced.** The total it compares
-against is a row, and a judge is shown the call's arguments and nothing else.
-The rule is in `commerce.yaml` because the model is where the policy is
-recorded, and an agent reading the action is told about it; what settles it is
-the schema, not a guard. The transcripts above showing a judge reading `Orders`
-were recorded before store reads were removed.
+**`CreditWithinOrderTotal` depends on stored data, not only call arguments.**
+The total it compares against lives in a database row rather than in the call's
+arguments, so any host or judge that checks only the arguments cannot settle it
+without reading the store first. The rule stays in `commerce.yaml` so the model
+documents the policy and the generated skill tells a reading agent about it,
+while enforcement belongs in the database schema. The historical transcripts
+above showing a judge reading `Orders` were recorded before the CLI action
+runner was removed.
 
 **A judgment can be wrong.** Writing this demo caught one returning non-JSON and
 one inventing an order total it could not read; the first fails closed,
@@ -959,5 +963,4 @@ model is the thing under version control.
 - [`docs/semantic-model/skills.md`](../../../docs/semantic-model/skills.md):
   what `skills-generate` emits and why, section by section.
 - [`docs/semantic-model/actions.md`](../../../docs/semantic-model/actions.md):
-  actions, executors, `affects`, guards, judged constraints, and the runtime that
-  settles them.
+  actions, executors, `affects`, guards, and judged constraints.

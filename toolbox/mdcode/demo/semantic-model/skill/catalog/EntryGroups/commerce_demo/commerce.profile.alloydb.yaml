@@ -23,11 +23,10 @@
 #     renamed column is enough to show that a field is a logical name rather than
 #     a column with a nicer spelling.
 #
-#   * The statements are PostgreSQL. The runtime never rewrites SQL a profile
-#     author wrote -- it is handed to the database as typed -- so a profile is
-#     where dialect belongs. The parameters are still `@name`, because that is
-#     one syntax across every backend; the AlloyDB client rewrites them to `$1`,
-#     `$2` on the way out.
+#   * The statements are PostgreSQL. `kcmd` never rewrites SQL a profile author
+#     wrote, so a profile is where dialect belongs. Parameters use `@name`
+#     syntax across every backend; a PostgreSQL host binds them to positional
+#     parameters (`$1`, `$2`) when executing.
 #
 # If you are running against a different project, region, cluster, or database,
 # those names appear in each `source` below and in the `alloydb` deployment's

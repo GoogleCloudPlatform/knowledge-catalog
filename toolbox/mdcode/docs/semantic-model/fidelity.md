@@ -168,9 +168,9 @@ agree on every structural row and differ only where a Spanner target has no
 13. **Constraints.** A constraint reaches Knowledge Catalog only, as one
     `semantic-constraint` entry under the model entry, and `pull` reads it back.
     Every other push target deploys nothing for it and warns once. Publishing is
-    all that push does with a constraint; what settles one is a run, and the
-    runtime an application embeds is what puts each guard to a judge before the
-    write.
+    all that push does with a constraint. No code in this repository runs a
+    judge or dispatches actions; evaluating guards before a write belongs to the
+    host or agent framework.
 14. **Binding profiles and deployments.** A model may define several physical
     realizations in sibling `<model>.profile.<name>.yaml` files and reference
     them from `deployments` (see [Binding profiles](profiles.md) and

@@ -661,8 +661,8 @@ different parts of the same model:
   declared one, so a model can state one default and a profile override only
   where the write differs;
   `executor: null` withdraws it explicitly. Only an `mcp`, `rest` or `grpc`
-  executor may be that default; a `sql` one is rejected in a model the profile
-  names, and belongs in the profile itself.
+  executor may be that default; a `sql` one is rejected on any profile named by
+  a deployment, and belongs in the profile itself.
 - Profiles are **binding-only**: a profile sets physical facets, may exclude
   concrete entities with `entities_exclude`, may leave a field unbound with
   `fields_exclude`, and may leave metrics out with `metrics_exclude`. It cannot
@@ -704,7 +704,9 @@ writes nothing.
   `ai_context`, a `metric`, or a relationship's `from`/`to` is rejected, naming
   the offending path.
 - **Unknown name**: a profile element whose `name` is not in the logical model
-  is rejected. Profiles bind declarations; they do not add them.
+  is rejected (for `actions`, push checks this only on profiles named by a
+  deployment and skips action overrides on unused named profiles). Profiles
+  bind declarations; they do not add them.
 - **Unknown key**: a key that neither a profile nor the model file takes at
   that level is rejected, and the error lists the keys the profile takes there.
 - **Incomplete profile**: a push checks every named profile of each model it
@@ -764,9 +766,10 @@ writes nothing.
   dry run; a table that is missing or inaccessible fails and names it. Push's
   validation phase also dry-runs the graph DDL of each BigQuery deployment it
   deploys, so a mistyped column fails before anything is written.
-- **Rejected DML**: where a deployment targets Spanner or BigQuery, every
-  statement in an action's `sql` executor is planned against that store without
-  running it, and a store that refuses one fails the push and quotes back why.
+- **Rejected DML**: where a selected deployment targets Spanner or BigQuery,
+  every statement in an action's `sql` executor is planned against that store
+  without running it, and a store that refuses one fails the push and quotes
+  back why.
   The profile is what picks the store, so the same statement can pass under one
   profile and fail under another. A deployment targeting **AlloyDB** is the
   exception: its statements are checked for shape but never sent anywhere, so

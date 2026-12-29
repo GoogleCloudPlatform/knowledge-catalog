@@ -17,7 +17,7 @@ Resolve the buyer to a customer before calling.
 
 ## Rules that apply to this call
 
-Each is settled before anything is written, from the attempted call and, where the rule is about something on record, the record.
+Check each rule before writing. If a rule depends on stored data, obtain that data before deciding; do not treat a rule as passed when the required data is missing.
 
 ### OrderWithinCustomerCredit
 

@@ -10,8 +10,9 @@
 --
 -- PostgreSQL folds an unquoted identifier to lower case, so a schema written in
 -- CamelCase would answer to names it was not written in. Everything here is
--- lower case, and the runtime double-quotes every identifier it generates, so
--- what the profile says a column is called is what reaches the database.
+-- lower case, and `kcmd skills-generate` double-quotes every identifier it
+-- generates, so what the profile says a column is called is what reaches the
+-- database.
 --
 -- Money is numeric rather than double precision, for the same reason as on the
 -- Spanner side: an order's total is an exact sum of exact amounts, and binary

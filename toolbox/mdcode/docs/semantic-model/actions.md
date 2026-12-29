@@ -46,9 +46,8 @@ second example, a customer-service credit, comes in once the rules get harder to
 write.
 
 The commands here are `kcmd`, which reads a model, pushes it, and derives the
-tools an agent is handed under a binding profile. What the model states holds
-for any runtime that reads it, and the library `kcmd` is built on is the same
-one a service would embed.
+Agent Skill and tool metadata an agent receives under a binding profile. What
+the model states holds for any host or agent framework that reads it.
 
 ## When to use an action
 
@@ -472,12 +471,13 @@ there is what makes it apply to that action. Put the reference on the action
 rather than on the constraint, because the same rule may gate `TransferFunds`
 and leave `CloseAccount` alone.
 
-That rule is the honest shape of a balance check and it is also one nothing here
-enforces: the balance is a row, a judge is shown the arguments and no more, and
-a rule it cannot settle it reports as not holding, which under `reject` refuses
-every call. Declared this way it is a policy on record and a schema constraint
-waiting to be written, not a control. Keep reading with that in mind; [what a
-guard can see](#what-a-guard-can-see) explains why.
+That rule is the honest shape of a balance check and it is also one nothing in
+this repository enforces: the balance lives in a database row rather than in the
+call's arguments, so a host or caller that inspects only the arguments cannot
+settle it without reading the store first (and a fail-closed check would refuse
+every call under `reject`). Declared this way it is a policy on record and a
+schema constraint waiting to be written, not a control. Keep reading with that
+in mind; [what a guard can see](#what-a-guard-can-see) explains why.
 
 Whatever dispatches the call is what checks its guards, and it checks every one
 of them before the call, with the arguments bound and before any transaction
@@ -536,11 +536,11 @@ all, and a sentence buys you a model call and a verdict that can move.
 Leave it in whatever dispatches the call; the model has no home for it today,
 which is in [what is not modeled yet](#what-is-not-modeled-yet).
 
-A rule that turns on a stored value is the second. Nothing fetches that value
-for the judge, so the sentence gets settled against a figure the model supplied
-itself or refused for want of one. Write the rule down anyway if the model is
-where your policy lives, and enforce it in your schema; see
-[what a guard can see](#what-a-guard-can-see).
+A rule that turns on a stored value is the second. A host or caller that
+inspects only the call's arguments cannot see that stored value without reading
+the store first, so an argument-only check cannot settle it reliably. Write the
+rule down anyway if the model is where your policy lives, and enforce it in your
+schema; see [what a guard can see](#what-a-guard-can-see).
 
 Every constraint must state `on_violation`, and any of the three words will do.
 Omit it and the push fails, because an unmarked constraint would reject, and
@@ -548,19 +548,17 @@ that's too strong a consequence to inherit by silence.
 
 ### What a guard can see
 
-A guard is checked before the call, with the arguments bound and before any
-transaction opens. It sees one thing: the arguments it was handed. A rule about
-the arguments (for example, whether the memo the caller wrote names a real
-service failure) is settled completely, because the arguments are the whole of
-what it reads.
+A guard is meant to be checked before the call, with the arguments bound and
+before any transaction opens. When a host or caller evaluates a guard from the
+call's arguments alone, a rule about those arguments (for example, whether the
+memo the caller wrote names a real service failure) can be settled directly.
 
-Nothing settles a rule about a stored value the call doesn't carry. A judge is
-given the rule, the action and the arguments, and goes nowhere for anything
-else, so *the credit must not exceed the total of the order* has no total to
-compare against. The judge is instructed to treat a rule it cannot settle from
-the arguments as one that does not hold and to say in its reason what was
-missing (a safe failure, not a working check). Put that rule in your schema,
-where the store enforces it inside the transaction.
+A rule about a stored value the call doesn't carry (for example, *the credit
+must not exceed the total of the order*) cannot be settled from the call's
+arguments alone. A host or caller that only receives the rule, the action, and
+the arguments has no stored total to compare against, so it must either fetch
+the stored data first or fail closed and report what was missing. Put that rule
+in your database schema, where the store enforces it inside the transaction.
 
 Nothing settles a rule about the state a write *leaves behind*, either. "An
 order's total equals the sum of its lines" has nothing to look at when the guard
@@ -584,8 +582,8 @@ consistent:
 2. **Name fields model-qualified.** Write `LineItem.memo` rather than "the
    memo". A push resolves every `Entity.field` token in the text against your
    model and fails when the entity declares no such field, so a rename can't
-   leave your sentence pointing at nothing. It also tells a reader which value
-   the rule is about, which the judge cannot go and fetch.
+   leave your sentence pointing at nothing. It also tells a reader or host which
+   stored value the rule refers to when the arguments alone do not carry it.
 3. **Say what doesn't count.** A rule with no negative example gets graded
    against whatever the model guesses you had in mind. The sentence "A memo
    that states only that the customer requested a credit does not satisfy this
@@ -593,8 +591,8 @@ consistent:
    memo is.
 4. **Leave the consequence out of the prose.** What happens on a breach is
    `on_violation`. A judgment ending "…otherwise escalate to a supervisor"
-   states a routing nothing reads, and the engine routes by the field
-   regardless.
+   duplicates policy in prose instead of letting the host or agent framework
+   route by the `on_violation` field.
 5. **Keep it to one condition.** When your sentence needs "and also", the
    second half is a second constraint. One `on_violation` can't carry two
    consequences, so two conditions that end differently can't share a
@@ -698,10 +696,12 @@ prose, in a form a search can read.
 reduces to arithmetic over `Order` and `LineItem` at all, so there's nowhere
 else to put them but a policy document nothing links to.
 
-**Rule 1 is arithmetic against a row, and nothing here settles it.** It compares
-the amount argument against a number that lives in the database, and a judge
-sees the arguments only, so the rule is recorded in the model and enforced in
-your schema; see [what a guard can see](#what-a-guard-can-see). Rule 2 is the
+**Rule 1 is arithmetic against a row, and nothing in this repository settles
+it.** It compares the amount argument against a number that lives in the
+database rather than in the call's arguments, so a host or caller that checks
+only the arguments cannot settle it without reading the store first; record the
+policy in the model and enforce it in your schema (see
+[what a guard can see](#what-a-guard-can-see)). Rule 2 is the
 same comparison against a literal rather than a row, and that difference is the
 whole reason it stays out of the model. Rule 4 reads on the credits already
 sitting on the order, so it is the same case as rule 1.
@@ -746,11 +746,9 @@ The bottom row of table 2 applies the strictest-outcome rule from section 2:
 an `escalate` with nothing stricter beside it holds the first call, and rule 4's
 `reject` decides the second.
 
-**Status: a run doesn't compute the strictest outcome.** The runtime puts the
-guards to the judge in the order your model declares them and stops at the
-first one that fails without being advisory. What comes back is that guard's
-outcome rather than the strictest of them, and a `warn` collected on the way
-there doesn't travel with the refusal.
+**Status: no code in this repository runs a judge or dispatches actions.** Any
+host or agent framework that enforces guards follows the strictest-outcome rule
+above.
 
 ## 3. Say what it changes
 
@@ -851,8 +849,9 @@ whatever this reports would have stopped your deploy:
 kcmd push --validate-only
 ```
 
-Once your document parses, five checks run over every action, and a failure in
-any of them stops the push:
+Once your document parses, five static checks run over every action in the
+model and in every profile named by a deployment. Push skips action overrides
+on unused named profiles. A failure in any of the five checks stops the push:
 
 - **Every parameter has a type the model can settle** (projected from a field,
   or a scalar datatype you named). A `concept` the model doesn't declare, a
@@ -955,11 +954,13 @@ carries the write rather than a pointer to whoever performs it:
   arrived with the call would declare nothing, and a gate can't check what was
   never declared.
 
-Every one of those reads the statement text. The last check reads your database:
-as [described above](#statements-use-your-database-names), the store your
-profile binds parses, resolves and type-checks each statement before the push
-publishes anything, so a name the database doesn't have stops the push rather
-than the first agent to call the action.
+Every one of those reads the statement text. For each selected BigQuery or
+Spanner deployment, one more check reads the store itself: as
+[described above](#statements-use-your-database-names), BigQuery or Spanner
+parses, resolves, and type-checks each statement before the push publishes
+anything, so a name the database lacks stops the push rather than the first
+agent to call the action. Push does not plan AlloyDB statements against a
+store.
 
 ## 5. Push it
 
@@ -1088,8 +1089,9 @@ Resolve both accounts before calling.
 
 ## Rules that apply to this call
 
-Each is settled before anything is written, from the attempted call and, where
-the rule is about something on record, the record.
+Check each rule before writing. If a rule depends on stored data, obtain that
+data before deciding; do not treat a rule as passed when the required data is
+missing.
 
 ### TransferWithinAvailableBalance
 

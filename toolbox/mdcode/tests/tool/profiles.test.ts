@@ -3091,3 +3091,101 @@ entities_exclude: [fulfillments, archive]
     expect(logs).toEqual(['acme-ops/prod/commerce']);
   });
 });
+
+describe('unused vs deployed named profile action checks (b/601352639)', () => {
+  const BQ = (t: string) =>
+      `bigquery.googleapis.com/projects/acme-analytics/datasets/sales/tables/${t}`;
+  const BQ_GRAPH =
+      'bigquery.googleapis.com/projects/acme-analytics/datasets/sales/propertyGraphs/commerce';
+
+  function writeActionScope(
+      opts: {deployOps: boolean; modelAction: string; profileActions?: string}): void {
+    fs.writeFileSync(path.join(dir, 'catalog.yaml'), catalogYaml());
+    const eg = path.join(dir, 'catalog', 'EntryGroups', 'commerce_eg');
+    fs.mkdirSync(eg, {recursive: true});
+    const deployments = opts.deployOps ?
+        `deployments:\n  - {name: ops, target: "${BQ_GRAPH}", profile: ops}\n` :
+        '';
+    fs.writeFileSync(path.join(eg, 'commerce.yaml'), `version: "0.3.0.dev0/google"
+name: commerce
+${deployments}entities:
+  - name: orders
+    source: ${BQ('orders')}
+    primary_key: [order_id]
+    fields:
+      - {name: order_id, datatype: Integer, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: order_id}]}}
+actions:
+${opts.modelAction}`);
+    fs.writeFileSync(path.join(eg, 'commerce.profile.ops.yaml'), `name: ops
+entities:
+  - name: orders
+    source: ${BQ('orders')}
+    fields:
+      - {name: order_id, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: order_id}]}}
+${opts.profileActions ?? ''}`);
+  }
+
+  for (const [label, modelAction, profileActions, expectedError, expectNotShown] of [
+    [
+      'blank MCP server',
+      `  - name: refund\n`,
+      `actions:\n  - name: refund\n    executor:\n      mcp: {server: "", tool: refund}\n`,
+      "whose 'server' is missing or blank",
+      false,
+    ],
+    [
+      'invalid SQL statement',
+      `  - name: refund\n`,
+      `actions:\n  - name: refund\n    executor:\n      sql:\n        statements: ["SELECT 1"]\n`,
+      "starts with 'SELECT'",
+      false,
+    ],
+    [
+      'undeclared profile action override',
+      `  - name: refund\n`,
+      `actions:\n  - name: bogus\n    executor: null\n`,
+      "action 'bogus' is not in the logical model",
+      true,
+    ],
+    [
+      'model-level sql executor conflict',
+      `  - name: refund\n    executor:\n      sql:\n        statements: ["DELETE FROM orders WHERE 1 = 0"]\n`,
+      undefined,
+      "declares a 'sql' executor",
+      true,
+    ],
+  ] as const) {
+    test(`unused profile skips ${label} on push and exits 0 in kcmd profiles; deployed profile rejects both`, async () => {
+      passCatalogPreflight();
+      passGraphChecks();
+      passSourceCheck();
+
+      writeActionScope({deployOps: false, modelAction, profileActions});
+      expect(await push({validateOnly: true})).toBe(0);
+      expect(errs).toEqual([]);
+
+      logs = [];
+      errs = [];
+      expect(await profiles()).toBe(0);
+      expect(errs).toEqual([]);
+      if (expectNotShown) {
+        expect(logs.some(l => l.startsWith('    not shown: ') && l.includes(expectedError))).toBe(true);
+      } else {
+        expect(logs.some(l => l.startsWith('    not shown: '))).toBe(false);
+        expect(logs.some(l => l.includes('target:'))).toBe(true);
+      }
+
+      logs = [];
+      errs = [];
+      writeActionScope({deployOps: true, modelAction, profileActions});
+      expect(await push({validateOnly: true})).toBe(1);
+      expect(errs.join('\n')).toContain(expectedError);
+
+      logs = [];
+      errs = [];
+      expect(await profiles()).toBe(1);
+      expect(errs.join('\n')).toContain('push rejects:');
+      expect(errs.join('\n')).toContain(expectedError);
+    });
+  }
+});
