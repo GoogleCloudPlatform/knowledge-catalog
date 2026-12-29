@@ -188,10 +188,8 @@ pushCmd.action((options) => run(async () => {
   assertScopeSupported();
   const args = process.argv.slice(2);
   const raw = parseRawCliArgs(args, {
-    strings: [
-      'propagation-timeout',
-      ...(ENABLE_SEMANTIC ? ['profile'] : []),
-    ],
+    strings: ['propagation-timeout'],
+    ...(ENABLE_SEMANTIC ? {optionalStrings: ['profile']} : {}),
     booleans: [
       'force', 'dry-run', 'validate-only',
       ...(ENABLE_SEMANTIC ?
@@ -233,7 +231,7 @@ if (ENABLE_SEMANTIC) {
           'Print only the store the profile deploys to, on one line and nothing else, for a script to read: project/instance/database for Spanner, and the backend named ahead of the path for any other store')
       .action((options) => run(() => commands.profiles(withRawStringOptions(
           options, process.argv.slice(2), {
-            strings: ['profile'],
+            optionalStrings: ['profile'],
             booleans: ['print-store'],
           }))));
 
@@ -301,7 +299,8 @@ if (ENABLE_SEMANTIC) {
           'Replace a skill that is already there, including deleting a reference file for an action the model no longer declares')
       .action((options) => run(() => commands.skillsGenerate(withRawStringOptions(
           options, process.argv.slice(2), {
-            strings: ['out', 'name', 'profile'],
+            strings: ['out', 'name'],
+            optionalStrings: ['profile'],
             booleans: ['force'],
           }))));
 }
@@ -310,8 +309,14 @@ if (ENABLE_SEMANTIC) {
 cli.command('mcp', 'Run the Model Context Protocol (MCP) server')
     .option('--path <path>', 'Path to the catalog snapshot root directory')
     .action(async (options) => {
-      const merged = withRawStringOptions(
-          options, process.argv.slice(2), {strings: ['path']});
+      let merged: Record<string, any>;
+      try {
+        merged = withRawStringOptions(
+            options, process.argv.slice(2), {strings: ['path']});
+      } catch (err: any) {
+        console.error('Error:', err.message || err);
+        process.exit(1);
+      }
       if (merged.path === '') {
         console.error('Error: --path requires a non-empty path.');
         process.exit(1);
@@ -376,7 +381,10 @@ if (!cli.matchedCommand && (cli.options.help || cli.options.version) &&
 
 if (!cli.matchedCommand) {
   if (cli.args.length > 0) {
-    console.error(`Error: Unknown command '${cli.args[0]}'`);
+    const rawCommand =
+        parseRawCliArgs(process.argv.slice(2), {}).args[0] ??
+        String(cli.args[0]);
+    console.error(`Error: Unknown command '${rawCommand}'`);
   }
 
   // cac has already printed usage if it was `--help` that got us here, and a

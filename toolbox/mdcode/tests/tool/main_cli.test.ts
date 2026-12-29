@@ -431,6 +431,12 @@ describe('kcmd preserves numeric string CLI flags and positionals', () => {
            expect(mcpEmpty.code).toBe(1);
            expect(mcpEmpty.out).toContain('--path requires a non-empty path');
 
+           const timeoutEmpty =
+               runIn(dir, env, 'push', '--propagation-timeout', '');
+           expect(timeoutEmpty.code).toBe(1);
+           expect(timeoutEmpty.out).toContain(
+               "'--propagation-timeout' must be a non-negative number of seconds.");
+
            // profiles --profile "" rejects empty profile name cleanly even on a
            // valid workspace or one with a broken profile (no duplicate rejects).
            const prValid = runIn(dir, env, 'profiles', '--profile', '');
@@ -445,6 +451,51 @@ describe('kcmd preserves numeric string CLI flags and positionals', () => {
            expect(prBroken.code).toBe(1);
            expect(prBroken.out).toContain("no profile ''");
            expect(prBroken.out.match(/push rejects:/g)?.length ?? 0).toBe(1);
+         } finally {
+           fs.rmSync(dir, {recursive: true, force: true});
+         }
+       }, 60000);
+
+  test('repeated required flags missing a value and unknown commands after ' +
+           'global flags fail without TypeError or number coercion',
+       () => {
+         const {dir, env} = makeWorkspace();
+         try {
+           const inFile = path.join(dir, 'in.yaml');
+           fs.copyFileSync(IMPORT_FIXTURE, inFile);
+
+           for (const argv of [
+             ['skills-generate', '--name', '007', '--name'],
+             [
+               'import', inFile, '--input', 'first-party', '--flavor', 'google',
+               '--out', '007', '--out',
+             ],
+             [
+               'import', inFile, '--input', 'first-party', '--flavor', 'google',
+               '--out', '007', '--out=',
+             ],
+             [
+               'import', inFile, '--input', 'first-party', '--flavor', 'google',
+               '--out', '--out', '007',
+             ],
+             ['mcp', '--path', '007', '--path'],
+           ]) {
+             const res = runIn(dir, env, ...argv);
+             expect(res.code).toBe(1);
+             expect(res.out).not.toContain('TypeError');
+             expect(res.out).toContain('value is missing');
+           }
+
+           for (const [argv, expected] of [
+             [['--help', '007'], "Unknown command '007'"],
+             [['-h', '007'], "Unknown command '007'"],
+             [['-v', '007'], "Unknown command '007'"],
+             [['--help', ''], "Unknown command ''"],
+           ] as const) {
+             const res = runIn(dir, env, ...argv);
+             expect(res.code).toBe(1);
+             expect(res.out).toContain(expected);
+           }
          } finally {
            fs.rmSync(dir, {recursive: true, force: true});
          }

@@ -9,9 +9,11 @@
 export type RawOptionValue = string|boolean|Array<string|boolean>;
 
 export interface RawCliArgSpec {
-  /** Single-value string or optional-value flags (kebab-case or camelCase). */
+  /** Required single-value string flags (`<value>`, kebab-case or camelCase). */
   readonly strings?: readonly string[];
-  /** Repeatable string flags collected as `string` (once) or `string[]` (2+). */
+  /** Optional-value string flags (`[value]`, such as `--profile`). */
+  readonly optionalStrings?: readonly string[];
+  /** Required repeatable string flags (`<value...>`), as `string` or `string[]`. */
   readonly repeated?: readonly string[];
   /** Boolean flags whose following non-`true`/`false` token is a positional. */
   readonly booleans?: readonly string[];
@@ -40,6 +42,8 @@ function toCamelCase(name: string): string {
 export function parseRawCliArgs(
     argv: readonly string[], spec: RawCliArgSpec): ParsedRawCliArgs {
   const singles = new Set((spec.strings ?? []).map(toCamelCase));
+  const optionalSingles =
+      new Set((spec.optionalStrings ?? []).map(toCamelCase));
   const repeated = new Set((spec.repeated ?? []).map(toCamelCase));
   const booleans = new Set([
     ...GLOBAL_BOOLEANS,
@@ -63,9 +67,12 @@ export function parseRawCliArgs(
     }
 
     if (token.substring(dashes, dashes + 3) === 'no-') {
-      const key = toCamelCase(token.substring(dashes + 3));
-      if (singles.has(key) || repeated.has(key)) {
+      const flag = token.substring(dashes + 3);
+      const key = toCamelCase(flag);
+      if (optionalSingles.has(key)) {
         options[key] = false;
+      } else if (singles.has(key) || repeated.has(key)) {
+        throw new Error(`option '--${flag}' value is missing`);
       }
       continue;
     }
@@ -96,11 +103,21 @@ export function parseRawCliArgs(
         continue;
       }
       if (singles.has(key)) {
+        if (itemVal === true) {
+          throw new Error(
+              `option '${dashes === 2 ? '--' : '-'}${names[k]}' value is missing`);
+        }
         // Single-value flags use last-value-wins rather than mri's array
         // accumulation, matching standard CLI overrides and avoiding TypeError
         // crashes on repeated flags such as `--out a --out b`.
         options[key] = itemVal;
+      } else if (optionalSingles.has(key)) {
+        options[key] = itemVal;
       } else if (repeated.has(key)) {
+        if (itemVal === true) {
+          throw new Error(
+              `option '${dashes === 2 ? '--' : '-'}${names[k]}' value is missing`);
+        }
         const prev = options[key];
         options[key] = prev === undefined ?
             itemVal :

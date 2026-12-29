@@ -168,7 +168,7 @@ function stubClient(opts: {
   const update = spyOn(CatalogClient.prototype, 'updateEntry')
                      .mockImplementation(async () => opts.update ?? ok({}));
   const DEFAULT_SEMANTIC_TYPE =
-      'projects/dataplex-types/locations/global/entryTypes/semantic-action';
+      'projects/dest/locations/global/entryTypes/semantic-action';
   const listed = (opts.existing ?? []).map(e => {
     const id = typeof e === 'string' ? e : e.id;
     const entryType = typeof e === 'string' ?
@@ -1979,11 +1979,11 @@ describe('deployKnowledgeCatalog: delete reconciliation', () => {
        async () => {
          const DOC_TYPE =
              'projects/dataplex-types/locations/global/entryTypes/document';
-         const CONCEPT_TYPE =
-             'projects/dataplex-types/locations/global/entryTypes/concept';
+         const QUERY_TEMPLATE_TYPE =
+             'projects/dataplex-types/locations/global/entryTypes/query-template';
          const okfEntries = [
            {id: 'sales/entities/Help', type: DOC_TYPE},
-           {id: 'sales.entities.Help', type: CONCEPT_TYPE},
+           {id: 'sales.entities.Help', type: QUERY_TEMPLATE_TYPE},
            {id: 'sales/metrics/KPI', type: DOC_TYPE},
            {id: 'sales/relationships/Notes', type: DOC_TYPE},
            {id: 'sales/entities/Untyped', type: ''},

@@ -37,15 +37,39 @@ describe('parseRawCliArgs: string flag values', () => {
         expect(typeof res.options.out).toBe('string');
       });
 
-  test('preserves empty string for --out "" and treats bare --out= as true',
+  test('preserves empty string for --out "" and rejects bare --out= on ' +
+           'required string flags',
        () => {
          expect(parseRawCliArgs(['import', 'in.yaml', '--out', ''],
                                 {strings: ['out']}).options.out)
              .toBe('');
-         expect(parseRawCliArgs(['import', 'in.yaml', '--out='],
-                                {strings: ['out']}).options.out)
-             .toBe(true);
+         expect(() => parseRawCliArgs(
+                    ['import', 'in.yaml', '--out='], {strings: ['out']}))
+             .toThrow("option '--out' value is missing");
        });
+
+  test('rejects missing values on repeated or negated required flags', () => {
+    const single = {strings: ['out', 'name']};
+    for (const argv of [
+      ['skills-generate', '--name', '007', '--name'],
+      ['skills-generate', '--name', '007', '--name='],
+      ['import', 'in.yaml', '--out', '--out', '007'],
+      ['import', 'in.yaml', '--out', '007', '--out'],
+      ['import', 'in.yaml', '--out', '007', '--out='],
+      ['import', 'in.yaml', '--no-out', '--out', '007'],
+    ]) {
+      expect(() => parseRawCliArgs(argv, single)).toThrow('value is missing');
+    }
+    const rep = {repeated: ['bigquery-dataset']};
+    expect(() => parseRawCliArgs(
+               ['init', '--bigquery-dataset', '007', '--bigquery-dataset'],
+               rep))
+        .toThrow("option '--bigquery-dataset' value is missing");
+    expect(() => parseRawCliArgs(
+               ['init', '--no-bigquery-dataset', '--bigquery-dataset', '007'],
+               rep))
+        .toThrow("option '--bigquery-dataset' value is missing");
+  });
 
   test.each([
     ['init', '--entry-group', 'entryGroup'],
@@ -96,7 +120,7 @@ describe('parseRawCliArgs: string flag values', () => {
 
 describe('parseRawCliArgs: optional, negated, repeated, and -- stop', () => {
   test('preserves bare optional --profile and --no-profile semantics', () => {
-    const spec = {strings: ['profile'], booleans: ['force']};
+    const spec = {optionalStrings: ['profile'], booleans: ['force']};
     expect(parseRawCliArgs(['skills-generate', '--profile'], spec).options)
         .toEqual({profile: true});
     expect(parseRawCliArgs(['skills-generate', '--profile='], spec).options)
