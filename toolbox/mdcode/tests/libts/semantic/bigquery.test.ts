@@ -992,10 +992,11 @@ describe('GRAPH_EXPAND multi-root and flattened column alias warnings', () => {
            {
              name: 'd_node', dataSource: 'p.d.d_node', keys: ['id'],
              fields: [{name: 'id', expression: 'k'}, {name: 'amt', expression: 'amt'}],
+             metrics: [{name: 'k', expression: 'SUM(amt)'}],
            },
            ent('other'),
          ],
-         [{name: 'k', entity: 'd_node', expression: 'SUM(amt)'}]),
+         []),
      [aliasMsg("key column 'd_node.k' and measure 'd_node.k'", 'd_node_k')]],
     ['three-way collision reports all three paths in one warning',
      flatModel(

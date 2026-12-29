@@ -1162,7 +1162,8 @@ class Translator {
       }
     }
     // SQL:2003 Core default precisions (6.1 SR 30-31, CR 3-4): TIME(0) and
-    // TIMESTAMP(6) match bare TIME and TIMESTAMP on BigQuery and Spanner.
+    // TIMESTAMP(6) match bare TIME and TIMESTAMP in SQL:2003 Core (Spanner
+    // already rejected TIME above).
     const defaultTemporalPrecision = rawParams.length === 1 && /^\d+$/.test(rawParams[0]) &&
         ((upper === 'TIME' && BigInt(rawParams[0]) === 0n) ||
          (upper === 'TIMESTAMP' && BigInt(rawParams[0]) === 6n));
