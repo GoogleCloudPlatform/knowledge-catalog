@@ -714,8 +714,13 @@ function exactComputed(name: string, v: readonly Decimal[]): Decimal|number|unde
       const [a, b, s] = alignDec(v[0], v[1]);
       return dec(name === '+' ? a + b : a - b, s);
     }
-    case '*':
-      return v[0].scale + v[1].scale <= MAX_DEC_SCALE ? dec(v[0].unscaled * v[1].unscaled, v[0].scale + v[1].scale) : undefined;
+    case '*': {
+      if (v[0].scale + v[1].scale > MAX_DEC_SCALE) return undefined;
+      const prod = v[0].unscaled * v[1].unscaled;
+      return (prod < 0n ? -prod : prod).toString().length <= 200 ?
+          dec(prod, v[0].scale + v[1].scale) :
+          undefined;
+    }
     case '/': return divDec(v[0], v[1]);
     case '%': {
       if (v[1].unscaled === 0n) return undefined;
@@ -734,10 +739,13 @@ function exactComputed(name: string, v: readonly Decimal[]): Decimal|number|unde
     }
     case 'GREATEST': return v.reduce((a, b) => cmpDec(a, b) >= 0 ? a : b);
     case 'LEAST': return v.reduce((a, b) => cmpDec(a, b) <= 0 ? a : b);
-    case 'POWER':
-      return v[1].scale === 0 && v[1].unscaled >= 0n && v[1].unscaled <= 20n &&
-          v[0].scale * Number(v[1].unscaled) <= MAX_DEC_SCALE ?
-          dec(v[0].unscaled ** v[1].unscaled, v[0].scale * Number(v[1].unscaled)) : undefined;
+    case 'POWER': {
+      if (v[1].scale !== 0 || v[1].unscaled < 0n || v[1].unscaled > 20n) return undefined;
+      const exp = Number(v[1].unscaled);
+      const baseDigits = (v[0].unscaled < 0n ? -v[0].unscaled : v[0].unscaled).toString().length;
+      if (v[0].scale * exp > MAX_DEC_SCALE || baseDigits * exp > 200) return undefined;
+      return dec(v[0].unscaled ** v[1].unscaled, v[0].scale * exp);
+    }
     default: return undefined;
   }
 }

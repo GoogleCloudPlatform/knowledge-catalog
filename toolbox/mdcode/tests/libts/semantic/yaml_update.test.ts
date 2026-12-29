@@ -715,11 +715,20 @@ test('objects with a toString/valueOf key never crash updateText (b/601548532)',
   const next = {ai_context: {custom: {toString: 'hello', valueOf: 'world'}}};
   const output = updateText(text, document, next, new Map());
   expect(yaml.parse(output)).toEqual(next);
+
+  // Also exercise linkNodes and keep when an unchanged mapping holds a toString key.
+  const root = document.toJS();
+  const links = linkNodes(root, document.contents);
+  root.ai_context.extra = 'kept';
+  const kept = updateText(text, document, root, links);
+  expect(yaml.parse(kept)).toEqual({
+    ai_context: {toString: 'hello', valueOf: 'world', extra: 'kept'},
+  });
 });
 
 test.each<[string, string, Record<string, unknown>]>([
   ['block mapping add via patchItems', 'ai_context:\n  custom:\n    k: v\n',
-   {ai_context: {'line1\nline2': 'note', 'a: b': 'colon', 'end:': 'tail'}}],
+   {ai_context: {custom: {k: 'v'}, 'line1\nline2': 'note', 'a\rb': 'cr', 'a: b': 'colon', 'end:': 'tail'}}],
   ['new nested block mapping via items', 'ai_context:\n  "line1\\nline2": note\n',
    {ai_context: {custom: {'line1\nline2': 'note', 'r\r\nn': 'crlf'}}}],
   ['flow mapping add', 'ai_context: {a: 1}\n',

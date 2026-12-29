@@ -3780,12 +3780,17 @@ function warnMixedAffectsPrecision(
 // Preserves the raw decimal or integer source text for a numeric parameter
 // default when IEEE 754 number parsing loses precision, such as 64-bit Integer
 // or high-precision Decimal defaults.
-function exactNumericDefault(value: unknown, node: unknown): unknown {
+function exactNumericDefault(
+    value: unknown, node: unknown, type?: string): unknown {
   if (typeof value === 'number' && yaml.isScalar(node) &&
       typeof node.source === 'string' &&
       /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(node.source) &&
       numberSourceLosesPrecision(node.source, value)) {
-    return node.source;
+    let text = node.source
+        .replace(/^([-+]?)\./, '$10.')
+        .replace(/\.$/, '');
+    if (type === 'Integer') text = text.replace(/\.0+$/, '');
+    return text;
   }
   return value;
 }
@@ -3902,7 +3907,8 @@ function convertParameter(
   if (p.required !== undefined) param.required = p.required;
   if (p.default !== undefined) {
     param.default = exactNumericDefault(
-        p.default, paramNode ? nodeAt(paramNode, 'default') : undefined);
+        p.default, paramNode ? nodeAt(paramNode, 'default') : undefined,
+        param.type);
   }
 
   if (param.type === undefined) {

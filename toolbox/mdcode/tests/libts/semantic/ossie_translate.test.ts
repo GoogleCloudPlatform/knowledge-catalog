@@ -1206,6 +1206,12 @@ describe('exact literals, LIKE, SUBSTRING, casts, reminders, and DATEDIFF', () =
     ['CAST(s AS TIMESTAMP(6))', 'CAST(s AS TIMESTAMP)', 'TIMESTAMP_UTC'],
     ['TRY_CAST(s AS TIMESTAMP(6))', 'SAFE_CAST(s AS TIMESTAMP)', 'TIMESTAMP_UTC'],
     ['CAST(s AS TIMESTAMP(0))', 'kcmd does not translate CAST to TIMESTAMP(0)'],
+    ['PERCENT_RANK() OVER ()',
+     'kcmd does not translate PERCENT_RANK over a window without ORDER BY, since BigQuery requires ORDER BY there'],
+    ['CUME_DIST() OVER (PARTITION BY region)',
+     'kcmd does not translate CUME_DIST over a window without ORDER BY, since BigQuery requires ORDER BY there'],
+    ['LAG(x, 1, SUM(1)) OVER (ORDER BY x)',
+     'kcmd does not translate LAG with non-constant default SUM(1), since BigQuery takes only a constant there'],
   ];
 
   test.each(bqOnly)('BQ only: %s', (text, expected, ...rems) => {
@@ -1261,10 +1267,6 @@ describe('exact literals, LIKE, SUBSTRING, casts, reminders, and DATEDIFF', () =
   // Direct translator boundary checks for inputs validateOssieSql itself refuses,
   // such as non-core CAST precisions, unordered ranking/offset windows, and fractions above 1.
   test.each<[string, string]>([
-    ['PERCENT_RANK() OVER ()',
-     'kcmd does not translate PERCENT_RANK over a window without ORDER BY, since BigQuery requires ORDER BY there'],
-    ['CUME_DIST() OVER (PARTITION BY region)',
-     'kcmd does not translate CUME_DIST over a window without ORDER BY, since BigQuery requires ORDER BY there'],
     ['LAG(x) OVER ()',
      'kcmd does not translate LAG over a window without ORDER BY, since BigQuery requires ORDER BY there'],
     ['LEAD(x) OVER ()',
@@ -1275,13 +1277,12 @@ describe('exact literals, LIKE, SUBSTRING, casts, reminders, and DATEDIFF', () =
      'kcmd does not translate DENSE_RANK over a window without ORDER BY, since BigQuery requires ORDER BY there'],
     ['NTILE(4) OVER ()',
      'kcmd does not translate NTILE over a window without ORDER BY, since BigQuery requires ORDER BY there'],
-    ['LAG(x, 1, SUM(1)) OVER (ORDER BY x)',
-     'kcmd does not translate LAG with non-constant default SUM(1), since BigQuery takes only a constant there'],
     ['APPROX_PERCENTILE(x, 1.00000000000000001)',
      'kcmd does not translate APPROX_PERCENTILE with the fraction 1.00000000000000001, since a fraction is at most 1'],
     ['CAST(s AS TIME(3))', 'kcmd does not translate CAST to TIME(3)'],
     ['CAST(s AS TIMESTAMP(3))', 'kcmd does not translate CAST to TIMESTAMP(3)'],
   ])('BQ direct refusal: %s', (text, expected) => {
+    expect('error' in validateOssieSql(text)).toBe(true);
     expect(ossieToBigQuery(text)).toEqual({error: expected});
   });
 

@@ -856,14 +856,13 @@ describe('GRAPH_EXPAND multi-root and flattened column alias warnings', () => {
   });
   const rootMsg = (noun: string, who: string) =>
       `${noun} ${who} are multiple root node tables; GRAPH_EXPAND and ` +
-      'BQ.SHOW_GRAPH_EXPAND_SCHEMA require a single root node table, so they ' +
-      'fail on the graph and its measures cannot be read because only ' +
-      'GRAPH_EXPAND reads them';
+      'BQ.SHOW_GRAPH_EXPAND_SCHEMA fail without start_node on a graph with ' +
+      'multiple roots, so pass start_node to read its measures';
   const aliasMsg = (who: string, alias: string) =>
-      `${who} flatten to the same column alias '${alias}', so GRAPH_EXPAND ` +
-      'and BQ.SHOW_GRAPH_EXPAND_SCHEMA fail with a duplicate column alias ' +
-      'error on the graph, and its measures cannot be read because only ' +
-      'GRAPH_EXPAND reads them';
+      `${who} flatten to the same column alias '${alias}', so default ` +
+      'GRAPH_EXPAND (flatten_results => TRUE) and ' +
+      'BQ.SHOW_GRAPH_EXPAND_SCHEMA fail with a duplicate column alias error ' +
+      'on the graph';
 
   const baseTwoRoots = (more: Partial<SemanticModel> = {}): SemanticModel => ({
     version: '0.3.0.dev0/google',
@@ -965,6 +964,17 @@ describe('GRAPH_EXPAND multi-root and flattened column alias warnings', () => {
     ['synthesized operand property collision a.m_input vs a_m.input',
      flatModel([ent('a', ['amt']), ent('a_m', ['input'])], [{name: 'm', expression: 'SUM(a.amt * 2)'}]),
      [aliasMsg("'a.m_input' and 'a_m.input'", 'a_m_input')]],
+    ['unexposed physical KEY column collision a.b_c (KEY b_c aliased as id) vs a_b.c',
+     flatModel(
+         [
+           {
+             name: 'a', dataSource: 'p.d.a', keys: ['id'],
+             fields: [{name: 'id', expression: 'b_c'}, {name: 'amt', expression: 'amt'}],
+           },
+           ent('a_b', ['c']),
+         ],
+         [{name: 'total', expression: 'SUM(a.amt)'}]),
+     [aliasMsg("'a.b_c' and 'a_b.c'", 'a_b_c')]],
     ['three-way collision reports all three paths in one warning',
      flatModel(
          [ent('a', ['b_c_d', 'amt']), ent('a_b', ['c_d']), ent('a_b_c', ['d'])],

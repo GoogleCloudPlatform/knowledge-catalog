@@ -49,9 +49,10 @@ export type {GenerateResult};
  * properties. When the graph has measures, the warning adds that none of them
  * can be read, because only GRAPH_EXPAND reads measures. When the graph has
  * measures, it also warns on directed relationship cycles, multiple root node
- * tables, and distinct node properties or measures whose flattened
- * `<entity>_<property>` column aliases collide case-insensitively, because
- * GRAPH_EXPAND and BQ.SHOW_GRAPH_EXPAND_SCHEMA fail on each of those shapes.
+ * tables (where GRAPH_EXPAND and BQ.SHOW_GRAPH_EXPAND_SCHEMA fail without
+ * `start_node`), and distinct node keys, properties, or measures whose
+ * flattened `<entity>_<property>` column aliases collide case-insensitively
+ * under default flattened expansion (`flatten_results => TRUE`).
  *
  * Throws when the model yields no valid node table -- it declares no entities,
  * every entity is abstract or extended by another, or every leaf lacks a KEY
@@ -153,20 +154,21 @@ function directedCycleWarning(
 }
 
 // Warns when more than one node table has no incoming expansion edge from
-// another node, because GRAPH_EXPAND requires a single root node table.
+// another node, because GRAPH_EXPAND and BQ.SHOW_GRAPH_EXPAND_SCHEMA fail
+// without `start_node` on multi-root graphs.
 function multipleRootsWarning(
     model: SemanticModel, graph: ExpansionGraph): string|undefined {
   const roots = graph.ordered.filter(n => (graph.inDegree.get(n) ?? 0) === 0);
   if (roots.length <= 1) return undefined;
   return `${entitiesWord(model)} ${listed(roots.map(n => `'${n}'`))} are ` +
       `multiple root node tables; GRAPH_EXPAND and ` +
-      `BQ.SHOW_GRAPH_EXPAND_SCHEMA require a single root node table, so they ` +
-      `fail on the graph and its measures cannot be read because only ` +
-      `GRAPH_EXPAND reads them`;
+      `BQ.SHOW_GRAPH_EXPAND_SCHEMA fail without start_node on a graph with ` +
+      `multiple roots, so pass start_node to read its measures`;
 }
 
-// Warns when distinct emitted node properties or measures flatten to the same
-// `<node>_<alias>` column name ignoring case (as in `a.b_c` vs `a_b.c`).
+// Warns when distinct emitted node keys, properties, or measures flatten to
+// the same `<node>_<alias>` column name ignoring case (as in `a.b_c` vs
+// `a_b.c`) under default flattened expansion (`flatten_results => TRUE`).
 function flattenedAliasWarnings(
     nodes: readonly GraphElement[],
     placedAliases: ReadonlyMap<string, readonly string[]>): string[] {
@@ -174,6 +176,7 @@ function flattenedAliasWarnings(
   for (const node of nodes) {
     const seenOnNode = new Set<string>();
     const aliases = [
+      ...node.key.map(k => k.replace(/^`(.*)`$/, '$1')),
       ...node.properties.map(p => p.name),
       ...(placedAliases.get(node.name) ?? []),
     ];
@@ -192,10 +195,9 @@ function flattenedAliasWarnings(
     if (entries.length < 2) continue;
     warnings.push(
         `${listed(entries.map(e => `'${e.node}.${e.alias}'`))} flatten to ` +
-        `the same column alias '${flat}', so GRAPH_EXPAND and ` +
-        `BQ.SHOW_GRAPH_EXPAND_SCHEMA fail with a duplicate column alias ` +
-        `error on the graph, and its measures cannot be read because only ` +
-        `GRAPH_EXPAND reads them`);
+        `the same column alias '${flat}', so default GRAPH_EXPAND ` +
+        `(flatten_results => TRUE) and BQ.SHOW_GRAPH_EXPAND_SCHEMA fail ` +
+        `with a duplicate column alias error on the graph`);
   }
   return warnings;
 }

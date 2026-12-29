@@ -488,6 +488,18 @@ creates cleanly and answers GQL queries, but `GRAPH_EXPAND` and
 warns when a graph has both a directed relationship cycle and a measure, and
 still deploys it.
 
+A graph with more than one root node table (an entity that is no relationship's
+referenced side) creates cleanly and answers GQL queries, but `GRAPH_EXPAND`
+and `BQ.SHOW_GRAPH_EXPAND_SCHEMA` fail without `start_node`. Push warns when a
+graph has edges, a measure, and multiple root node tables, and still deploys it.
+
+When distinct node keys, properties, or measures flatten to the same
+`<entity>_<property>` column alias ignoring case (such as `a.b_c` and `a_b.c`),
+default `GRAPH_EXPAND` (`flatten_results => TRUE`) and
+`BQ.SHOW_GRAPH_EXPAND_SCHEMA` fail with a duplicate column alias error. Push
+warns when a graph with measures has colliding flattened aliases, and still
+deploys it.
+
 `push` reads the target dataset's location (`bigquery.datasets.get`) so the
 statement runs in the right region; without that permission it falls back to
 BigQuery's own location inference and warns. Under `--validate-only` no graph

@@ -967,6 +967,39 @@ describe('ai_context custom keys, exact JSON defaults, and bare-source hints', (
       expect(validatePushRequirements([{document: 'shop', model: m}])).toEqual([]);
     }
 
+    // Leading-dot and trailing-dot YAML numeric defaults normalize cleanly for
+    // bindScalar / validatePushRequirements without losing precision.
+    const dottedYaml = `version: "0.3.0.dev0/google"
+name: shop
+entities:
+  - name: orders
+    source: ${BQ('orders')}
+    primary_key: [id]
+    fields:
+      - name: id
+        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: id}]}
+actions:
+  - name: refund
+    parameters:
+      - {name: lead_dec, type: Decimal, description: Leading dot, default: .123456789123456789}
+      - {name: neg_lead_dec, type: Decimal, description: Negative leading dot, default: -.123456789123456789}
+      - {name: trail_int, type: Integer, description: Trailing dot, default: 9007199254740993.}
+      - {name: zero_int, type: Integer, description: Trailing .0, default: 9007199254740993.0}
+      - {name: trail_dec, type: Decimal, description: Trailing dot dec, default: 9007199254740993.}
+`;
+    const dottedModel = loadModels(dottedYaml).models[0];
+    expect(dottedModel.actions![0].parameters.map(p => p.default)).toEqual([
+      '0.123456789123456789',
+      '-0.123456789123456789',
+      '9007199254740993',
+      '9007199254740993',
+      '9007199254740993',
+    ]);
+    expect(validatePushRequirements([{document: 'shop', model: dottedModel}])).toEqual([]);
+    const nonIntYaml = dottedYaml.replace('default: 9007199254740993.0', 'default: 9007199254740993.5');
+    expect(validatePushRequirements([{document: 'shop', model: loadModels(nonIntYaml).models[0]}]))
+        .toEqual([expect.stringContaining("'zero_int' is an Integer")]);
+
     // Extension data precision refusal stays intact.
     const badExt = json.replace(
         '"actions":',
