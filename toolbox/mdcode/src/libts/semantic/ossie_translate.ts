@@ -734,6 +734,11 @@ function exactComputed(name: string, v: readonly Decimal[]): Decimal|number|unde
     case 'ROUND': case 'TRUNC': case 'TRUNCATE': {
       if (v.length === 2 && v[1].scale !== 0) return undefined;
       if (v.length === 2 && v[1].unscaled >= BigInt(v[0].scale)) return v[0];
+      if (v.length === 2 && v[1].unscaled < 0n) {
+        const absLen = (v[0].unscaled < 0n ? -v[0].unscaled : v[0].unscaled).toString().length;
+        const intDigits = v[0].unscaled === 0n ? 0 : Math.max(0, absLen - v[0].scale);
+        if (-v[1].unscaled > BigInt(intDigits)) return {unscaled: 0n, scale: 0};
+      }
       const p = v.length === 1 ? 0 :
           v[1].unscaled >= -BigInt(MAX_DEC_SCALE) ? Number(v[1].unscaled) : undefined;
       return p === undefined ? undefined : scaleDec(v[0], p, name === 'ROUND');
@@ -1581,6 +1586,11 @@ class Translator {
         refuse(`${what} ${this.written(node)}, since BigQuery takes only a literal ${whole ? 'INT64' : 'number'} of ${
             least} or more there`);
       }
+      // BigQuery rejects bare integer literals above INT64_MAX; emit a FLOAT64
+      // literal for RANGE frame offsets past INT64_MAX.
+      if (!whole && v.scale === 0 && v.unscaled > MAX_INT64) {
+        return text !== undefined && /[.eE]/.test(text) ? text : `${decimalSql(v)}.0`;
+      }
       return digits ?? (v.scale === 0 || text === undefined ? decimalSql(v) : text);
     }
     if (typeof v !== 'number' || !Number.isFinite(v) || v < least ||
@@ -1588,7 +1598,11 @@ class Translator {
       refuse(`${what} ${this.written(node)}, since BigQuery takes only a literal ${whole ? 'INT64' : 'number'} of ${
           least} or more there`);
     }
-    return digits ?? (Number.isInteger(v) || text === undefined ? numberSql(v) : text);
+    if (!whole && digits !== undefined && BigInt(digits) > MAX_INT64) {
+      return `${digits}.0`;
+    }
+    const out = digits ?? (Number.isInteger(v) || text === undefined ? numberSql(v) : text);
+    return !whole && /^\d+$/.test(out) && BigInt(out) > MAX_INT64 ? `${out}.0` : out;
   }
 
   // `node`, TO_CHAR, or TO_DATE or TO_TIMESTAMP with a format, named `name`.

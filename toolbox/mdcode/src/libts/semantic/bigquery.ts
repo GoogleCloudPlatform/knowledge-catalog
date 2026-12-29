@@ -61,7 +61,7 @@ export type {GenerateResult};
  */
 export function generatePropertyGraph(
     model: SemanticModel, opts: GenerateOptions = {}): GenerateResult {
-  const placedAliases = new Map<string, string[]>();
+  const placedAliases = new Map<string, PlacedAliases>();
   const result = generateGraphDdl(model, bigQueryEngine(opts, placedAliases));
   const nodes = result.elements.filter(e => e.kind === 'node');
   const hasEdges = result.elements.some(e => e.kind === 'edge');
@@ -166,35 +166,81 @@ function multipleRootsWarning(
       `multiple roots, so pass start_node to read its measures`;
 }
 
+interface PlacedAliases {
+  derived: string[];
+  measures: string[];
+}
+
 // Warns when distinct emitted node keys, properties, or measures flatten to
 // the same `<node>_<alias>` column name ignoring case (as in `a.b_c` vs
-// `a_b.c`) under default flattened expansion (`flatten_results => TRUE`).
+// `a_b.c`, or an unexposed physical KEY column vs a MEASURE on the same node)
+// under default flattened expansion (`flatten_results => TRUE`).
 function flattenedAliasWarnings(
     nodes: readonly GraphElement[],
-    placedAliases: ReadonlyMap<string, readonly string[]>): string[] {
-  const byFlat = new Map<string, Array<{node: string; alias: string}>>();
+    placedAliases: ReadonlyMap<string, PlacedAliases>): string[] {
+  type Entry = {node: string; alias: string; kind: 'key'|'property'|'measure'};
+  const byFlat = new Map<string, Entry[]>();
+  const record = (entry: Entry) => {
+    const flat = `${entry.node}_${entry.alias}`.toLowerCase();
+    const list = byFlat.get(flat);
+    if (list) list.push(entry);
+    else byFlat.set(flat, [entry]);
+  };
   for (const node of nodes) {
-    const seenOnNode = new Set<string>();
-    const aliases = [
-      ...node.key.map(k => k.replace(/^`(.*)`$/, '$1')),
-      ...node.properties.map(p => p.name),
-      ...(placedAliases.get(node.name) ?? []),
-    ];
-    for (const alias of aliases) {
-      const key = alias.toLowerCase();
-      if (seenOnNode.has(key)) continue;
-      seenOnNode.add(key);
-      const flat = `${node.name}_${alias}`.toLowerCase();
-      const list = byFlat.get(flat);
-      if (list) list.push({node: node.name, alias});
-      else byFlat.set(flat, [{node: node.name, alias}]);
+    const placed = placedAliases.get(node.name);
+    // BigQuery's AddKeyColumns omits a physical KEY column only when a
+    // non-measure property (declared field or synthesized derived operand)
+    // already exposes that name. A MEASURE does not suppress a physical KEY
+    // column, so a measure matching an unexposed KEY column collides on the
+    // same node.
+    const nonMeasure = new Set<string>();
+    for (const p of node.properties) {
+      const key = p.name.toLowerCase();
+      if (nonMeasure.has(key)) continue;
+      nonMeasure.add(key);
+      record({node: node.name, alias: p.name, kind: 'property'});
+    }
+    for (const d of placed?.derived ?? []) {
+      const key = d.toLowerCase();
+      if (nonMeasure.has(key)) continue;
+      nonMeasure.add(key);
+      record({node: node.name, alias: d, kind: 'property'});
+    }
+    const seenKeys = new Set<string>();
+    for (const rawKey of node.key) {
+      const col = rawKey.replace(/^`(.*)`$/, '$1');
+      const key = col.toLowerCase();
+      if (nonMeasure.has(key) || seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      record({node: node.name, alias: col, kind: 'key'});
+    }
+    const seenMeasures = new Set<string>();
+    for (const m of placed?.measures ?? []) {
+      const key = m.toLowerCase();
+      if (seenMeasures.has(key)) continue;
+      seenMeasures.add(key);
+      record({node: node.name, alias: m, kind: 'measure'});
     }
   }
   const warnings: string[] = [];
   for (const [flat, entries] of byFlat) {
     if (entries.length < 2) continue;
+    const pathCounts = new Map<string, number>();
+    for (const e of entries) {
+      const id = `${e.node}.${e.alias}`.toLowerCase();
+      pathCounts.set(id, (pathCounts.get(id) ?? 0) + 1);
+    }
+    const labelOf = (e: Entry) => {
+      const path = `'${e.node}.${e.alias}'`;
+      if ((pathCounts.get(`${e.node}.${e.alias}`.toLowerCase()) ?? 0) > 1) {
+        return e.kind === 'key'     ? `key column ${path}` :
+            e.kind === 'measure'    ? `measure ${path}` :
+                                      `property ${path}`;
+      }
+      return path;
+    };
     warnings.push(
-        `${listed(entries.map(e => `'${e.node}.${e.alias}'`))} flatten to ` +
+        `${listed(entries.map(labelOf))} flatten to ` +
         `the same column alias '${flat}', so default GRAPH_EXPAND ` +
         `(flatten_results => TRUE) and BQ.SHOW_GRAPH_EXPAND_SCHEMA fail ` +
         `with a duplicate column alias error on the graph`);
@@ -240,7 +286,7 @@ function stronglyConnectedComponents(
 // The BigQuery engine for the shared generator.
 function bigQueryEngine(
     opts: GenerateOptions,
-    placedAliases?: Map<string, string[]>): GraphEngine {
+    placedAliases?: Map<string, PlacedAliases>): GraphEngine {
   return {
     name: 'BigQuery',
     table: qualifyTable,
@@ -262,7 +308,7 @@ function bigQueryEngine(
 // properties (see placeMetric).
 function placeMetrics(
     metrics: Metric[], input: MetricPlacementInput, warnings: string[],
-    placedAliases?: Map<string, string[]>): Map<string, PlacedMetrics> {
+    placedAliases?: Map<string, PlacedAliases>): Map<string, PlacedMetrics> {
   const loweringByEntity = new Map<string, MeasureLowering>();
   const entityMetrics = input.entityMetrics ?? [];
   // Each metric's and field's name in the graph, and each property
@@ -288,7 +334,10 @@ function placeMetrics(
     placed.set(
         name,
         {operands: lowering.derivedProperties, measures: lowering.measures});
-    placedAliases?.set(name, [...lowering.derivedNames, ...lowering.measureNames]);
+    placedAliases?.set(name, {
+      derived: lowering.derivedNames,
+      measures: lowering.measureNames,
+    });
   }
   return placed;
 }

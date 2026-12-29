@@ -975,6 +975,28 @@ describe('GRAPH_EXPAND multi-root and flattened column alias warnings', () => {
          ],
          [{name: 'total', expression: 'SUM(a.amt)'}]),
      [aliasMsg("'a.b_c' and 'a_b.c'", 'a_b_c')]],
+    ['same-node unexposed physical KEY column vs model-level MEASURE collision',
+     flatModel(
+         [
+           {
+             name: 'd_node', dataSource: 'p.d.d_node', keys: ['id'],
+             fields: [{name: 'id', expression: 'k'}, {name: 'amt', expression: 'amt'}],
+           },
+           ent('other'),
+         ],
+         [{name: 'k', expression: 'SUM(d_node.amt)'}]),
+     [aliasMsg("key column 'd_node.k' and measure 'd_node.k'", 'd_node_k')]],
+    ['same-node unexposed physical KEY column vs entity-scoped MEASURE collision',
+     flatModel(
+         [
+           {
+             name: 'd_node', dataSource: 'p.d.d_node', keys: ['id'],
+             fields: [{name: 'id', expression: 'k'}, {name: 'amt', expression: 'amt'}],
+           },
+           ent('other'),
+         ],
+         [{name: 'k', entity: 'd_node', expression: 'SUM(amt)'}]),
+     [aliasMsg("key column 'd_node.k' and measure 'd_node.k'", 'd_node_k')]],
     ['three-way collision reports all three paths in one warning',
      flatModel(
          [ent('a', ['b_c_d', 'amt']), ent('a_b', ['c_d']), ent('a_b_c', ['d'])],
@@ -2987,7 +3009,12 @@ describe('a metric operand that names a field', () => {
       expect(ddl).toContain('      code AS n_input,\n');
       expect(ddl).toContain('      MEASURE(COUNT(n_input)) AS n');
       expect(ddl).toContain('      MEASURE(MAX(purchase_id)) AS code');
-      expect(warnings).toEqual([]);
+      expect(warnings).toEqual([
+        "key column 'purchase.code' and measure 'purchase.code' flatten to " +
+        "the same column alias 'purchase_code', so default GRAPH_EXPAND " +
+        '(flatten_results => TRUE) and BQ.SHOW_GRAPH_EXPAND_SCHEMA fail ' +
+        'with a duplicate column alias error on the graph',
+      ]);
     }
   });
 
