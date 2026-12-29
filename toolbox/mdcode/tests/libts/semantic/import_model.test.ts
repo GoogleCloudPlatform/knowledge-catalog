@@ -2975,7 +2975,7 @@ constraints:
       googleDoc({
         modelAiContext:
             'deployments: []\nai_context: {custom: {}}\nactions: []\nconstraints: []\n',
-        source: `${BQ_TABLE}\n    abstract: false\n    extends: []`,
+        source: `${BQ_TABLE}\n    abstract: false`,
         extra: joined('self', '    description: ""\n') + '# end\n',
       }),
       ossieDoc({extra: `${joined('self', '')}# end\n`}),
@@ -3002,6 +3002,34 @@ constraints:
     const again =
         await importSemanticModelYaml(res.files[0].content, {strict: true});
     expect(again.files[0].content).toBe(res.files[0].content);
+  });
+
+  test.each<[string, string, Array<{fileName: string; content: string}>|undefined, RegExp]>([
+    ['native empty extends', googleDoc({source: `${BQ_TABLE}\n    extends: []`}), undefined, /'extends' is an empty list/],
+    ['native duplicate extends', googleDoc({
+      source: `${BQ_TABLE}\n    extends: [base, base]`,
+      extra: `  - name: base\n    source: ${BQ_TABLE}\n    primary_key: [order_id]\n    fields: [{name: order_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}}]\n`,
+    }), undefined, /duplicate supertype 'base'/],
+    ['vanilla GOOGLE-block empty extends', ossieDoc({
+      source: `${BQ_TABLE}\n    nonportable_extensions: [{vendor_name: GOOGLE, data: {extends: []}}]`,
+    }), undefined, /'extends' is an empty list/],
+    ['vanilla GOOGLE-block duplicate extends', ossieDoc({
+      source: `${BQ_TABLE}\n    nonportable_extensions: [{vendor_name: GOOGLE, data: {extends: [base, base]}}]`,
+      extra: `  - name: base\n    source: ${BQ_TABLE}\n    primary_key: [order_id]\n    fields: [{name: order_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}}]\n`,
+    }), undefined, /duplicate supertype 'base'/],
+    ['sibling profile duplicate fields_exclude', googleDoc({}).replace(
+      '      - name: order_id\n',
+      '      - name: note\n        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: note}]}\n      - name: order_id\n'),
+    [{fileName: 'sales.profile.prod.yaml', content: `name: prod\nentities:\n  - name: orders\n    source: ${BQ_TABLE}\n    primary_key: [order_id]\n    fields: [{name: order_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}}]\n    fields_exclude: [note, note]\n`}],
+    /'fields_exclude' lists 'note' twice/],
+    ['vanilla GOOGLE-block profile duplicate fields_exclude', ossieDoc({
+      modelAiContext: `nonportable_extensions: [{vendor_name: GOOGLE, data: {profiles: [{name: prod, entities: [{name: orders, source: "${BQ_TABLE}", primary_key: [order_id], fields: [{name: order_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}}], fields_exclude: [note, note]}]}]}}]\n`,
+    }).replace('      - name: order_id\n', '      - name: note\n        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: note}]}\n      - name: order_id\n'),
+    undefined, /'fields_exclude' lists 'note' twice/],
+  ])('first-party import rejects %s', async (_, input, profileFiles, pattern) => {
+    const res = await importSemanticModelYaml(input, {strict: true, profileFiles});
+    expect(res.ok).toBe(false);
+    expect(res.errors.join('\n')).toMatch(pattern);
   });
 
   test.each([

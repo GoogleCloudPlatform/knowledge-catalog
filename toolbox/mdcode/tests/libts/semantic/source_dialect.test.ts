@@ -8,6 +8,7 @@ import {describe, expect, test} from 'bun:test';
 import {ApiResult} from '../../../src/libts/gcp/api';
 import {CatalogClient} from '../../../src/libts/gcp/dataplex';
 import {EntryLookup} from '../../../src/libts/semantic/catalog_entry';
+import {cloudSqlTableOf, sourceTableOf, spannerDatabaseOf, thirdPartyEntryOf} from '../../../src/libts/semantic/loader';
 import {dialectErrors, sourceDialects, sourcesToLookUp} from '../../../src/libts/semantic/source_dialect';
 import {DATAPLEX_OFF, entryDenied} from '../gcp/location_responses';
 
@@ -528,5 +529,20 @@ entities:
       `source: '${spacedSpanner}'\n`,
       `source: '${spacedMysql}'\n`,
     ]).sort()).toEqual([spacedMysql, spacedSpanner].sort());
+
+    // Leading or trailing space/tab in recognized sources skips lookups.
+    const spannerTable = `${SPANNER}/db/tables/orders`;
+    for (const [fn, valid] of [
+      [cloudSqlTableOf, MYSQL], [thirdPartyEntryOf, THIRD_PARTY], [spannerDatabaseOf, spannerTable],
+      [sourceTableOf, 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders'],
+    ] as const) {
+      expect(fn(valid)).toBeDefined();
+      for (const bad of [` ${valid}`, `${valid} `, `\t${valid}`, `${valid}\t`]) {
+        expect(fn(bad)).toBeUndefined();
+      }
+    }
+    expect(sourcesToLookUp([MYSQL, THIRD_PARTY, spannerTable].flatMap(s => [
+      `source: " ${s}"\n`, `source: "${s} "\n`, `source: "\t${s}"\n`, `source: "${s}\t"\n`,
+    ]))).toEqual([]);
   });
 });

@@ -21,7 +21,7 @@ import {deploySpanner} from './deploy_spanner';
 import {alloyDbTargets, graphDeploymentProfiles, isGraphEngine, ResolvedDeployment, resolveModelDeployments, SpannerGraphTarget, spannerGraphTargets, tablesOutsideTarget} from './deployment_target';
 import {expressionProblems, ifResolvable, inlineDialectProblems, placementProblems, resolvableFieldNames} from './expression_checks';
 import {GraphElement, resolveKeyFieldColumn} from './graph_ddl';
-import {Action, ActionParameter, allMetrics, CANONICAL_DATA_TYPES, checkedJoinSides, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionDialectFor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, hasUsableKey, isFieldBound, matchesKey, Metric, ProfileSpec, referencedSide, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
+import {Action, ActionParameter, allMetrics, CANONICAL_DATA_TYPES, canonicalDataType, checkedJoinSides, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionDialectFor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, Flavor, hasUsableKey, isFieldBound, matchesKey, Metric, ProfileSpec, referencedSide, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
 import {article, databaseOf, dialectLookupKey, entitiesWord, entityWord, flavorOf, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, uncoveredJoinMessage, undefinedEndpointProblem, writtenSource} from './loader';
 import {declaredName, lowerAscii, MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem} from './names';
 import {bindScalar, followedBy, storeCodeFor, storeMessage} from './parameters';
@@ -1074,12 +1074,12 @@ export function validateActions(
   // this mistake -- the migration from an entity-reference parameter, with no
   // `affects` and nothing yet projected -- got the generic "not a scalar
   // datatype" instead of the instruction.
+  const flavor = flavorOf(model.version);
   const needsConcepts = actions.some(
       a => a.affects?.length ||
           a.parameters.some(
               p => p.concept ||
-                  (p.type &&
-                   !(DATA_TYPES as readonly string[]).includes(p.type))));
+                  (p.type && !canonicalDataType(p.type, flavor))));
   const concepts = !fieldsPruned && needsConcepts ?
       ifResolvable(() => declaredConcepts(model)) :
       undefined;
@@ -1100,24 +1100,29 @@ export function validateActions(
     // already a same-type pair. The projection only picks the wording below.
     const byIdentity = new Map<string, ActionParameter[]>();
     for (const param of action.parameters) {
-      errors.push(...parameterTypeErrors(param, where, concepts));
+      errors.push(...parameterTypeErrors(param, where, concepts, flavor));
       if (param.required === true && param.default !== undefined) {
         errors.push(
             `${where} has parameter '${param.name}' with both ` +
             `'required: true' and a 'default'; a parameter with a default is ` +
             `optional.`);
       }
+      const canonicalType = param.type === undefined ?
+          undefined :
+          canonicalDataType(param.type, flavor);
       // Every parameter is a scalar now, so every default is checkable --
       // including one on a parameter whose definition came from a field.
       if (param.default !== undefined && param.default !== null &&
           param.type !== undefined) {
-        const bound = bindScalar(param, param.default);
+        const bound = bindScalar(
+            canonicalType ? {...param, type: canonicalType} : param,
+            param.default);
         if ('error' in bound) {
           errors.push(`${where} has parameter '${param.name}' whose default '${
               param.default}' is invalid: ${bound.error}`);
         }
       }
-      const identity = param.type ?? '';
+      const identity = canonicalType ?? param.type ?? '';
       if (identity === '') continue;
       const list = byIdentity.get(identity) ?? [];
       list.push(param);
@@ -1705,7 +1710,7 @@ function affectedConceptErrors(
   for (const affected of action.affects ?? []) {
     // A `delete` takes the whole instance, so naming fields alongside one is
     // self-contradictory whatever the ontology says.
-    if (affected.fields?.length && affected.operation === 'delete') {
+    if (affected.fields !== undefined && affected.operation === 'delete') {
       errors.push(
           `${where} affects '${affected.concept}' with operation 'delete' ` +
           `and also names fields. A 'delete' takes the whole instance; drop ` +
@@ -1750,7 +1755,8 @@ const declaredConcepts = declaredConceptFields;
 // survives that, because the loader resolved the type before any pruning ran.
 function parameterTypeErrors(
     param: ActionParameter, where: string,
-    concepts: Map<string, DeclaredConcept>|undefined): string[] {
+    concepts: Map<string, DeclaredConcept>|undefined,
+    flavor: Flavor): string[] {
   const errors: string[] = [];
   if (param.concept !== undefined && concepts) {
     const concept = concepts.get(param.concept);
@@ -1795,7 +1801,7 @@ function parameterTypeErrors(
     }
     return errors;
   }
-  if ((DATA_TYPES as readonly string[]).includes(param.type)) return errors;
+  if (canonicalDataType(param.type, flavor)) return errors;
   const named = concepts?.get(param.type);
   errors.push(
       named ? `${where} has parameter '${param.name}' typed '${

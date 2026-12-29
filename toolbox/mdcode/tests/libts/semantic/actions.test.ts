@@ -14,6 +14,7 @@ import {SemanticModel} from '../../../src/libts/semantic/ir';
 import {modelsFromCatalogResources} from '../../../src/libts/semantic/kc_converter';
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {fromDocument, LoadedModel, loadModels} from '../../../src/libts/semantic/loader';
+import {serializeModel} from '../../../src/libts/semantic/osi_converter';
 import {applyProfileFile, loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
 
@@ -286,6 +287,46 @@ describe('loader parses actions', () => {
           parameters: [{name: 'amount', type: 'Float', datatype: 'Float'}],
         }]))
         .toThrow(/both 'type' and 'datatype'/);
+  });
+
+  test.each<[string, 'type'|'datatype', string, string]>([
+    ['lowercase string via type', 'type', 'string', 'String'],
+    ['uppercase INTEGER via datatype', 'datatype', 'INTEGER', 'Integer'],
+    ['lowercase opaque via type', 'type', 'opaque', 'Opaque'],
+    ['mixed-case oPaQuE via datatype', 'datatype', 'oPaQuE', 'Opaque'],
+    ['lowercase datetimetz via type', 'type', 'datetimetz', 'DateTimeTz'],
+  ])('normalizes %s to canonical DataType under 0.3.0.dev0/google', (_, key, raw, canonical) => {
+    const {models, warnings} = withActions([{
+      name: 'A', executor: MCP,
+      parameters: [{name: 'p', [key]: raw, description: 'Input.'}, {concept: 'customer', field: 'id'}],
+    }]);
+    expect(warnings).toEqual([]);
+    expect(models[0].actions![0].parameters.map(p => p.type)).toEqual([canonical, 'Integer']);
+    expect(validatePushRequirements([{document: 'doc', model: models[0]}])).toEqual([]);
+    expect(loadModels(serializeModel(models[0]).yaml).models[0].actions![0].parameters[0].type).toBe(canonical);
+    const {entries} = generateCatalogResources(models[0], OPTS);
+    expect(modelsFromCatalogResources(entries).models[0].actions![0].parameters[0].type).toBe(canonical);
+  });
+
+  test('case-insensitive parameter types validate duplicates, defaults, direct IR, and unknown or entity names', () => {
+    const dup = withActions([{name: 'A', executor: MCP,
+      parameters: [{name: 'a', type: 'string'}, {name: 'b', datatype: 'STRING'}]}]);
+    expect(dup.warnings).toEqual([]);
+    expect(validatePushRequirements([{document: 'doc', model: dup.models[0]}]))
+        .toEqual([expect.stringContaining("multiple parameters of type 'String'")]);
+    const badDefault = withActions([{name: 'A', executor: MCP,
+      parameters: [{name: 'n', datatype: 'integer', default: 'bad'}]}]).models[0];
+    expect(validatePushRequirements([{document: 'doc', model: badDefault}]))
+        .toEqual([expect.stringContaining("whose default 'bad' is invalid")]);
+    // Direct IR with lowercase type is consistent with loader output.
+    const directIr = structuredClone(dup.models[0]);
+    directIr.actions![0].parameters = [{name: 'a', type: 'string', description: 'Text.'}];
+    expect(validatePushRequirements([{document: 'doc', model: directIr}])).toEqual([]);
+    for (const [raw, want] of [['BogusType', 'not a scalar datatype'], ['customer', 'is an entity']] as const) {
+      const res = withActions([{name: 'A', executor: MCP, parameters: [{name: 'x', type: raw}]}]);
+      expect(res.warnings.join('\n')).toContain(want);
+      expect(validatePushRequirements([{document: 'doc', model: res.models[0]}]).join('\n')).toContain(want);
+    }
   });
 
   test('an unknown concept and an unknown field read differently', () => {

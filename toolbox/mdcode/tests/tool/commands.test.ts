@@ -1065,6 +1065,74 @@ describe('a profile file that binds a Cloud SQL table', () => {
              await createSemanticRuntimes({ctx: CTX, onWarning: () => {}});
          expect('error' in runtimes && runtimes.error).toContain(refused);
        });
+
+  test('outer whitespace in Cloud SQL, third-party, or Spanner sources skips pre-load lookups',
+       async () => {
+         const thirdParty = 'projects/test-project/locations/us-central1/entryGroups/sf/entries/customer';
+         const spanner = 'spanner.googleapis.com/projects/test-project/instances/ops/databases/sales/tables/customer';
+         const lookup = spyOn(CatalogClient.prototype, 'lookupEntry')
+                            .mockResolvedValue({status: 403, message: 'denied'});
+         const getDb = spyOn(SpannerClient.prototype, 'getDatabase')
+                           .mockResolvedValue({status: 403, message: 'denied'});
+         for (const raw of [TABLE, thirdParty, spanner]) {
+           for (const bad of [` ${raw}`, `${raw} `, `\t${raw}`, `${raw}\t`]) {
+             for (const inProfile of [false, true]) {
+               writeRoundTripWorkspace(
+                   inProfile ? PROD_PROFILE.replace(/source: .*/, `source: ${JSON.stringify(bad)}`) : PROD_PROFILE);
+               if (!inProfile) {
+                 fs.writeFileSync(path.join(entryGroupDir(), 'commerce.yaml'),
+                     ROUND_TRIP_MODEL.replace(/source: .*/, `source: ${JSON.stringify(bad)}`));
+               }
+               for (const run of [() => push({validateOnly: true}), () => profiles({})]) {
+                 (console.error as Mock<any>).mockClear();
+                 lookup.mockClear();
+                 getDb.mockClear();
+                 expect(await run()).toBe(1);
+                 expect(messages(console.error)).toContain('begins or ends with whitespace; remove it');
+                 expect(lookup).not.toHaveBeenCalled();
+                 expect(getDb).not.toHaveBeenCalled();
+               }
+             }
+           }
+         }
+       });
+
+  test('push, profiles, and skills-generate enforce extends, fields_exclude, and lowercase action parameter types',
+       async () => {
+         const vanilla = `version: "0.3.0.dev0"\nname: commerce\ndatasets:\n  - name: Base\n    source: ${CUSTOMER_TABLE}\n    primary_key: [key]\n    fields: [{name: key, expression: ${ansiExpr('c_key')}}]\n  - name: Customer\n    source: ${CUSTOMER_TABLE}\n    primary_key: [key]\n    fields: [{name: key, expression: ${ansiExpr('c_key')}}, {name: note, expression: ${ansiExpr('note')}}]\n`;
+         for (const [modelYaml, profileYaml, pattern] of [
+           [ROUND_TRIP_MODEL.replace('  - name: Customer\n', '  - name: Customer\n    extends: []\n'), undefined, /'extends' is an empty list/],
+           [ROUND_TRIP_MODEL.replace('entities:\n', 'entities:\n  - name: Base\n    abstract: true\n    fields: [{name: key}]\n').replace('  - name: Customer\n', '  - name: Customer\n    extends: [Base, Base]\n'), undefined, /duplicate supertype 'Base'/],
+           [vanilla + '    nonportable_extensions: [{vendor_name: GOOGLE, data: {extends: []}}]\n', undefined, /'extends' is an empty list/],
+           [vanilla + '    nonportable_extensions: [{vendor_name: GOOGLE, data: {extends: [Base, Base]}}]\n', undefined, /duplicate supertype 'Base'/],
+           [ROUND_TRIP_MODEL.replace('      - { name: key,', `      - { name: note, expression: ${ansiExpr('note')} }\n      - { name: key,`),
+            PROD_PROFILE + '    fields_exclude: [note, note]\n', /'fields_exclude' lists 'note' twice/],
+           [vanilla + `nonportable_extensions: [{vendor_name: GOOGLE, data: {profiles: [{name: prod, entities: [{name: Base, source: "${CUSTOMER_TABLE}", primary_key: [key], fields: [{name: key, expression: ${ansiExpr('c_key')}}]}, {name: Customer, source: "${CUSTOMER_TABLE}", primary_key: [key], fields: [{name: key, expression: ${ansiExpr('c_key')}}], fields_exclude: [note, note]}]}]}}]\n`,
+            undefined, /'fields_exclude' lists 'note' twice/],
+         ] as Array<[string, string|undefined, RegExp]>) {
+           writeRoundTripWorkspace(profileYaml ?? '');
+           if (!profileYaml) fs.rmSync(path.join(entryGroupDir(), 'commerce.profile.prod.yaml'), {force: true});
+           fs.writeFileSync(path.join(entryGroupDir(), 'commerce.yaml'), modelYaml);
+           for (const run of [() => push({validateOnly: true}), () => profiles({})]) {
+             (console.error as Mock<any>).mockClear();
+             expect(await run()).toBe(1);
+             expect(messages(console.error)).toMatch(pattern);
+           }
+         }
+         writeRoundTripWorkspace();
+         fs.writeFileSync(path.join(entryGroupDir(), 'commerce.yaml'), withoutDeployments(ROUND_TRIP_MODEL) +
+             'actions:\n  - name: update_note\n    description: Update note.\n' +
+             '    executor:\n      mcp: { server: //agentregistry.googleapis.com/x, tool: update_note }\n' +
+             '    parameters:\n      - { name: note, type: string, description: Note text. }\n' +
+             '      - { name: count, datatype: INTEGER, description: Retry count. }\n' +
+             '      - { name: blob, type: opaque, description: Raw payload. }\n');
+         expect(await push({validateOnly: true})).toBe(0);
+         expect(await skillsGenerate({out: 'skills', force: true})).toBe(0);
+         const skill = fs.readFileSync(path.join(dir, 'skills', 'commerce', 'references', 'update-note.md'), 'utf8');
+         expect(skill).toContain('| `note` | string |');
+         expect(skill).toContain('| `count` | integer |');
+         expect(skill).toContain('| `blob` | string |');
+       });
 });
 
 describe('a push of overview sidecars', () => {
