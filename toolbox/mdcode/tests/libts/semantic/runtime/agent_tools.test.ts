@@ -85,6 +85,28 @@ describe('action tools', () => {
         .toBe('The quantity, as a whole number.');
   });
 
+  test('temporal parameter guidance distinguishes civil DateTime from DateTimeTz', () => {
+    const temporal = withExecutor(model, {
+      parameters: [
+        {name: 'day', type: 'Date', description: 'Billing date.'},
+        {name: 'tod', type: 'Time', description: 'Cutoff time.'},
+        {name: 'civil', type: 'DateTime', description: 'Local appointment.'},
+        {name: 'bareCivil', type: 'DateTime'},
+        {name: 'ts', type: 'DateTimeTz', description: 'Audit timestamp.'},
+      ],
+    });
+    const [tool] = actionTools({runtime: rt(temporal)});
+    const byName =
+        Object.fromEntries(tool.parameters.map(p => [p.name, p.description]));
+    expect(byName['day']).toBe('Billing date. As a date, YYYY-MM-DD.');
+    expect(byName['tod']).toBe('Cutoff time. As a time, HH:MM:SS.');
+    expect(byName['civil']).toBe(
+        'Local appointment. As a date and time, YYYY-MM-DDTHH:MM:SS, with no timezone.');
+    expect(byName['bareCivil']).toBe(
+        'The bareCivil, as a date and time, YYYY-MM-DDTHH:MM:SS, with no timezone.');
+    expect(byName['ts']).toBe('Audit timestamp. As a timestamp in RFC 3339 form.');
+  });
+
   test('every action parameter is required by default', () => {
     expect(tools[0].parameters.every(p => p.required)).toBe(true);
     expect(tools[0].parameters.map(p => p.name))

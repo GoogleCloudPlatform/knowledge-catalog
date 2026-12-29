@@ -1465,6 +1465,8 @@ describe('parameter description, required, and default', () => {
   // Temporal scalar defaults: Time has no date or zone, DateTime is strictly
   // civil, and DateTimeTz requires Z/z or a valid ±HH:MM / ±HHMM offset.
   test.each<[string, string, string|null]>([
+    ['Date', '0001-01-01', null],
+    ['Date', '0000-01-01', 'not one'],
     ['Time', '00:00:00', null],
     ['Time', '23:59:59.123456', null],
     ['Time', 'noon', 'not a time of day'],
@@ -1478,6 +1480,7 @@ describe('parameter description, required, and default', () => {
     ['DateTime', '2024-01-01T11:12:13', null],
     ['DateTime', '2024-01-01 23:59:59.123456', null],
     ['DateTime', '2026-03-04T10:00:00', null],
+    ['DateTime', '0000-01-01T00:00:00', 'not a date and time'],
     ['DateTime', '2024-01-01T25:00:00', 'not a date and time'],
     ['DateTime', '2026-01-10T09:85:00', 'not a date and time'],
     ['DateTime', '2024-01-01T10:00:60', 'not a date and time'],
@@ -1491,6 +1494,7 @@ describe('parameter description, required, and default', () => {
     ['DateTimeTz', '2024-01-01T10:00:00+05:30', null],
     ['DateTimeTz', '2024-01-01 10:00:00+0530', null],
     ['DateTimeTz', '2026-03-04T10:00:00', 'not a timestamp'],
+    ['DateTimeTz', '0000-01-01T00:00:00Z', 'not a timestamp'],
     ['DateTimeTz', '2024-01-01T11:12:13+99:90', 'not a timestamp'],
     ['DateTimeTz', '2024-01-01T10:00:00+14:01', 'not a timestamp'],
     ['DateTimeTz', '2024-01-01T10:00:00-14:01', 'not a timestamp'],
@@ -1546,7 +1550,10 @@ describe('parameter description, required, and default', () => {
     ['NUMERIC max on BigQuery', 'bigquery', {name: 'd', type: 'Decimal', default: `${'9'.repeat(29)}.${'9'.repeat(9)}`}, null],
     ['NUMERIC min with leading zeros on Spanner', 'spanner', {name: 'd', type: 'Decimal', default: `-000${'9'.repeat(29)}.${'9'.repeat(9)}`}, null],
     ['NUMERIC 30 whole digits on BigQuery', 'bigquery', {name: 'd', type: 'Decimal', default: `1${'0'.repeat(29)}`}, 'exceeds BigQuery NUMERIC'],
-    ['NUMERIC 10 fractional digits on Spanner', 'spanner', {name: 'd', type: 'Decimal', default: '0.1234567890'}, 'exceeds Spanner NUMERIC'],
+    ['NUMERIC 10 significant fractional digits on Spanner', 'spanner', {name: 'd', type: 'Decimal', default: '0.1234567891'}, 'exceeds Spanner NUMERIC'],
+    ['NUMERIC trailing fractional zeros on BigQuery', 'bigquery', {name: 'd', type: 'Decimal', default: '0.1000000000'}, null],
+    ['NUMERIC all-zero fractional digits on BigQuery', 'bigquery', {name: 'd', type: 'Decimal', default: '0.0000000000'}, null],
+    ['NUMERIC 9 significant fractional digits plus trailing zero on Spanner', 'spanner', {name: 'd', type: 'Decimal', default: '0.1234567890'}, null],
     ['civil DateTime on BigQuery', 'bigquery', {name: 'at', type: 'DateTime', default: '2024-01-01T10:00:00.123456'}, null],
     ['civil DateTime 7 frac digits on BigQuery', 'bigquery', {name: 'at', type: 'DateTime', default: '2024-01-01T10:00:00.1234567'}, 'BigQuery DATETIME allows at most 6'],
     ['Time 6 frac digits on BigQuery', 'bigquery', {name: 't', type: 'Time', default: '23:59:59.123456'}, null],
@@ -1556,10 +1563,11 @@ describe('parameter description, required, and default', () => {
     ['DateTimeTz 7 frac digits on BigQuery', 'bigquery', {name: 'tz', type: 'DateTimeTz', default: '2024-01-01T10:00:00.1234567Z'}, 'BigQuery TIMESTAMP allows at most 6'],
     ['DateTimeTz 9 frac digits on Spanner', 'spanner', {name: 'tz', type: 'DateTimeTz', default: '2024-01-01T10:00:00.123456789Z'}, null],
     ['DateTimeTz 10 frac digits on Spanner', 'spanner', {name: 'tz', type: 'DateTimeTz', default: '2024-01-01T10:00:00.1234567890Z'}, 'Spanner TIMESTAMP allows at most 9'],
-    ['civil DateTime standalone on Spanner', 'spanner', {name: 'at', type: 'DateTime', default: '2024-01-01T10:00:00'}, 'Spanner has no DATETIME type'],
+    ['civil DateTime standalone on Spanner', 'spanner', {name: 'at', type: 'DateTime', default: '2024-01-01T10:00:00'}, 'Use DateTimeTz with a timezone offset'],
     ['civil DateTime without default on Spanner', 'spanner', {name: 'at', type: 'DateTime', required: false}, null],
     ['civil DateTime with null default on Spanner', 'spanner', {name: 'at', type: 'DateTime', default: null}, null],
-    ['civil DateTime projected on Spanner', 'spanner', {name: 'at', field: 'customer.updated_at', default: '2024-01-01T10:00:00'}, 'Spanner has no DATETIME type'],
+    ['civil DateTime projected on Spanner', 'spanner', {name: 'at', field: 'customer.updated_at', default: '2024-01-01T10:00:00'}, "Change 'customer.updated_at' to DateTimeTz"],
+    ['projected DateTime with timezone suffix', 'bigquery', {name: 'at', field: 'customer.updated_at', default: '2024-01-01T10:00:00Z'}, "change 'customer.updated_at' to DateTimeTz"],
   ])('SQL action default: %s', (_, store, param, wantErr) => {
     const target = store === 'bigquery' ?
         'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g' :

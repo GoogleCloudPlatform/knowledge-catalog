@@ -111,7 +111,7 @@ const MAX_NUMERIC_FRACTIONAL_DIGITS = 9;
 // '2026-02-30' as the second of March rather than rejecting it. A round trip
 // answers both, because a day that rolled over comes back written differently.
 function isCalendarDay(text: string): boolean {
-  if (!ISO_DATE.test(text)) return false;
+  if (!ISO_DATE.test(text) || text.startsWith('0000-')) return false;
   const utc = new Date(`${text}T00:00:00Z`);
   return !Number.isNaN(utc.getTime()) && utc.toISOString().startsWith(text);
 }
@@ -234,10 +234,13 @@ export function bindScalar(
       const m = DATE_TIME.exec(text);
       if (!m || !isCalendarDay(m[1]) ||
           !isValidClock(Number(m[2]), Number(m[3]), Number(m[4]))) {
+        const useTz = param.concept && param.field ?
+            `change '${param.concept}.${param.field}' to DateTimeTz` :
+            'use DateTimeTz';
         return {
           error: isValidDateTimeTz(text) ?
               `'${param.name}' is a DateTime, which has no timezone, but '${
-                  text}' includes one. Omit the timezone or use DateTimeTz.` :
+                  text}' includes one. Omit the timezone or ${useTz}.` :
               `'${param.name}' is a DateTime, but '${
                   text}' is not a date and time. Write it like ` +
                   `2026-03-04T10:00:00 without a timezone.`,
@@ -297,20 +300,25 @@ export function storeDefaultError(
     case 'Decimal': {
       const [rawWhole, rawFrac = ''] = text.replace(/^[-+]/, '').split('.');
       const whole = rawWhole.replace(/^0+/, '');
+      const frac = rawFrac.replace(/0+$/, '');
       return whole.length > MAX_NUMERIC_WHOLE_DIGITS ||
-              rawFrac.length > MAX_NUMERIC_FRACTIONAL_DIGITS ?
+              frac.length > MAX_NUMERIC_FRACTIONAL_DIGITS ?
           `'${param.name}' exceeds ${storeName} NUMERIC limits (at most ` +
               `${MAX_NUMERIC_WHOLE_DIGITS} whole digits and ` +
               `${MAX_NUMERIC_FRACTIONAL_DIGITS} fractional digits).` :
           undefined;
     }
-    case 'DateTime':
+    case 'DateTime': {
+      const useTz = param.concept && param.field ?
+          `Change '${param.concept}.${param.field}' to DateTimeTz` :
+          'Use DateTimeTz';
       return store === 'spanner' ?
           `'${param.name}' is a civil DateTime, but Spanner has no DATETIME ` +
               `type and binds DateTime as TIMESTAMP, which requires a ` +
-              `timezone. Use DateTimeTz with a timezone offset or omit the ` +
+              `timezone. ${useTz} with a timezone offset or omit the ` +
               `default.` :
           temporalPrecisionError(param.name, text, storeName, 'DATETIME', 6);
+    }
     case 'Time':
       return store === 'bigquery' ?
           temporalPrecisionError(param.name, text, storeName, 'TIME', 6) :

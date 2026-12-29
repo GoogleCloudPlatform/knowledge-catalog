@@ -330,8 +330,8 @@ describe('action parameters', () => {
 describe('action statement pre-flight', () => {
   const ACCOUNT = {account: ['account_id', 'balance', 'memo']};
 
-  // An action whose sql executor runs `statements`, with three declared
-  // parameters the statements may reference.
+  // An action whose sql executor runs `statements`, with six declared
+  // parameters (plus any `extraParams`) the statements may reference.
   function sqlAction(
       statements: string[], name = 'Transfer',
       extraParams: ActionParameter[] = []): Action {
@@ -469,7 +469,7 @@ describe('action statement pre-flight', () => {
       ['INT64 overflow default', {name: 'n', type: 'Integer', default: '9223372036854775808'},
        'UPDATE account SET account_id = @n WHERE account_id = @id',
        'overflows Spanner INT64'],
-      ['NUMERIC overflow default', {name: 'dec', type: 'Decimal', default: '0.1234567890'},
+      ['NUMERIC overflow default', {name: 'dec', type: 'Decimal', default: '0.1234567891'},
        'UPDATE account SET balance = @dec WHERE account_id = @id',
        'exceeds Spanner NUMERIC'],
       ['TIMESTAMP >9 fractional digits', {name: 'ts', type: 'DateTimeTz', default: '2024-01-01T10:00:00.1234567890Z'},
