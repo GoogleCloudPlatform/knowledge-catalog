@@ -575,8 +575,8 @@ function adaptAiContext(ai: Record<string, unknown>): void {
 /**
  * The load's error for `raw`, the text of a 0.3.0 file, when the data of one
  * of its extension blocks is refused (see blockDataError). Import checks
- * block data in the file as written, since its rewrite of a JSON or
- * flow-mapping file writes each number as its double. When `strict` is true,
+ * block data in the file as written so non-decimal YAML numbers and precision
+ * checks match `loadModels` verbatim. When `strict` is true,
  * the error is the load's for `raw` so import refuses the file with push's
  * message. When `strict` is false, it skips `rawLoadError(raw)` and returns
  * `blockDataError`'s message directly so repairable third-party issues do not
@@ -730,9 +730,9 @@ function parseImportDocument(
     const blockErr = googleBlockError(parsedDoc as Record<string, any>);
     if (blockErr) return blockErr;
   }
-  // Block data is checked in the file as written, since its rewrite as block
-  // YAML writes each number as its double. So import refuses what push
-  // refuses, and writes nothing.
+  // Block data is checked in the file as written so non-decimal YAML numbers
+  // and precision checks match push verbatim, and import writes nothing on
+  // refusal.
   const blockError = rawBlockDataError(rawYaml, strict);
   if (blockError !== undefined) return blockError;
 

@@ -642,12 +642,13 @@ const COMPARED: Record<string, (a: number, b: number) => boolean> = {
   '>': (a, b) => a > b, '>=': (a, b) => a >= b,
 };
 
-// Whether `node` has no column references, current-datetime calls, aggregates,
-// or window functions (as required for BigQuery's 3rd argument to LAG/LEAD).
+// Whether `node` has no column references, aggregates, or window functions
+// (as required for BigQuery's 3rd argument to LAG/LEAD; CURRENT_DATE,
+// CURRENT_TIME, and CURRENT_TIMESTAMP are STABLE constants in BigQuery).
 function isConstantExpr(node: OssieNode): boolean {
   switch (node.kind) {
-    case 'reference': case 'currentDatetime': return false;
-    case 'literal': case 'typedLiteral': return true;
+    case 'reference': return false;
+    case 'literal': case 'typedLiteral': case 'currentDatetime': return true;
     case 'parenthesized': return isConstantExpr(node.inner);
     case 'unary': case 'isNull': case 'not': case 'cast': case 'extract': return isConstantExpr(node.operand);
     case 'multiplicative': case 'additive': case 'comparison': case 'isDistinctFrom': case 'and': case 'or':
@@ -1155,8 +1156,8 @@ class Translator {
         refuse(`${what}, since Spanner GoogleSQL's NUMERIC takes no precision or scale`);
       }
     }
-    // SQL:2003 Core default precisions (6.1 CR 3-4): TIME(0) and TIMESTAMP(6)
-    // match bare TIME and TIMESTAMP on BigQuery and Spanner.
+    // SQL:2003 Core default precisions (6.1 SR 30-31, CR 3-4): TIME(0) and
+    // TIMESTAMP(6) match bare TIME and TIMESTAMP on BigQuery and Spanner.
     const defaultTemporalPrecision = rawParams.length === 1 && /^\d+$/.test(rawParams[0]) &&
         ((upper === 'TIME' && BigInt(rawParams[0]) === 0n) ||
          (upper === 'TIMESTAMP' && BigInt(rawParams[0]) === 6n));

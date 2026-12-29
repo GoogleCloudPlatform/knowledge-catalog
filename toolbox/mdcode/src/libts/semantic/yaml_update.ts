@@ -422,10 +422,7 @@ function keep(
       setScalar(u, pair.key, pair.key.value, {col: 0, prefix: ':', flow: true});
     }
     const n = pair ? pair.value : item;
-    const k = pair ? keyOf(pair) : '';
-    const v = pair ? (Object.hasOwn(value as object, k) ?
-                          (value as Record<string, unknown>)[k] :
-                          undefined) :
+    const v = pair ? (value as Record<string, unknown>)[keyOf(pair)] :
                      (value as unknown[])[i];
     if (yaml.isAlias(n)) {
       u.aliases.push([n, v, inPlace(n)]);

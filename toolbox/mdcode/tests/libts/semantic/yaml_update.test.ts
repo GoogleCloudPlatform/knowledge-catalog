@@ -709,20 +709,29 @@ function endsInKeptBlock(text: string): boolean {
   return found;
 }
 
-test('objects with a toString/valueOf key never crash updateText (b/601548532)', () => {
+test('objects with a toString/valueOf/__proto__ key never crash updateText, linkNodes, or keep (b/601548532)', () => {
   const input = 'ai_context:\n  toString: hello\n  valueOf: world\n';
   const {document, text} = parseForUpdate(input);
   const next = {ai_context: {custom: {toString: 'hello', valueOf: 'world'}}};
   const output = updateText(text, document, next, new Map());
   expect(yaml.parse(output)).toEqual(next);
 
-  // Also exercise linkNodes and keep when an unchanged mapping holds a toString key.
-  const root = document.toJS();
-  const links = linkNodes(root, document.contents);
-  root.ai_context.extra = 'kept';
-  const kept = updateText(text, document, root, links);
-  expect(yaml.parse(kept)).toEqual({
-    ai_context: {toString: 'hello', valueOf: 'world', extra: 'kept'},
+  // linkNodes must not link inherited Object.prototype via a __proto__ YAML key.
+  const protoDoc = yaml.parseDocument('a: 1\n"__proto__": {x: 1}\n');
+  expect(linkNodes({a: 1}, protoDoc.contents).has(Object.prototype)).toBe(false);
+
+  // Unchanged multi-line flow mapping exercises keep() on toString/valueOf keys
+  // when a referenced anchor changes.
+  const flowInput = 'a: &x 1\nm: {\n  toString: *x,\n  valueOf: 2\n}\n';
+  const parsedFlow = parseForUpdate(flowInput);
+  const flowRoot = parsedFlow.document.toJS();
+  const flowLinks = linkNodes(flowRoot, parsedFlow.document.contents);
+  flowRoot.a = 99;
+  const keptFlow =
+      updateText(parsedFlow.text, parsedFlow.document, flowRoot, flowLinks);
+  expect(yaml.parse(keptFlow)).toEqual({
+    a: 99,
+    m: {toString: 1, valueOf: 2},
   });
 });
 
@@ -739,6 +748,16 @@ test.each<[string, string, Record<string, unknown>]>([
      const output = updateText(text, document, next, new Map());
      expect(yaml.parse(output)).toEqual(next);
    });
+
+test('renaming a block mapping key to a multiline string stays single-line (b/601549340)', () => {
+  const {document, text} = parseForUpdate('old: 1\n');
+  const root = document.toJS();
+  const links = linkNodes(root, document.contents);
+  const key = (document.contents as yaml.YAMLMap).items[0].key as yaml.Scalar;
+  key.value = 'line1\nline2';
+  const output = updateText(text, document, {'line1\nline2': 1}, links);
+  expect(yaml.parse(output)).toEqual({'line1\nline2': 1});
+});
 
 test('parseForUpdate preserves precision-losing JSON numbers through updateText (b/601548813)', () => {
   const json = '{"name":"shop","a":9007199254740993,"b":-9223372036854775808,"c":123456789.123456789,"d":42}\n';
