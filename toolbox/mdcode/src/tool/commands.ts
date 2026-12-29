@@ -28,6 +28,7 @@ import {importSemanticModelYaml, MODEL_INPUT_EXTENSION} from '../libts/semantic/
 import {allMetrics, ProfileSpec, SemanticModel} from '../libts/semantic/ir';
 import {provisionCustomTypes} from '../libts/semantic/kc_custom_types';
 import {entityWord, flavorOf, listed, LoadedModel, loadModels, loadSemanticModels, modelUniqueKeyWarnings, plural, SemanticModelError, withoutImportAdvice, writtenSource} from '../libts/semantic/loader';
+import {overlongFileNameError, overlongPathComponent} from '../libts/semantic/names';
 import {SerializedFile, serializeModelFiles} from '../libts/semantic/osi_converter';
 import {catalogForm, updatedText} from '../libts/semantic/pull_update';
 import {storeMessage} from '../libts/semantic/parameters';
@@ -1232,13 +1233,15 @@ async function pushInTwoPhases(
   }
   // Push refuses to overwrite what the catalog changed since the last pull or
   // push, before any write and before any graph DDL.
+  const modelName = preflight.prepared?.emitted[0]?.model ?? kcModels[0]?.model.name;
   if (preflight.prepared) {
     const refusal = await syncState
                         .pushRefusal(
                             preflight.prepared.existing,
                             () => readCatalogModel(ctx, source),
                             fileTarget(scope.layout),
-                            !!options.validateOnly)
+                            !!options.validateOnly,
+                            modelName)
                         .catch((err: any) => String(err?.message || err));
     if (refusal) return fail(refusal);
   }
@@ -1308,25 +1311,24 @@ async function pushInTwoPhases(
   }
   printWarnings();
   console.log('Pushing semantic model (Knowledge Catalog)...');
+  // Persist pending push state before the first catalog write so a crash or
+  // termination mid-write still lets this workspace finish its own push.
+  try {
+    syncState.recordPushInProgress(semanticFiles(scope), modelName);
+  } catch (err: any) {
+    console.warn(
+        `Warning: could not record the semantic model's sync state: ${
+            err?.message || err}`);
+  }
   const published =
       await kc.applyKnowledgeCatalog(preflight.prepared!, ctx, kcOptions);
   const publishedCode = reportCatalogResult(published, options);
   if (publishedCode !== 0) {
-    // A push that stopped partway leaves the catalog between two models. The
-    // record keeps the local side, so the next pull keeps the edits this push
-    // did not finish publishing, and the next push may finish it.
-    try {
-      syncState.recordFailedPush(semanticFiles(scope));
-    } catch (err: any) {
-      console.warn(
-          `Warning: could not record the semantic model's sync state: ${
-              err?.message || err}`);
-    }
     return publishedCode;
   }
   // The catalog already holds the model, so a record that cannot be written
   // warns rather than failing the push.
-  await recordSemanticPush(syncState, scope, overviews).catch((err: any) => {
+  await recordSemanticPush(syncState, scope, overviews, modelName).catch((err: any) => {
     console.warn(
         `Warning: could not record the semantic model's sync state: ${
             err?.message || err}`);
@@ -1535,17 +1537,19 @@ function semanticFiles(scope: Omit<TwoPhaseScope, 'load'>): string[] {
 // Records what a push that wrote the catalog leaves: the model as pull would
 // read it back, the entry group's listing after the writes, and the local
 // files push read. Without a listing the next push reads the model to check
-// it; without a model pull would read back, the record is marked as a push to
-// finish (see SemanticSyncState.recordFailedPush).
+// it; without a model pull would read back, `recordFailedPush` keeps pre-push
+// digests with `pendingPush` set so the next push fails closed (refusing and
+// advising `kcmd pull` once the catalog is `finished`).
 async function recordSemanticPush(
     syncState: SemanticSyncState, scope: Omit<TwoPhaseScope, 'load'>,
-    overviews: ReadonlyMap<string, OverviewSidecar>|undefined): Promise<void> {
+    overviews: ReadonlyMap<string, OverviewSidecar>|undefined,
+    modelName?: string): Promise<void> {
   const {ctx, layout, source, docs, profileDocs} = scope;
   const form = docs.length === 1 ?
       catalogForm(docs[0], profileDocs, source) :
       {error: 'more than one model file'};
   if ('error' in form) {
-    syncState.recordFailedPush(semanticFiles(scope));
+    syncState.recordFailedPush(semanticFiles(scope), modelName);
     return;
   }
   let listed: dataplex.Entry[]|undefined = [];
@@ -2483,6 +2487,22 @@ async function pullSemanticModel(
 
   const pulled = result.models[0];
   const {files: pulledFiles, warnings} = pulledModelFiles(layout, pulled);
+  // Check every reconstructed path component before touching disk so overlong
+  // stored names fail cleanly instead of throwing raw ENAMETOOLONG.
+  const overlongErrors: string[] = [];
+  for (const fileName of [
+    ...pulledFiles.map(f => f.fileName),
+    ...[...(result.overviews ?? []).keys()].map(id => `${id}.overview.md`),
+  ]) {
+    const target = pulledFileTarget(layout, pulled.name, fileName, true);
+    if (!target) continue;
+    const error = overlongFileNameError(
+        pulled.name, fileNameOf(layout, pulled.name, target.path));
+    if (error) overlongErrors.push(error);
+  }
+  if (overlongErrors.length) {
+    return {code: printErrors(...overlongErrors), keptConflicts: false};
+  }
   const sidecars = [...(result.overviews ?? [])].map(([id, sidecar]) => {
     const fileName = `${id}.overview.md`;
     return {
@@ -2574,12 +2594,14 @@ async function pullSemanticModel(
           const own = files.map(f => shown(f.path));
           const stem = file(declared).replace(/\.yaml$/, '');
           // The file pull writes for each of `files`. A profile file with
-          // no valid profile name has none, so it is deleted.
-          const targets = files.map(
-              (f, i) => i === 0 ? file(declared) :
-                  f.profileName === undefined ?
-                                  undefined :
-                                  `${stem}.profile.${f.profileName}.yaml`);
+          // no valid profile name or an overlong target filename has none, so
+          // it is deleted.
+          const targets = files.map((f, i) => {
+            if (i === 0) return file(declared);
+            if (f.profileName === undefined) return undefined;
+            const candidate = `${stem}.profile.${f.profileName}.yaml`;
+            return overlongPathComponent(candidate) ? undefined : candidate;
+          });
           const unnamed = own.filter((_, i) => targets[i] === undefined);
           // The files renamed to each file pull writes, by its index in
           // `files`. Two files hold one profile when a sibling profile file
@@ -3421,11 +3443,24 @@ export async function owl(
   }
 
   // Without --out, the model goes into the scope's entry group, which holds
-  // one model. A second model is refused before the summary, as above.
+  // one model. A second model or an overlong output filename is refused before
+  // the summary, as above.
   const layout = options.out ? undefined : await workspaceLayout();
-  if (layout && typeof layout !== 'string') {
+  if (typeof layout === 'string') return printErrors(layout);
+  const targetPath = layout ? layout.modelPath(modelName) : options.out!;
+  const overlong = layout ?
+      overlongFileNameError(modelName, `${modelName}.yaml`) :
+      overlongFileNameError(modelName, options.out!, undefined, 'output');
+  if (overlong) return printErrors(overlong);
+  if (layout) {
     const {error} = otherModelFiles(layout, modelName, file);
     if (error) return printErrors(error);
+  }
+  const pushWarn = !layout ?
+      overlongFileNameError(modelName, `${modelName}.yaml`) :
+      undefined;
+  if (pushWarn) {
+    console.warn(`Warning: ${pushWarn} Rename the model before pushing.`);
   }
 
   console.log(
@@ -3441,18 +3476,13 @@ export async function owl(
   // Sink: an explicit --out path writes directly; otherwise the semantic-model
   // layout places the document under the scope's entry group so `kcmd push`
   // finds it.
-  let writtenPath: string;
   if (!layout) {
     writeFileAt(options.out!, result.yaml);
-    writtenPath = options.out!;
-  } else if (typeof layout === 'string') {
-    return printErrors(layout);
   } else {
     layout.writeModelDocument(modelName, result.yaml);
-    writtenPath = layout.modelPath(modelName);
   }
 
-  console.log(`wrote ${writtenPath}`);
+  console.log(`wrote ${targetPath}`);
   return 0;
 }
 
@@ -3687,7 +3717,21 @@ async function planOneImport(
   // errors that stop it before it writes any. Every target is found before
   // anything is written, so a file that has none writes nothing.
   const placeFiles = async (files: SerializedFile[]):
-      Promise<{targets: string[]}|{errors: string[]}> => {
+      Promise<{targets: string[]}|{errors: string[]; overlongSegments?: Set<string>}> => {
+    const model = files[0].fileName.replace(YAML_FILE, '');
+    const checkOverlong = (paths: string[], kind?: 'output') => {
+      const errors: string[] = [];
+      const overlongSegments = new Set<string>();
+      for (const p of paths) {
+        const error = overlongFileNameError(model, p, undefined, kind);
+        if (error) {
+          errors.push(error);
+          const seg = overlongPathComponent(p)?.segment;
+          if (seg) overlongSegments.add(seg);
+        }
+      }
+      return errors.length ? {errors, overlongSegments} : undefined;
+    };
     let targets: Array<{path: string}|undefined>;
     if (options.out && YAML_FILE.test(options.out)) {
       if (files.length > 1) {
@@ -3709,9 +3753,21 @@ async function planOneImport(
       if (typeof layout === 'string') return {errors: [layout]};
       // The engine's first file is the model file, `<model>.yaml`; the rest
       // are its profile files, which pull's mapping writes beside it.
-      const model = files[0].fileName.replace(YAML_FILE, '');
       targets =
           files.map(f => pulledFileTarget(layout, model, f.fileName, false));
+      const unplaced = files.filter((_, i) => !targets[i]);
+      if (unplaced.length) {
+        return {
+          errors: unplaced.map(
+              f => `the import gives '${f.fileName}', which has no place in ` +
+                  `the semantic-model layout.`),
+        };
+      }
+      // Reject >255-byte reconstructed filenames before checking other model
+      // files or stale profiles so recovery advice never tells the user to move
+      // or delete files into a target that immediately fails the 255-byte cap.
+      const over = checkOverlong(files.map(f => f.fileName));
+      if (over) return over;
       // The input itself may be in the entry group under another name.
       const {inputThere, error} = otherModelFiles(layout, model, file);
       const refusals = error ? [error] : [];
@@ -3749,13 +3805,9 @@ async function planOneImport(
         }
       }
     }
-    const unplaced = files.filter((_, i) => !targets[i]);
-    if (unplaced.length) {
-      return {
-        errors: unplaced.map(
-            f => `the import gives '${f.fileName}', which has no place in ` +
-                `the semantic-model layout.`),
-      };
+    if (options.out) {
+      const over = checkOverlong(targets.map(t => t!.path), 'output');
+      if (over) return over;
     }
     return {targets: targets.map(t => t!.path)};
   };
@@ -3815,7 +3867,36 @@ async function planOneImport(
   warnings.push(...result.warnings);
   if (!result.ok) return fail(...result.errors);
   const placed = await placeFiles(result.files);
-  if ('errors' in placed) return fail(...placed.errors);
+  if ('errors' in placed) {
+    if (placed.overlongSegments?.size) {
+      const model = result.files[0].fileName.replace(YAML_FILE, '');
+      const matchingSuffixes = new Set<string>();
+      for (const f of result.files) {
+        const seg = overlongPathComponent(f.fileName)?.segment;
+        if (!seg || !placed.overlongSegments.has(seg)) continue;
+        const msg = overlongFileNameError(model, f.fileName);
+        if (msg) matchingSuffixes.add(msg.slice(msg.indexOf(': ')));
+      }
+      if (matchingSuffixes.size) {
+        for (let i = warnings.length - 1; i >= 0; i--) {
+          const idx = warnings[i].indexOf(': ');
+          if (idx >= 0 && matchingSuffixes.has(warnings[i].slice(idx))) {
+            warnings.splice(i, 1);
+          }
+        }
+      }
+    }
+    return fail(...placed.errors);
+  }
+  if (options.out) {
+    const model = result.files[0].fileName.replace(YAML_FILE, '');
+    for (const f of result.files) {
+      const warn = overlongFileNameError(model, f.fileName);
+      if (!warn) continue;
+      const suffix = warn.slice(warn.indexOf(': '));
+      if (!warnings.some(w => w.endsWith(suffix))) warnings.push(warn);
+    }
+  }
   return {
     warnings,
     writes: result.files.map(

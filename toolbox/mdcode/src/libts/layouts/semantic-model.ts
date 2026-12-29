@@ -16,7 +16,7 @@ import {CatalogLayout} from '../layout';
 import * as md from '../metadata';
 import {isOssie03Version} from '../semantic/ir';
 import {keepsBlockProfiles, listed, ModelDocument, modelDocumentVersion} from '../semantic/loader';
-import {nameProblem} from '../semantic/names';
+import {nameProblem, overlongFileNameError} from '../semantic/names';
 import {PROFILE_FILE_KEYS} from '../semantic/resolve_profiles';
 import {documentValue, yamlErrorMessage} from '../semantic/yaml_options';
 
@@ -814,20 +814,28 @@ export class SemanticModelLayout implements CatalogLayout {
     if (!siblings.length) return [];
     const modelFile = `${model}.yaml`;
     const header = this._modelHeader(model);
-    if (header.name !== undefined && header.name !== model) {
-      // A name the loader rejects cannot name the files either.
+    // The model file's version when its model keeps its profiles in its
+    // GOOGLE blocks.
+    const vanilla =
+        keepsBlockProfiles(header.version) ? header.version : undefined;
+    if (vanilla === undefined && header.name !== undefined &&
+        header.name !== model) {
+      // A name the loader rejects or whose reconstructed filename exceeds
+      // 255 bytes cannot name the files either.
       const problem = nameProblem('model', header.name);
       if (problem) throw new Error(`Model file '${modelFile}': ${problem}`);
+      const overlong =
+          overlongFileNameError(header.name, `${header.name}.yaml`, model) ??
+          siblings.map(s => overlongFileNameError(
+                           header.name!, `${header.name}.profile.${s.name}.yaml`, model))
+              .find(Boolean);
+      if (overlong) throw new Error(overlong);
       throw new Error(profileModelMismatchError({
         profileFile: path.basename(siblings[0].path),
         modelFile,
         declaredName: header.name,
       }));
     }
-    // The model file's version when its model keeps its profiles in its
-    // GOOGLE blocks.
-    const vanilla =
-        keepsBlockProfiles(header.version) ? header.version : undefined;
     const docs: {name: string; text: string; path: string}[] = [];
     const seen = new Map<string, string>();
     for (const {name, path: p} of siblings) {

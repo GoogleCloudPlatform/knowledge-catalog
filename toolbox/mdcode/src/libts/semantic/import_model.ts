@@ -10,7 +10,7 @@ import {deploymentTargetError, targetProblem} from './deployment_target';
 import {emptyArgFilterMessage} from './expression_checks';
 import {ALLOWED_DIALECTS, isFieldBound, normalizeDataType, OSSIE_0_3_VERSION, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
 import {bareNameParts, bareNameSegments, blockDataError, ConstructPlacement, dialectLookupKey, dottedPartProblem, entityWord, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, joinKeyLoadWarnings, keepsBlockProfiles, listed, loadModels, looksLikeResourceOrEntry, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, parseSource, SemanticModelError, SOURCE_NAMES, systemEntrySourceProblem, TABLE_FORMS, tableSourceProblem, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
-import {isRegularOssieIdentifier, lowerAscii, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem, unquoteOssieIdentifier, upperAscii} from './names';
+import {isRegularOssieIdentifier, lowerAscii, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem, overlongFileNameError, unquoteOssieIdentifier, upperAscii} from './names';
 import {SerializedFile} from './osi_converter';
 import {sentence} from './parameters';
 import {declaredProfiles, DialectLoad, filterReportedInlineNoTextWarnings, loadProfileFile, missingTextRecord, namedProfileErrors, plainCopy, ProfileFiles, profileTranspileTargets, readerMessage, readProfileSpecs, resolveKeyOrJoinField, sourcesDialect, transpilesSomething, TranspileOutcomes} from './resolve_profiles';
@@ -2431,6 +2431,14 @@ function profileFileRuleError(
       // YAML parse errors are skipped when `model.name` itself is invalid.
       const modelProblem = nameProblem('model', modelName, doc.targetVersion);
       if (modelProblem !== undefined) return modelProblem;
+      const overlong =
+          overlongFileNameError(modelName, `${modelName}.yaml`, stem) ??
+          files.map(f => overlongFileNameError(
+                           modelName,
+                           `${modelName}.profile.${parseProfileName(f.fileName)}.yaml`,
+                           stem))
+              .find(Boolean);
+      if (overlong !== undefined) return overlong;
       return profileModelMismatchError({
         profileFile: files[0].fileName,
         modelFile,

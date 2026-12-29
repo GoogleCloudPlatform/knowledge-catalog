@@ -2,7 +2,7 @@
 
 import {describe, expect, test} from 'bun:test';
 
-import {declaredName, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem, qualifierCaseError} from '../../../src/libts/semantic/names';
+import {declaredName, MAX_ENTRY_DESCRIPTION, MAX_FILENAME_BYTES, NameKind, NameLookup, nameProblem, overlongFileNameError, overlongPathComponent, qualifierCaseError} from '../../../src/libts/semantic/names';
 
 const KINDS: NameKind[] =
     ['model', 'profile', 'deployment', 'entity', 'dataset', 'metric', 'relationship', 'field'];
@@ -99,5 +99,37 @@ describe('qualifierCaseError', () => {
                'w', {qualifier: 'Orders', name: 'a', quotedQualifier: true}, ['orders']))
         .toBe("w: 'Orders.a' uses qualifier 'Orders', which differs in case from " +
               "entity 'orders'.");
+  });
+});
+
+describe('overlongFileNameError', () => {
+  test.each([
+    ['255 ASCII bytes fits', 'a'.repeat(250) + '.yaml', undefined],
+    ['256 ASCII bytes fails', 'a'.repeat(251) + '.yaml', 256],
+    ['255 UTF-8 bytes fits', '€'.repeat(85), undefined],
+    ['258 UTF-8 bytes fails', '€'.repeat(86), 258],
+    ['multi-segment overlong directory fails', `${'m'.repeat(256)}/entities/Item.overview.md`, 256],
+  ])('%s', (_, filePath, expectedBytes) => {
+    expect(MAX_FILENAME_BYTES).toBe(255);
+    expect(overlongPathComponent(filePath)?.bytes).toBe(expectedBytes);
+    const err = overlongFileNameError('m', filePath, 'short');
+    if (expectedBytes === undefined) {
+      expect(err).toBeUndefined();
+    } else {
+      expect(err).toContain(`${expectedBytes} UTF-8 bytes long`);
+      expect(err).toContain('at most 255 bytes');
+      if (filePath.includes('/')) expect(err).toContain('filename component');
+    }
+  });
+
+  test('shortens long document names and distinguishes explicit output paths', () => {
+    const longDoc = `M${'x'.repeat(250)}`;
+    const err = overlongFileNameError(longDoc, `${longDoc}.yaml`, longDoc);
+    expect(err).toContain(`(${'M' + 'x'.repeat(39)}...)`);
+    expect(err).not.toContain(longDoc);
+
+    const outErr = overlongFileNameError('m', `/tmp/${longDoc}.yaml`, undefined, 'output');
+    expect(outErr).toContain('of output path');
+    expect(outErr).not.toContain('reconstructed');
   });
 });

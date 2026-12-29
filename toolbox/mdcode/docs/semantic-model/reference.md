@@ -126,7 +126,9 @@ beside it. Pull also sets `displayName` and `description` in `entrygroup.yaml`
 (`context-set.yaml` in a context-set workspace) from the entry group, leaving
 the rest of that file as written. When
 the model entry's `kcmd-push-state` label says the last push stopped partway,
-it writes nothing.
+it writes nothing. When any reconstructed filename component (`<model>.yaml`,
+`<model>.profile.<name>.yaml`, or `<id>.overview.md`) exceeds 255 UTF-8 bytes,
+pull stops and writes or deletes nothing.
 When the model entry holds a version this kcmd does not support, pull stops and
 writes nothing, and `--dry-run` stops the same way.
 Reads only from Knowledge Catalog (never BigQuery); its coordinates come from
@@ -187,8 +189,15 @@ accept, an `OSSIE_SQL_2026` entry inside `nonportable_dialects` (portable
 and no entry in a supported SQL dialect, and a `source` that is a query. It also
 repairs relationship endpoint casing, replaces characters disallowed in model
 names with hyphens (unless the name does not start with a letter or exceeds 500
-characters), and truncates descriptions over 2,000 characters. Under `--flavor
-ossie`, a top-level `description` on a relationship is moved into a `GOOGLE`
+characters), and truncates descriptions over 2,000 characters. Although
+Knowledge Catalog accepts model and profile names up to 500 characters,
+`kcmd push`, `kcmd pull`, `kcmd profiles`, `kcmd import`, and `kcmd owl import`
+require every reconstructed filename component (`<model>.yaml`, Google-flavor
+`<model>.profile.<name>.yaml`, and `<id>.overview.md` on pull) to be at most
+255 UTF-8 bytes (default third-party `kcmd import --out` and `kcmd owl import --out` warn when a
+short explicit output file holds a model name that push will reject). Under
+`--flavor ossie`, a top-level `description` on a relationship is moved into a
+`GOOGLE`
 `nonportable_extensions` block on that relationship (otherwise default
 third-party import writes no `GOOGLE` block). When import writes the vanilla
 flavor, a field left with no `sql` and no entry in a supported SQL dialect stops

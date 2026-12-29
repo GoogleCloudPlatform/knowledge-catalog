@@ -20,9 +20,11 @@
 //   - `entries`: the update time of each of the model's entries, a cheap first
 //     check: when no entry was added, removed or updated, the catalog holds
 //     what it held, and push reads no entry to find out.
-//   - `pendingPush`: the last push stopped partway (or could not record what
-//     it wrote). The catalog may differ from the record because of that push,
-//     so push does not refuse on it, and pull keeps every locally changed file.
+//   - `pendingPush`: a push started from this workspace has not recorded
+//     completion yet. If the catalog's model entry still carries
+//     `kcmd-push-state: writing`, pushing again finishes it. If another writer
+//     completed a push while this workspace was down, push checks the finished
+//     catalog against the record and refuses to overwrite it.
 //   - `kcMetadata`: KCMD_OSSIE_0_3_KC_METADATA was enabled when `entries` and
 //     `remoteDigest` were recorded. When metadata storage is off and
 //     `kcMetadata` is set, push and pull refuse upfront. When metadata storage
@@ -69,9 +71,12 @@ import {
 } from '../sync_state';
 import {kcMetadataEnabled, SemanticModel} from './ir';
 import {modelsFromCatalogResources} from './kc_converter';
+import {PUSH_STATE_LABEL, PUSH_WRITING} from './kc_custom_types';
 import {semanticAspectTypes} from './kc_read';
 import {generateCatalogResources} from './knowledge_catalog';
+import {MAX_FILENAME_BYTES} from './names';
 import {serializeModelFiles} from './osi_converter';
+import {UnfinishedPushError} from './pull_kc';
 import type {CatalogScope} from './pull_update';
 
 /** The section of the sync-state file the semantic-model half owns. */
@@ -100,7 +105,7 @@ export interface SemanticSyncRecord {
   entries?: Record<string, string>;
   /** Each model file, by its POSIX path relative to the workspace. */
   files: Record<string, SemanticFileRecord>;
-  /** The last push stopped partway, or could not record what it wrote. */
+  /** A push started writing to the catalog and has not yet recorded completion. */
   pendingPush?: boolean;
   /** KCMD_OSSIE_0_3_KC_METADATA was enabled when the record was written. */
   kcMetadata?: boolean;
@@ -276,39 +281,54 @@ export class SemanticSyncState {
    * file, what it held at the last sync. Refuses upfront via `downgradeRefusal`
    * when `base.kcMetadata` is set and metadata storage is off. `listed` is the
    * entry group's listing; `readCatalog` reads the model as pull reads it, and
-   * runs when an entry moved or `base.kcMetadata` differs from the active
-   * metadata flag; `targetOf` maps a file name to its local path.
+   * runs when an entry moved, a listed model entry carries
+   * `kcmd-push-state: writing`, or `base.kcMetadata` differs from the active
+   * metadata flag; `targetOf` maps a file name to its local path; `modelName`
+   * is the local model being pushed and scopes `pendingPush` retries to an
+   * `UnfinishedPushError` for the pending or pushed model.
    */
   async pushRefusal(
     listed: readonly Entry[],
     readCatalog: () => Promise<CatalogModel | undefined>,
     targetOf: FileTarget,
     dryRun: boolean,
+    modelName?: string,
   ): Promise<string | undefined> {
     const base = this.record;
     if (!base) return undefined;
     const downgrade = this.downgradeRefusal('push', dryRun);
     if (downgrade) return downgrade;
-    // A push that stopped partway changed the catalog itself; pushing again
-    // finishes it.
-    if (base.pendingPush) return undefined;
     const sameMetadataFlag = Boolean(base.kcMetadata) === kcMetadataEnabled();
     const moved = base.entries ? movedEntries(base.entries, entryTimes(listed)) : undefined;
-    if (sameMetadataFlag && moved && nothingMoved(moved)) return undefined;
+    const listedWriting = listed.some(
+      e => e.entryType?.endsWith('/entryTypes/semantic-model') &&
+        e.entrySource?.labels?.[PUSH_STATE_LABEL] === PUSH_WRITING,
+    );
+    if (sameMetadataFlag && moved && nothingMoved(moved) && !listedWriting) return undefined;
     let catalog: CatalogModel | undefined;
     try {
       catalog = await readCatalog();
     } catch (err: any) {
+      const matchesPending = err instanceof UnfinishedPushError &&
+        (err.model === modelName || (!!base.model && err.model === base.model));
+      if (base.pendingPush && matchesPending) return undefined;
+      const reason = String(err?.message || err).replace(/\.+$/, '');
+      const who = base.model ? `semantic model '${base.model}'` : 'the semantic model';
       throw new Error(
-        `could not read semantic model '${base.model}' to check it for changes ` +
-          `since the last sync: ${err?.message || err}. Nothing was pushed. ` +
+        `could not read ${who} to check it for changes ` +
+          `since the last sync: ${reason}. Nothing was pushed. ` +
           `Push again once the catalog can be read; if another push of the model ` +
           `did not finish, that push must finish first.`,
       );
     }
     const changed = this._remoteChanges(catalog, targetOf);
     if (!changed.length) return undefined;
-    return formatSemanticPushRefusal(base.model, changed, !catalog, dryRun);
+    return formatSemanticPushRefusal(
+      base.model || catalog?.model.name || '',
+      changed,
+      !catalog,
+      dryRun,
+    );
   }
 
   /**
@@ -350,12 +370,22 @@ export class SemanticSyncState {
   }
 
   /**
-   * Records a push that stopped partway: the local side of the record is kept
-   * (and started for files it did not hold), so the next pull keeps every
-   * file changed since the last sync instead of overwriting it, and the next
-   * push does not refuse on what this push wrote.
+   * Marks a push as in progress before catalog writes begin so a crash or
+   * termination mid-write still allows this workspace to finish its own
+   * interrupted push.
    */
-  recordFailedPush(files: readonly string[]): void {
+  recordPushInProgress(files: readonly string[], model?: string): void {
+    this.recordFailedPush(files, model);
+  }
+
+  /**
+   * Records a push that has not finished recording completion: the local side
+   * of the record is kept (and started for files it did not hold) and
+   * `pendingPush` is set. Pushing again finishes an interrupted push whose
+   * catalog anchor still says `writing`, while a finished catalog from another
+   * writer is still checked against the record.
+   */
+  recordFailedPush(files: readonly string[], model?: string): void {
     const base = this.record;
     const out: SemanticSyncRecord['files'] = {...(base?.files ?? {})};
     for (const file of files) out[this.relative(file)] ??= {};
@@ -363,7 +393,7 @@ export class SemanticSyncState {
     const entries =
         base?.entries && Boolean(base.kcMetadata) === kcMetadata ? base.entries : undefined;
     this._write({
-      model: base?.model ?? '',
+      model: base?.model || model || '',
       ...(entries ? {entries} : {}),
       files: out,
       pendingPush: true,
@@ -395,10 +425,10 @@ export class SemanticSyncState {
     for (const f of files) {
       const rec = base.files[this.relative(f.path)];
       const remoteChanged = live !== undefined && live.get(f.fileName) !== rec?.remoteDigest;
-      actions.set(f.path, this._pullAction(f, rec, remoteChanged, !!base.pendingPush));
+      actions.set(f.path, this._pullAction(f, rec, remoteChanged));
     }
     for (const file of orphans) {
-      const action = this._orphanAction(file, base.files[this.relative(file)], !!base.pendingPush);
+      const action = this._orphanAction(file, base.files[this.relative(file)]);
       if (action) actions.set(file, action);
     }
     return {actions};
@@ -411,14 +441,12 @@ export class SemanticSyncState {
   private _orphanAction(
     file: string,
     rec: SemanticFileRecord | undefined,
-    pendingPush: boolean,
   ): SemanticPullAction | undefined {
     if (!rec?.remoteDigest) return undefined;
     const local = fileDigest(file);
     if (local === undefined) return undefined;
     if (rec.conflict && !this.hasConflictCopy(file)) return 'resolved';
     if (local === rec.localDigest) return 'delete-local';
-    if (pendingPush) return 'keep-local';
     return 'conflict';
   }
 
@@ -426,7 +454,6 @@ export class SemanticSyncState {
     f: PulledFile,
     rec: SemanticFileRecord | undefined,
     remoteChanged: boolean,
-    pendingPush: boolean,
   ): SemanticPullAction {
     const local = fileDigest(f.path);
     const resolved = !!rec?.conflict && !this.hasConflictCopy(f.path);
@@ -434,12 +461,12 @@ export class SemanticSyncState {
       // A file the record never held is new from the catalog. Deleting a
       // conflicted file and its catalog copy takes the catalog's version.
       if (!rec || resolved) return 'write';
-      if (pendingPush || !remoteChanged) return 'keep-deleted';
+      if (!remoteChanged) return 'keep-deleted';
       return 'conflict';
     }
     if (rec && local === rec.localDigest) return 'write';
     if (resolved) return 'resolved';
-    if (pendingPush || !remoteChanged) return 'keep-local';
+    if (!remoteChanged) return 'keep-local';
     return local === sha256Text(f.content) ? 'write' : 'conflict';
   }
 
@@ -527,17 +554,12 @@ export class SemanticSyncState {
     const entries = unresolved ?
         (Boolean(base?.kcMetadata) === kcMetadata ? base?.entries : undefined) :
         listed ? entryTimes(listed) : undefined;
-    // A push to finish is still pending only while pull kept a local change
-    // or deletion that push has to publish. Once every file took the
-    // catalog's version, the record describes the catalog again, and push
-    // checks it as usual.
-    const keptLocal = [...plan.actions.values()].some(
-        a => a === 'keep-local' || a === 'keep-deleted');
+    // Pull only reaches here after reading a finished catalog model, so any
+    // earlier in-progress push is no longer pending.
     this._write({
       model: catalog.model.name,
       ...(entries ? {entries} : {}),
       files: out,
-      ...(base?.pendingPush && keptLocal ? {pendingPush: true} : {}),
       ...(kcMetadata ? {kcMetadata: true} : {}),
     });
   }
@@ -650,12 +672,25 @@ export class SemanticSyncState {
     return [...paths].filter(p => live.get(p) !== base.files[p]?.remoteDigest).sort();
   }
 
-  // `<model files dir>/<name>.remote<ext>` under the semantic conflicts dir.
+  // `<model files dir>/<name>.remote<ext>` under the semantic conflicts dir,
+  // shortening the stem with a deterministic hash suffix if adding `.remote`
+  // would push the basename past MAX_FILENAME_BYTES.
   private _conflictRelative(file: string): string {
     const rel = this.relative(file);
-    const ext = path.posix.extname(rel);
-    const stem = ext ? rel.slice(0, -ext.length) : rel;
-    return `${SEMANTIC_CONFLICTS}/${stem}.remote${ext}`;
+    const slash = rel.lastIndexOf('/');
+    const dir = slash >= 0 ? rel.slice(0, slash + 1) : '';
+    const base = slash >= 0 ? rel.slice(slash + 1) : rel;
+    const ext = path.posix.extname(base);
+    const stem = ext ? base.slice(0, -ext.length) : base;
+    const normal = `${stem}.remote${ext}`;
+    if (Buffer.byteLength(normal, 'utf8') <= MAX_FILENAME_BYTES) {
+      return `${SEMANTIC_CONFLICTS}/${dir}${normal}`;
+    }
+    const hash = sha256Text(rel).slice(0, 12);
+    const suffix = `-${hash}.remote${ext}`;
+    const budget = MAX_FILENAME_BYTES - Buffer.byteLength(suffix, 'utf8');
+    const name = budget >= 0 ? `${truncateUtf8(stem, budget)}${suffix}` : `${hash}.remote`;
+    return `${SEMANTIC_CONFLICTS}/${dir}${name}`;
   }
 
   private _read(): SemanticSyncRecord | undefined {
@@ -675,6 +710,18 @@ export class SemanticSyncState {
     writeSyncStateSection(this._workspaceRoot, this._entryGroup, SEMANTIC_SECTION, sorted);
     this._record = sorted;
   }
+}
+
+function truncateUtf8(text: string, maxBytes: number): string {
+  let out = '';
+  let bytes = 0;
+  for (const ch of text) {
+    const n = Buffer.byteLength(ch, 'utf8');
+    if (bytes + n > maxBytes) break;
+    out += ch;
+    bytes += n;
+  }
+  return out;
 }
 
 function isRecord(value: unknown): value is SemanticSyncRecord {
