@@ -1527,8 +1527,10 @@ function repairDataset(ds: Record<string, any>, doc: ImportDocument): void {
       doc.repair(
           `${dsLabel}: removed the whitespace around source '${trimmed}'.`,
           `${dsLabel}: remove the whitespace around source '${trimmed}'.`);
-      ds.source = trimmed;
-      doc.modified = true;
+      if (!doc.strict) {
+        ds.source = trimmed;
+        doc.modified = true;
+      }
     }
     const exact = doc.sourcePrefix ?
         prefixCompletion(trimmed, doc.sourcePrefix, false) :
@@ -1845,13 +1847,16 @@ async function repairDocument(
   // an error, so push's own check reports them.
   for (const d of asRecords(doc.model.deployments)) {
     if (typeof d.target !== 'string' || d.target === d.target.trim()) continue;
-    d.target = d.target.trim();
-    doc.modified = true;
+    const trimmed = d.target.trim();
+    if (!doc.strict) {
+      d.target = trimmed;
+      doc.modified = true;
+    }
     doc.repair(
         `deployment '${d.name}': removed the whitespace around target '${
-            d.target}'.`,
+            trimmed}'.`,
         `deployment '${d.name}': remove the whitespace around target '${
-            d.target}'.`);
+            trimmed}'.`);
   }
 
   // 2. Repair each dataset (its table `source`, `description`, and `fields`).

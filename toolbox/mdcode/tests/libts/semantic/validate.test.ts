@@ -544,6 +544,27 @@ describe('action statement pre-flight', () => {
           error: expect.stringContaining('Spanner has no DATETIME type'),
         })]);
       }
+
+      // With a timezone suffix on a Spanner SQL action default, localChecks
+      // suppresses "Omit the timezone" so following the advice passes.
+      const tzModelText = modelText.replace('2024-01-01T10:00:00', '2024-01-01T10:00:00Z');
+      const tzLoaded = loadModels(tzModelText, {bindingOptional: true});
+      const tzBase = {document: 'm.yaml', model: tzLoaded.models[0]};
+      const tzMerged = withProfileFiles(tzBase, profileDocs);
+      if ('errors' in tzMerged) throw new Error(tzMerged.errors.map(e => e.error).join('\n'));
+      const tzRes = await localChecks({
+        docs: [{name: 'm.yaml', text: tzModelText}],
+        loaded: {models: [tzBase], warnings: tzLoaded.warnings},
+        models: [tzMerged],
+        profileDocs,
+        declaredBy: () => [{name: 'prod', text: profileText}],
+        load: {},
+      }, () => {});
+      expect('errors' in tzRes).toBe(true);
+      if ('errors' in tzRes) {
+        expect(tzRes.errors[0].error).toContain("Change 'account.updated_at' to DateTimeTz");
+        expect(tzRes.errors[0].error).not.toContain('Omit the timezone');
+      }
     });
 
     test('omits a parameter the statement does not reference', async () => {

@@ -56,6 +56,7 @@ export function validatePushRequirements(
       load?: DialectLoad;
       transpileOutcomes?: TranspileOutcomes;
       graphBinding?: boolean;
+      spannerSqlActions?: ReadonlySet<string>;
     } = {}): string[] {
   const errors: string[] = [];
   for (const {document, model} of models) {
@@ -117,7 +118,8 @@ export function validatePushRequirements(
     // SQL actions targeting BigQuery or Spanner also check parameter defaults
     // against that store's type limits.
     errors.push(...validateActions(
-        model, document, !!opts.fieldsPruned, true, opts.load ?? {}));
+        model, document, !!opts.fieldsPruned, true, opts.load ?? {},
+        opts.spannerSqlActions));
 
     // Constraints are logical invariants, target-independent like actions.
     errors.push(...validateConstraints(model, document, !!opts.fieldsPruned));
@@ -1052,7 +1054,8 @@ function bigQueryFunctionProblems(
 // concept that does not exist.
 export function validateActions(
     model: SemanticModel, document: string, fieldsPruned: boolean,
-    checkDescriptions: boolean, load: DialectLoad = {}): string[] {
+    checkDescriptions: boolean, load: DialectLoad = {},
+    spannerSqlActions?: ReadonlySet<string>): string[] {
   const errors: string[] = [];
   const actions = model.actions ?? [];
   if (!actions.length) return errors;
@@ -1111,13 +1114,20 @@ export function validateActions(
       // including one on a parameter whose definition came from a field.
       if (param.default !== undefined && param.default !== null &&
           param.type !== undefined) {
-        const bound = bindScalar(param, param.default);
+        const declaringEntity = param.concept && param.field ?
+            declaringEntityOf(model, param.concept, param.field) :
+            undefined;
+        const spannerSql =
+            (action.executor?.kind === 'sql' && stores.includes('spanner')) ||
+            !!spannerSqlActions?.has(action.name);
+        const bound =
+            bindScalar(param, param.default, {declaringEntity, spannerSql});
         if ('error' in bound) {
           errors.push(`${where} has parameter '${param.name}' whose default '${
               param.default}' is invalid: ${bound.error}`);
         } else if (action.executor?.kind === 'sql') {
           for (const store of stores) {
-            const storeErr = storeDefaultError(param, store);
+            const storeErr = storeDefaultError(param, store, declaringEntity);
             if (storeErr) {
               errors.push(
                   `${where} has parameter '${param.name}' whose default '${
@@ -1222,13 +1232,36 @@ export function validateActions(
   return errors;
 }
 
-// The distinct SQL target stores declared on `model`.
+// The distinct SQL target stores declared on `model`. Scoped intentionally to
+// declared deployments (matching `runtime/store.ts`): catalog-only models have
+// no runtime store and profiles may rebind their sources before deployment.
 function actionStores(model: SemanticModel): Array<'bigquery'|'spanner'> {
   const {bigQuery, spanner} = googleDeploymentTargets(model);
   return [
     ...(bigQuery.length ? ['bigquery' as const] : []),
     ...(spanner.length ? ['spanner' as const] : []),
   ];
+}
+
+// Resolves the entity that declares `fieldName` along `entityName`'s `extends`
+// chain, preferring the highest ancestor so advice names the supertype instead
+// of a subtype (which may not redeclare an inherited field's `datatype`).
+function declaringEntityOf(
+    model: SemanticModel, entityName: string, fieldName: string): string {
+  const byName = new Map((model.entities ?? []).map(e => [e.name, e]));
+  const seen = new Set<string>();
+  const find = (name: string): string|undefined => {
+    if (seen.has(name)) return undefined;
+    seen.add(name);
+    const entity = byName.get(name);
+    if (!entity) return undefined;
+    for (const parent of entity.extends ?? []) {
+      const ancestor = find(parent);
+      if (ancestor) return ancestor;
+    }
+    return entity.fields.some(f => f.name === fieldName) ? name : undefined;
+  };
+  return find(entityName) ?? entityName;
 }
 
 // The dialect the statements of `model` are read in: that of its tables, or
@@ -2590,11 +2623,46 @@ export async function localChecks(
         d => (d.profile ?? DEFAULT_PROFILE) === DEFAULT_PROFILE &&
             every.some(r => r.name === d.name && r.engine === 'alloydb'));
     const graphBinding = graphDeploymentProfiles(every).has(DEFAULT_PROFILE);
+    const spannerDeployments = every.filter(d => d.engine === 'spanner');
+    const spannerSqlActions = new Set<string>();
+    if (spannerDeployments.length) {
+      const filesByProfile = new Map(
+          profileDocs(m.document).map(f => [f.name, f]));
+      const loadedSpannerProfiles = new Map<string, ProfileSpec|undefined>();
+      for (const d of spannerDeployments) {
+        if (d.profile === DEFAULT_PROFILE || loadedSpannerProfiles.has(d.profile)) {
+          continue;
+        }
+        const pf = filesByProfile.get(d.profile);
+        let spec = m.model.profiles?.find(p => p.name === d.profile);
+        if (pf) {
+          try {
+            spec = loadProfileFile(pf.text, pf.name);
+          } catch {
+            // Invalid profile files are already reported in profileErrors above.
+          }
+        }
+        loadedSpannerProfiles.set(d.profile, spec);
+      }
+      for (const action of m.model.actions ?? []) {
+        const runsOnSpanner = spannerDeployments.some(d => {
+          if (d.profile === DEFAULT_PROFILE) {
+            return action.executor?.kind === 'sql';
+          }
+          const prof = loadedSpannerProfiles.get(d.profile);
+          const ov = prof?.actions?.find(a => a.name === action.name);
+          const eff =
+              ov && ov.executor !== undefined ? ov.executor : action.executor;
+          return eff?.kind === 'sql';
+        });
+        if (runsOnSpanner) spannerSqlActions.add(action.name);
+      }
+    }
     return ofModel(
         m.document,
         ...validatePushRequirements(
             [{...m, model: {...m.model, deployments: inlineAlloyDb}}],
-            {warnings: kcWarnings, load, graphBinding}));
+            {warnings: kcWarnings, load, graphBinding, spannerSqlActions}));
   });
   for (const w of [...profileWarnings, ...kcWarnings]) warn(w);
   if (profileErrors.length || kcErrors.length) {
@@ -3222,6 +3290,7 @@ export async function validateSpannerGraph(
 interface PendingStatement {
   document: string;
   model: string;
+  declaringModel: SemanticModel;
   action: Action;
   // 0-based position in the executor's `statements` list; reported 1-based.
   index: number;
@@ -3239,7 +3308,8 @@ function pendingStatements({document, model}: LoadedModel): PendingStatement[] {
     const executor = action.executor as Extract<Executor, {kind: 'sql'}>;
     executor.sql.statements.forEach((sql, index) => {
       if (!sql.trim()) return;
-      pending.push({document, model: model.name, action, index, sql});
+      pending.push(
+          {document, model: model.name, declaringModel: model, action, index, sql});
     });
   }
   return pending;
@@ -3300,7 +3370,10 @@ function statementStoreDefaultErrors(
     if (!paramName || seen.has(paramName)) continue;
     seen.add(paramName);
     const param = byName.get(paramName)!;
-    const error = storeDefaultError(param, store);
+    const declaringEntity = param.concept && param.field ?
+        declaringEntityOf(pending.declaringModel, param.concept, param.field) :
+        undefined;
+    const error = storeDefaultError(param, store, declaringEntity);
     if (error) {
       errors.push(
           `action '${pending.action.name}' in model '${pending.model}' (${

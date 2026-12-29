@@ -92,24 +92,29 @@ export function storeMessage(
 }
 
 // What temporal parameters accept. DateTime is strictly civil (no timezone or
-// offset); DateTimeTz requires Z/z or a ±HH:MM / ±HHMM offset within
-// -14:00..+14:00; Time is time-of-day with no date or timezone.
+// offset); DateTimeTz requires RFC 3339 / SQL:2003 form (`Z`/`z` or `±HH:MM`
+// within -14:00..+14:00, with UTC instant in 0001..9999); Time is time-of-day
+// with no date or timezone. BigQuery accepts any RFC 3339 offset natively, and
+// a Spanner runtime normalizes RFC 3339 offsets to UTC `Z`.
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_TIME = /^(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?$/;
 const DATE_TIME =
     /^(\d{4}-\d{2}-\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?$/;
 const RFC3339_TIMESTAMP =
-    /^(\d{4}-\d{2}-\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:([Zz])|[-+](\d{2}):?(\d{2}))$/;
+    /^(\d{4}-\d{2}-\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:([Zz])|([-+])(\d{2}):(\d{2}))$/;
 
+const MIN_UTC_TIMESTAMP_MS = Date.parse('0001-01-01T00:00:00Z');
+const MAX_UTC_TIMESTAMP_MS = Date.parse('9999-12-31T23:59:59Z');
 const MIN_INT64 = -9223372036854775808n;
 const MAX_INT64 = 9223372036854775807n;
 const MAX_NUMERIC_WHOLE_DIGITS = 29;
 const MAX_NUMERIC_FRACTIONAL_DIGITS = 9;
 
-// Whether `text` is a day that exists, written the one way Spanner reads.
-// `Date.parse` answers neither question: it accepts '03/04/2026', and it reads
-// '2026-02-30' as the second of March rather than rejecting it. A round trip
-// answers both, because a day that rolled over comes back written differently.
+// Whether `text` is a calendar day within years 0001..9999 (SQL:2003, BigQuery,
+// and Spanner) written as YYYY-MM-DD. `Date.parse` answers neither question: it
+// accepts '03/04/2026', and it reads '2026-02-30' as the second of March rather
+// than rejecting it. A round trip answers both, because a day that rolled over
+// comes back written differently.
 function isCalendarDay(text: string): boolean {
   if (!ISO_DATE.test(text) || text.startsWith('0000-')) return false;
   const utc = new Date(`${text}T00:00:00Z`);
@@ -127,9 +132,35 @@ function isValidOffset(offH: number, offM: number): boolean {
 
 function isValidDateTimeTz(text: string): boolean {
   const m = RFC3339_TIMESTAMP.exec(text);
-  return m !== null && isCalendarDay(m[1]) &&
-      isValidClock(Number(m[2]), Number(m[3]), Number(m[4])) &&
-      (m[5] !== undefined || isValidOffset(Number(m[6]), Number(m[7])));
+  if (!m || !isCalendarDay(m[1]) ||
+      !isValidClock(Number(m[2]), Number(m[3]), Number(m[4]))) {
+    return false;
+  }
+  let offsetMinutes = 0;
+  if (m[5] === undefined) {
+    const offH = Number(m[7]);
+    const offM = Number(m[8]);
+    if (!isValidOffset(offH, offM)) return false;
+    offsetMinutes = (m[6] === '-' ? -1 : 1) * (offH * 60 + offM);
+  }
+  const utcMs =
+      Date.parse(`${m[1]}T${m[2]}:${m[3]}:${m[4]}Z`) - offsetMinutes * 60_000;
+  return utcMs >= MIN_UTC_TIMESTAMP_MS && utcMs <= MAX_UTC_TIMESTAMP_MS;
+}
+
+export interface ScalarBindOptions {
+  // Entity that declares a projected field (resolving inheritance to the
+  // supertype so recovery advice never tells a subtype to redeclare datatype).
+  declaringEntity?: string;
+  // True when a SQL action targets Spanner, where omitting the timezone on a
+  // DateTime default would immediately fail storeDefaultError.
+  spannerSql?: boolean;
+}
+
+function projectedFieldTarget(
+    param: ActionParameter, declaringEntity?: string): string|undefined {
+  if (!param.concept || !param.field) return undefined;
+  return `'${declaringEntity ?? param.concept}.${param.field}'`;
 }
 
 /**
@@ -141,10 +172,8 @@ function isValidDateTimeTz(text: string): boolean {
  * an Integer or a Date, rather than one for writes and another for reads.
  */
 export function bindScalar(
-    param: ActionParameter, raw: unknown): {value: unknown; code: string}|{
-  error: string
-}
-{
+    param: ActionParameter, raw: unknown, opts: ScalarBindOptions = {}):
+    {value: unknown; code: string}|{error: string} {
   // A parameter whose type resolved to nothing. The loader warns and validate
   // refuses to push such a model, so this is reached only through the library
   // entry point -- and there is no type to parse the value against, so there
@@ -234,13 +263,17 @@ export function bindScalar(
       const m = DATE_TIME.exec(text);
       if (!m || !isCalendarDay(m[1]) ||
           !isValidClock(Number(m[2]), Number(m[3]), Number(m[4]))) {
-        const useTz = param.concept && param.field ?
-            `change '${param.concept}.${param.field}' to DateTimeTz` :
-            'use DateTimeTz';
+        const target = projectedFieldTarget(param, opts.declaringEntity);
+        const advice = opts.spannerSql ?
+            `${target ? `Change ${target} to DateTimeTz` : 'Use DateTimeTz'} ` +
+                `(Spanner binds DateTime as TIMESTAMP, which requires a ` +
+                `timezone).` :
+            `Omit the timezone or ${
+                target ? `change ${target} to DateTimeTz` : 'use DateTimeTz'}.`;
         return {
           error: isValidDateTimeTz(text) ?
               `'${param.name}' is a DateTime, which has no timezone, but '${
-                  text}' includes one. Omit the timezone or ${useTz}.` :
+                  text}' includes one. ${advice}` :
               `'${param.name}' is a DateTime, but '${
                   text}' is not a date and time. Write it like ` +
                   `2026-03-04T10:00:00 without a timezone.`,
@@ -282,7 +315,8 @@ function temporalPrecisionError(
  * `store`, or `undefined` when it fits or has no valid scalar default.
  */
 export function storeDefaultError(
-    param: ActionParameter, store: 'bigquery'|'spanner'): string|undefined {
+    param: ActionParameter, store: 'bigquery'|'spanner',
+    declaringEntity?: string): string|undefined {
   if (param.default === undefined || param.default === null ||
       param.type === undefined || 'error' in bindScalar(param, param.default)) {
     return undefined;
@@ -309,9 +343,8 @@ export function storeDefaultError(
           undefined;
     }
     case 'DateTime': {
-      const useTz = param.concept && param.field ?
-          `Change '${param.concept}.${param.field}' to DateTimeTz` :
-          'Use DateTimeTz';
+      const target = projectedFieldTarget(param, declaringEntity);
+      const useTz = target ? `Change ${target} to DateTimeTz` : 'Use DateTimeTz';
       return store === 'spanner' ?
           `'${param.name}' is a civil DateTime, but Spanner has no DATETIME ` +
               `type and binds DateTime as TIMESTAMP, which requires a ` +

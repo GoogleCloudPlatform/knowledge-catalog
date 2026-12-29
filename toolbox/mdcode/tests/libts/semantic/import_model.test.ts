@@ -3206,3 +3206,29 @@ test('empty-argument FILTER advice respects GOOGLE-block extends, leaf datasets,
   expect(badAgg.errors[0]).toContain("'AGG(*)' is not valid");
   expect(badAgg.errors[0]).not.toContain('has no home dataset');
 });
+
+test('strict first-party import skips readDialects when model source has outer whitespace', async () => {
+  const input = `version: "0.3.0.dev0/google"
+name: shop
+entities:
+  - name: orders
+    source: " cloudsql.googleapis.com/projects/p/locations/us/instances/i/databases/d/tables/orders"
+    primary_key: [id]
+    fields:
+      - name: id
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}
+`;
+  let readCalls = 0;
+  const res = await importSemanticModelYaml(input, {
+    flavor: 'google',
+    strict: true,
+    readDialects: async () => {
+      readCalls++;
+      return {dialects: new Map(), databases: new Map(), failures: new Map()};
+    },
+  });
+  expect(res.ok).toBe(false);
+  expect(readCalls).toBe(0);
+  expect(res.warnings).toEqual([]);
+  expect(res.errors.some(e => e.includes('remove the whitespace around source'))).toBe(true);
+});

@@ -4309,7 +4309,7 @@ export type SourceTable = {resourceName: string; project: string}&(
 
 // The table `source` names, or undefined when it names none of these.
 export function sourceTableOf(source: string): SourceTable|undefined {
-  if (source.trim() !== source || hasUnquotedWhitespace(source)) {
+  if (hasInvalidSourceChars(source)) {
     return undefined;
   }
   const uri = asResourceUri(source);

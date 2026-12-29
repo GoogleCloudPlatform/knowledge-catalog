@@ -1463,7 +1463,8 @@ describe('parameter description, required, and default', () => {
       });
 
   // Temporal scalar defaults: Time has no date or zone, DateTime is strictly
-  // civil, and DateTimeTz requires Z/z or a valid ±HH:MM / ±HHMM offset.
+  // civil, and DateTimeTz requires RFC 3339 / SQL:2003 form (`Z`/`z` or
+  // `±HH:MM` within -14:00..+14:00, UTC instant in years 0001..9999).
   test.each<[string, string, string|null]>([
     ['Date', '0001-01-01', null],
     ['Date', '0000-01-01', 'not one'],
@@ -1492,7 +1493,12 @@ describe('parameter description, required, and default', () => {
     ['DateTimeTz', '2024-01-01T10:00:00+14:00', null],
     ['DateTimeTz', '2024-01-01T10:00:00-14:00', null],
     ['DateTimeTz', '2024-01-01T10:00:00+05:30', null],
-    ['DateTimeTz', '2024-01-01 10:00:00+0530', null],
+    ['DateTimeTz', '0001-01-01T14:00:00+14:00', null],
+    ['DateTimeTz', '9999-12-31T09:59:59-14:00', null],
+    ['DateTimeTz', '2024-01-01 10:00:00+0530', 'not a timestamp'],
+    ['DateTimeTz', '0001-01-01T00:00:00+14:00', 'not a timestamp'],
+    ['DateTimeTz', '9999-12-31T23:59:59-14:00', 'not a timestamp'],
+    ['DateTimeTz', '9999-12-31T10:00:00-14:00', 'not a timestamp'],
     ['DateTimeTz', '2026-03-04T10:00:00', 'not a timestamp'],
     ['DateTimeTz', '0000-01-01T00:00:00Z', 'not a timestamp'],
     ['DateTimeTz', '2024-01-01T11:12:13+99:90', 'not a timestamp'],
@@ -1567,6 +1573,7 @@ describe('parameter description, required, and default', () => {
     ['civil DateTime without default on Spanner', 'spanner', {name: 'at', type: 'DateTime', required: false}, null],
     ['civil DateTime with null default on Spanner', 'spanner', {name: 'at', type: 'DateTime', default: null}, null],
     ['civil DateTime projected on Spanner', 'spanner', {name: 'at', field: 'customer.updated_at', default: '2024-01-01T10:00:00'}, "Change 'customer.updated_at' to DateTimeTz"],
+    ['DateTime with timezone on Spanner SQL omits civil advice', 'spanner', {name: 'at', type: 'DateTime', default: '2024-01-01T10:00:00Z'}, 'Use DateTimeTz (Spanner binds DateTime as TIMESTAMP'],
     ['projected DateTime with timezone suffix', 'bigquery', {name: 'at', field: 'customer.updated_at', default: '2024-01-01T10:00:00Z'}, "change 'customer.updated_at' to DateTimeTz"],
   ])('SQL action default: %s', (_, store, param, wantErr) => {
     const target = store === 'bigquery' ?
@@ -1595,6 +1602,55 @@ describe('parameter description, required, and default', () => {
     });
     const errs = validatePushRequirements([{document: 'test.yaml', model: models[0]}]);
     expect(errs).toEqual(wantErr ? [expect.stringContaining(wantErr)] : []);
+    if (store === 'spanner' && param.default === '2024-01-01T10:00:00Z') {
+      expect(errs[0]).not.toContain('Omit the timezone');
+    }
+  });
+
+  test('projected DateTime advice names the declaring supertype when inherited', () => {
+    const baseEntities = [
+      {
+        name: 'base',
+        abstract: true,
+        fields: [
+          {name: 'id', datatype: 'Integer'},
+          {name: 'updated_at', datatype: 'DateTime'},
+        ],
+      },
+      {
+        name: 'customer',
+        extends: ['base'],
+        source: 'spanner.googleapis.com/projects/p/instances/i/databases/db/tables/c',
+        primary_key: ['id'],
+        fields: [
+          {name: 'id', expression: {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]}},
+          {name: 'updated_at', expression: {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'updated_at'}]}},
+        ],
+      },
+    ];
+    for (const [def, want] of [
+      ['2024-01-01T10:00:00', "Change 'base.updated_at' to DateTimeTz"],
+      ['2024-01-01T10:00:00Z', "Change 'base.updated_at' to DateTimeTz (Spanner binds DateTime as TIMESTAMP"],
+    ] as const) {
+      const {models} = fromDocument({
+        version: '0.3.0.dev0/google',
+        name: 'm',
+        entities: baseEntities,
+        deployments: [{
+          name: 'sp',
+          target: 'spanner.googleapis.com/projects/p/instances/i/databases/db/graphs/g',
+        }],
+        actions: [{
+          name: 'Op',
+          executor: {sql: {statements: ['UPDATE c SET updated_at = @at WHERE id = 1']}},
+          parameters: [{name: 'at', field: 'customer.updated_at', default: def}],
+        }],
+      });
+      const errs = validatePushRequirements([{document: 'test.yaml', model: models[0]}]);
+      expect(errs).toEqual([expect.stringContaining(want)]);
+      expect(errs[0]).not.toContain('customer.updated_at');
+      expect(errs[0]).not.toContain('Omit the timezone');
+    }
   });
 });
 
