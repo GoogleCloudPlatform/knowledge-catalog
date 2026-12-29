@@ -2874,9 +2874,25 @@ async function validateOutputDocument(
     if (!profiles || !withFiles) return;
     const declaredBy = () => declaredProfiles(model, profiles).map(
         p => 'spec' in p ? {...p, label: where(p.name, model.name)} : p);
+    const own = loaded.warnings.map(w => `[${model.name}] ${w}`);
+    // Push prints each warning once, after the load's. Each is a warning in
+    // either mode.
+    const warn = (w: string) => {
+      if (!own.includes(w) && !doc.warnings.includes(w)) doc.warnings.push(w);
+    };
+    const checkCatalog = (target: typeof base): boolean => {
+      const catalog = checkCatalogAspects([target], {
+        project: 'p', location: 'l', entryGroup: 'g',
+        systemTypeProject: process.env.KC_TYPE_PROJECT,
+      });
+      for (const w of catalog.warnings) warn(w);
+      if (catalog.error) doc.warnOrError(catalog.error);
+      return !catalog.error;
+    };
     // Push stops at a source its loader rejects. Import still reports each
-    // profile's problems, its sources among them, and 0.3.0 join-key coverage
-    // warnings that baseLoad deferred to localChecks.
+    // profile's problems, 0.3.0 join-key coverage warnings that baseLoad
+    // deferred to localChecks, and Knowledge Catalog aspect checks that do not
+    // depend on resolved sources.
     if (hasLoaderSourceWarning) {
       for (const w of joinKeyLoadWarnings(loaded.models[0], document)) {
         if (!doc.warnings.includes(w) && !doc.errors.includes(w)) {
@@ -2897,15 +2913,12 @@ async function validateOutputDocument(
                deployedByDoc, undefined, missingTextRecord())) {
         doc.warnOrError(error);
       }
+      if (!('errors' in withFiles) && !doc.errors.length && !changed.length) {
+        checkCatalog(withFiles);
+      }
       return;
     }
     if (doc.errors.length || changed.length) return;
-    const own = loaded.warnings.map(w => `[${model.name}] ${w}`);
-    // Push prints each warning once, after the load's. Each is a warning in
-    // either mode.
-    const warn = (w: string) => {
-      if (!own.includes(w) && !doc.warnings.includes(w)) doc.warnings.push(w);
-    };
     const missingText = missingTextRecord();
     const checked = 'errors' in withFiles ? withFiles : await localChecks(
         {
@@ -2942,15 +2955,7 @@ async function validateOutputDocument(
     // Push next builds the Knowledge Catalog entries and prints the builder's
     // warnings, and checks that Knowledge Catalog can store each aspect. The
     // entry group does not change an aspect's size.
-    const catalog = checkCatalogAspects([withFiles], {
-      project: 'p', location: 'l', entryGroup: 'g',
-      systemTypeProject: process.env.KC_TYPE_PROJECT,
-    });
-    for (const w of catalog.warnings) warn(w);
-    if (catalog.error) {
-      doc.warnOrError(catalog.error);
-      return;
-    }
+    if (!checkCatalog(withFiles)) return;
     // Push then warns about what pruning leaves out of each deployment, and
     // about what each graph leaves out. Import leaves out push's notes.
     for (const line of checked.plans.flatMap(pruningLines)) {

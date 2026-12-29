@@ -776,6 +776,129 @@ describe('0.3.0 join-key coverage warnings on early-returning third-party import
     expect(prefixed.warnings.some(w => w.includes('not a valid GCP resource name'))).toBe(false);
     expect(prefixed.warnings.filter(w => w.includes('cover no primary or unique key'))).toEqual(expected);
   });
+
+  test('emits Knowledge Catalog metadata warnings on default third-party import with bare or mixed sources and respects KCMD_OSSIE_0_3_KC_METADATA', async () => {
+    const singleBare = toYaml(doc('ossie', {
+      datasets: [ent('orders', {
+        source: 'orders', primary_key: ['id'],
+        fields: [
+          fld('id', {sql: 'o_id'}, {display_name: 'Order ID', extended_metadata: {hidden: true}}),
+          fld('amount', {sql: 'o_amt'}),
+        ],
+        metrics: [{name: 'gross', display_name: 'Gross', extended_metadata: {desired_direction: 'higher_is_better'}, expression: {sql: 'SUM(amount)'}}],
+      })],
+      metrics: [{name: 'model_gross', display_name: 'Model Gross', extended_metadata: {hidden: false}, expression: {sql: 'SUM(orders.amount)'}}],
+    }));
+    const mixed = toYaml(doc('ossie', {
+      datasets: [
+        ent('customers', {
+          source: BQ('customers'), primary_key: ['id'],
+          fields: [fld('id', both('c_id'), {display_name: 'Customer ID'})],
+        }),
+        ent('orders', {
+          source: 'orders', primary_key: ['id'],
+          fields: [fld('id', {sql: 'o_id'}), fld('cust_id', {sql: 'c_id'}), fld('amount', {sql: 'o_amt'})],
+          metrics: [{name: 'gross', display_name: 'Gross', expression: {sql: 'SUM(amount)'}}],
+        }),
+      ],
+      relationships: [{name: 'cust_orders', from: 'customers', to: 'orders', from_columns: ['id'], to_columns: ['cust_id'], cardinality: 'OneToMany'}],
+      metrics: [{name: 'total_gross', extended_metadata: {desired_direction: 'higher_is_better'}, expression: {sql: 'SUM(orders.amount)'}}],
+    }));
+
+    const cases: Array<[string, string, Parameters<typeof importSemanticModelYaml>[1], string[]]> = [
+      ['single bare dataset', singleBare, {flavor: 'ossie', strict: false}, [
+        "field 'orders.id' sets 'display_name' and 'extended_metadata'",
+        "metric 'orders.gross' sets 'display_name' and 'extended_metadata'",
+        "metric 'model_gross' sets 'display_name' and 'extended_metadata'",
+      ]],
+      ['mixed resolved and bare datasets', mixed, {flavor: 'ossie', strict: false}, [
+        "relationship 'cust_orders' declares 'cardinality: OneToMany'",
+        "field 'customers.id' sets 'display_name'",
+        "metric 'orders.gross' sets 'display_name'",
+        "metric 'total_gross' sets 'extended_metadata'",
+      ]],
+      ['bare source completed via --source-prefix', singleBare, {
+        flavor: 'ossie', strict: false, sourcePrefix: 'bigquery.googleapis.com/projects/p/datasets/d',
+      }, [
+        "field 'orders.id' sets 'display_name' and 'extended_metadata'",
+        "metric 'orders.gross' sets 'display_name' and 'extended_metadata'",
+        "metric 'model_gross' sets 'display_name' and 'extended_metadata'",
+      ]],
+    ];
+
+    await withOssie03KcMetadata(undefined, async () => {
+      for (const [, input, opts, needles] of cases) {
+        const res = await importSemanticModelYaml(input, opts);
+        expect([res.ok, res.errors, res.files.length]).toEqual([true, [], 1]);
+        const kc = res.warnings.filter(w => w.includes('Knowledge Catalog cannot store'));
+        expect(kc).toHaveLength(1);
+        for (const n of needles) expect(kc[0]).toContain(n);
+      }
+      const strictBare = await importSemanticModelYaml(singleBare, {flavor: 'ossie', strict: true});
+      expect(strictBare.ok).toBe(false);
+      expect(strictBare.errors.join('\n')).toContain('not a valid GCP resource name');
+      const strictPrefixed = await importSemanticModelYaml(singleBare, {
+        flavor: 'ossie', strict: true, sourcePrefix: 'bigquery.googleapis.com/projects/p/datasets/d',
+      });
+      expect(strictPrefixed.ok).toBe(false);
+      expect(strictPrefixed.errors.join('\n')).toContain('Knowledge Catalog cannot store');
+    });
+
+    await withOssie03KcMetadata('1', async () => {
+      for (const [, input, opts] of cases) {
+        const res = await importSemanticModelYaml(input, opts);
+        expect([res.ok, res.errors]).toEqual([true, []]);
+        expect(res.warnings.filter(w => w.includes('Knowledge Catalog cannot store'))).toEqual([]);
+      }
+      const strictOk = await importSemanticModelYaml(singleBare, {
+        flavor: 'ossie', strict: true, sourcePrefix: 'bigquery.googleapis.com/projects/p/datasets/d',
+      });
+      expect([strictOk.ok, strictOk.errors]).toEqual([true, []]);
+    });
+  });
+});
+
+describe('BigQuery --transpile TIME refusals', () => {
+  test('BigQuery --transpile declines visibly TIME-typed temporal calls, casts, percentiles, and AGG metrics while keeping EXTRACT(HOUR FROM TIME)', async () => {
+    const input = toYaml(doc('ossie', {
+      datasets: [ent('events', {
+        source: BQ('events'), primary_key: ['id'],
+        fields: [
+          fld('id', {sql: 'id'}),
+          fld('t', {sql: 't'}),
+          fld('fmt_t', {sql: "TO_CHAR(TIME '10:30:00', 'HH24:MI:SS')"}),
+          fld('coalesce_t', {sql: "TO_CHAR(COALESCE(t, TIME '00:00:00'), 'HH24:MI:SS')"}),
+          fld('trunc_t', {sql: "DATE_TRUNC('hour', CURRENT_TIME)"}),
+          fld('add_t', {sql: 'DATEADD(hour, 1, CAST(t AS TIME))'}),
+          fld('diff_t', {sql: "DATEDIFF(minute, t, TIME '10:30:00')"}),
+          fld('cast_t', {sql: "CAST(TIME '10:30:00' AS TIMESTAMP)"}),
+          fld('pdisc_t', {sql: "TO_CHAR(PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY TIME '10:30:00') OVER (), 'HH24:MI')"}),
+          fld('hr_t', {sql: "EXTRACT(HOUR FROM TIME '10:30:00')"}),
+        ],
+        metrics: [
+          {name: 'max_t', expression: {sql: "MAX(COALESCE(t, TIME '10:30:00'))"}},
+        ],
+      })],
+      metrics: [
+        {name: 'fmt_agg_t', expression: {sql: "TO_CHAR(AGG(events.max_t), 'HH24:MI')"}},
+        {name: 'hr_agg_t', expression: {sql: 'EXTRACT(HOUR FROM AGG(events.max_t))'}},
+      ],
+    }));
+    const res = await importSemanticModelYaml(input, {flavor: 'ossie', strict: false, transpile: true});
+    expect([res.ok, res.errors]).toEqual([true, []]);
+    const parsed = yaml.parse(res.files[0].content);
+    const fields = parsed.datasets[0].fields;
+    for (const name of ['fmt_t', 'coalesce_t', 'trunc_t', 'add_t', 'diff_t', 'cast_t', 'pdisc_t']) {
+      expect(fields.find((f: any) => f.name === name).expression.nonportable_dialects).toBeUndefined();
+      expect(res.warnings.some(w => w.includes(`events.${name}`) && w.includes('left untranslated'))).toBe(true);
+    }
+    expect(fields.find((f: any) => f.name === 'hr_t').expression.nonportable_dialects)
+        .toEqual([{dialect: 'BIGQUERY', expression: "EXTRACT(HOUR FROM TIME '10:30:00')"}]);
+    expect(parsed.metrics.find((m: any) => m.name === 'fmt_agg_t').expression.nonportable_dialects).toBeUndefined();
+    expect(res.warnings.some(w => w.includes('fmt_agg_t') && w.includes('left untranslated'))).toBe(true);
+    expect(parsed.metrics.find((m: any) => m.name === 'hr_agg_t').expression.nonportable_dialects)
+        .toEqual([{dialect: 'BIGQUERY', expression: "EXTRACT(HOUR FROM (MAX(COALESCE(events.t, TIME '10:30:00'))))"}]);
+  });
 });
 
 describe('0.3.0 CLI smoke tests', () => {

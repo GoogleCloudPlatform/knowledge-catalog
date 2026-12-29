@@ -20,8 +20,8 @@
 // See: https://docs.cloud.google.com/bigquery/docs/graph-measures
 //
 
-import {generateGraphDdl, GenerateResult, GraphEngine, loneColumn, MetricPlacementInput, nodeKey, parseLoneColumn, physicalColumn, PlacedMetrics, quoteExpressionIdentifier} from './graph_ddl';
-import {AiContext, Entity, expressionForDialect, Field, isTimeDimension, Metric, SemanticModel,} from './ir';
+import {generateGraphDdl, GenerateResult, GraphElement, GraphEngine, loneColumn, MetricPlacementInput, nodeKey, parseLoneColumn, physicalColumn, PlacedMetrics, quoteExpressionIdentifier} from './graph_ddl';
+import {AiContext, Entity, expressionForDialect, Field, isTimeDimension, Metric, referencedSide, SemanticModel,} from './ir';
 import {entitiesWord, entityWord, listed} from './loader';
 import {declaredName, QuotedMatch} from './names';
 import {resolveKeyOrJoinField} from './resolve_profiles';
@@ -48,8 +48,9 @@ export type {GenerateResult};
  * BQ.SHOW_GRAPH_EXPAND_SCHEMA fail on it. GQL queries still read its node
  * properties. When the graph has measures, the warning adds that none of them
  * can be read, because only GRAPH_EXPAND reads measures. It also warns when
- * the graph has a self-relationship and at least one measure, because
- * GRAPH_EXPAND and BQ.SHOW_GRAPH_EXPAND_SCHEMA can fail with a cycle error.
+ * the graph has a directed relationship cycle (including a self-relationship)
+ * and at least one measure, because GRAPH_EXPAND and
+ * BQ.SHOW_GRAPH_EXPAND_SCHEMA can fail with a cycle error.
  *
  * Throws when the model yields no valid node table -- it declares no entities,
  * every entity is abstract or extended by another, or every leaf lacks a KEY
@@ -72,22 +73,86 @@ export function generatePropertyGraph(
         `BQ.SHOW_GRAPH_EXPAND_SCHEMA fail on the graph${unread}; ` +
         `declare at least one relationship`);
   }
-  const selfEdges = result.elements.filter(
-      e => e.kind === 'edge' && e.references.length === 2 &&
-          e.references[0].entity === e.references[1].entity);
-  if (selfEdges.length && hasMeasures) {
-    const selfEntities = [...new Set(selfEdges.map(e => e.references[0].entity))];
-    const noun = selfEntities.length === 1 ? entityWord(model) :
-                                             entitiesWord(model);
+  const cycleWarning =
+      hasMeasures ? directedCycleWarning(model, result.elements) : undefined;
+  if (cycleWarning) result.warnings.push(cycleWarning);
+  return result;
+}
+
+const CYCLE_SUFFIX =
+    'so GRAPH_EXPAND and BQ.SHOW_GRAPH_EXPAND_SCHEMA can fail with a cycle error ' +
+    'on the graph, and measures in the graph may not be readable because only GRAPH_EXPAND reads them';
+
+// Warns when emitted edges contain a directed cycle (length 1 or greater)
+// along the backing-to-referenced expansion direction.
+function directedCycleWarning(
+    model: SemanticModel, elements: readonly GraphElement[]): string|undefined {
+  const relByName = new Map((model.relationships ?? []).map(r => [r.name, r]));
+  const adj = new Map<string, string[]>();
+  const selfEdges: string[] = [];
+  const ordered = new Set(elements.filter(e => e.kind === 'node').map(e => e.name));
+  for (const e of elements) {
+    if (e.kind !== 'edge' || e.references.length !== 2) continue;
+    const rel = relByName.get(e.name);
+    if (rel?.association) continue;
+    // ManyToOne and OneToOne expand source to destination; OneToMany reverses it.
+    const rev = rel !== undefined && referencedSide(rel) === 'from';
+    const [from, to] = rev ? [e.references[1].entity, e.references[0].entity] :
+                             [e.references[0].entity, e.references[1].entity];
+    ordered.add(from).add(to);
+    if (from === to) selfEdges.push(from);
+    else adj.get(from)?.push(to) ?? adj.set(from, [to]);
+  }
+  const multiSccs = stronglyConnectedComponents([...ordered], adj).filter(s => s.length > 1);
+  if (!multiSccs.length) {
+    if (!selfEdges.length) return undefined;
+    const selfEntities = [...new Set(selfEdges)];
+    const noun = selfEntities.length === 1 ? entityWord(model) : entitiesWord(model);
     const subject = selfEdges.length === 1 ? 'a self-relationship references' :
                                              'self-relationships reference';
-    result.warnings.push(
-        `${subject} ${noun} ${listed(selfEntities.map(name => `'${name}'`))}, ` +
-        `so GRAPH_EXPAND and BQ.SHOW_GRAPH_EXPAND_SCHEMA can fail with a ` +
-        `cycle error on the graph, and measures in the graph may not be ` +
-        `readable because only GRAPH_EXPAND reads them`);
+    return `${subject} ${noun} ${listed(selfEntities.map(n => `'${n}'`))}, ${CYCLE_SUFFIX}`;
   }
-  return result;
+  const inMulti = new Set(multiSccs.flat());
+  const selfSet = new Set(selfEdges);
+  const cyclic = [...ordered].filter(n => inMulti.has(n) || selfSet.has(n));
+  const phrase = multiSccs.length + selfSet.size === 1 ? 'a directed cycle' : 'directed cycles';
+  return `relationships form ${phrase} across ${entitiesWord(model)} ${
+      listed(cyclic.map(n => `'${n}'`))}, ${CYCLE_SUFFIX}`;
+}
+
+// Strongly connected components of a directed graph via Tarjan's algorithm.
+function stronglyConnectedComponents(
+    nodes: readonly string[],
+    adj: ReadonlyMap<string, readonly string[]>): string[][] {
+  let next = 0;
+  const index = new Map<string, number>(), low = new Map<string, number>();
+  const onStack = new Set<string>(), stack: string[] = [], sccs: string[][] = [];
+  const visit = (v: string): void => {
+    const i = next++;
+    index.set(v, i);
+    low.set(v, i);
+    stack.push(v);
+    onStack.add(v);
+    for (const w of adj.get(v) ?? []) {
+      if (!index.has(w)) {
+        visit(w);
+        low.set(v, Math.min(low.get(v)!, low.get(w)!));
+      } else if (onStack.has(w)) {
+        low.set(v, Math.min(low.get(v)!, index.get(w)!));
+      }
+    }
+    if (low.get(v) !== i) return;
+    const scc: string[] = [];
+    let w: string;
+    do {
+      w = stack.pop()!;
+      onStack.delete(w);
+      scc.push(w);
+    } while (w !== v);
+    sccs.push(scc);
+  };
+  for (const n of nodes) if (!index.has(n)) visit(n);
+  return sccs;
 }
 
 // The BigQuery engine for the shared generator.

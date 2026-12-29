@@ -31,7 +31,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import {GenerateOptions, generatePropertyGraph} from '../../../src/libts/semantic/bigquery';
-import {Field, Metric, SemanticModel} from '../../../src/libts/semantic/ir';
+import {Entity, Field, Metric, SemanticModel} from '../../../src/libts/semantic/ir';
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
@@ -634,28 +634,23 @@ describe('a graph with several node tables and no edge table', () => {
   });
 });
 
-describe('a graph with a self-relationship and a measure', () => {
+describe('a graph with a directed relationship cycle and a measure', () => {
+  const ent = (name: string, extraFields: string[] = []): Entity => ({
+    name,
+    dataSource: `p.d.${name}`,
+    keys: ['id'],
+    fields: [
+      {name: 'id', expression: 'id'},
+      ...extraFields.map(f => ({name: f, expression: f})),
+    ],
+  });
   const selfModel = (more: Partial<SemanticModel> = {}): SemanticModel => ({
     version: '0.3.0.dev0/google',
     name: 'm',
-    entities: [{
-      name: 'customers',
-      dataSource: 'p.d.customers',
-      keys: ['id'],
-      fields: [
-        {name: 'id', expression: 'id'},
-        {name: 'parent_id', expression: 'parent_id'},
-      ],
-    }, {
-      name: 'orders',
-      dataSource: 'p.d.orders',
-      keys: ['id'],
-      fields: [
-        {name: 'id', expression: 'id'},
-        {name: 'customer_id', expression: 'customer_id'},
-        {name: 'amount', expression: 'amount'},
-      ],
-    }],
+    entities: [
+      ent('customers', ['parent_id']),
+      ent('orders', ['customer_id', 'amount']),
+    ],
     relationships: [
       {
         name: 'referred_by',
@@ -674,6 +669,18 @@ describe('a graph with a self-relationship and a measure', () => {
   const suffix = 'so GRAPH_EXPAND and BQ.SHOW_GRAPH_EXPAND_SCHEMA can fail ' +
       'with a cycle error on the graph, and measures in the graph may not be ' +
       'readable because only GRAPH_EXPAND reads them';
+  const twoCycleRels = [
+    {
+      name: 'order_customer',
+      source: {entity: 'orders', columns: ['customer_id']},
+      destination: {entity: 'customers', columns: ['id']},
+    },
+    {
+      name: 'customer_primary_order',
+      source: {entity: 'customers', columns: ['parent_id']},
+      destination: {entity: 'orders', columns: ['id']},
+    },
+  ];
 
   test.each<[string, SemanticModel, string[]]>([
     ['self-relationship with a measure on another node warns',
@@ -723,7 +730,28 @@ describe('a graph with a self-relationship and a measure', () => {
      selfModel({metrics: []}), []],
     ['excluded self-relationship entity with a measure does not warn',
      selfModel({excludedEntities: ['customers']}), []],
-    ['opposite-direction relationships between two entities with a measure do not warn',
+    ['opposite-direction relationships between two entities with a measure warn',
+     selfModel({relationships: twoCycleRels}),
+     [`relationships form a directed cycle across entities 'customers' and 'orders', ${suffix}`]],
+    ['opposite-direction relationships in a vanilla model use dataset wording',
+     selfModel({version: '0.3.0.dev0', relationships: twoCycleRels}),
+     [`relationships form a directed cycle across datasets 'customers' and 'orders', ${suffix}`]],
+    ['3-entity directed cycle warns and omits non-cyclic tail entities',
+     selfModel({
+       entities: [
+         ent('a', ['b_id']), ent('b', ['c_id']), ent('c', ['a_id']),
+         ent('tail', ['a_id', 'amount']),
+       ],
+       relationships: [
+         {name: 'a_b', source: {entity: 'a', columns: ['b_id']}, destination: {entity: 'b', columns: ['id']}},
+         {name: 'b_c', source: {entity: 'b', columns: ['c_id']}, destination: {entity: 'c', columns: ['id']}},
+         {name: 'c_a', source: {entity: 'c', columns: ['a_id']}, destination: {entity: 'a', columns: ['id']}},
+         {name: 'tail_a', source: {entity: 'tail', columns: ['a_id']}, destination: {entity: 'a', columns: ['id']}},
+       ],
+       metrics: [{name: 'total_amount', expression: 'SUM(tail.amount)'}],
+     }),
+     [`relationships form a directed cycle across entities 'a', 'b' and 'c', ${suffix}`]],
+    ['OneToMany and ManyToOne forming opposite expansion directions warn',
      selfModel({
        relationships: [
          {
@@ -732,19 +760,86 @@ describe('a graph with a self-relationship and a measure', () => {
            destination: {entity: 'customers', columns: ['id']},
          },
          {
-           name: 'customer_primary_order',
-           source: {entity: 'customers', columns: ['parent_id']},
-           destination: {entity: 'orders', columns: ['id']},
+           name: 'order_primary_customer',
+           cardinality: 'OneToMany',
+           source: {entity: 'orders', columns: ['id']},
+           destination: {entity: 'customers', columns: ['parent_id']},
+         },
+       ],
+     }),
+     [`relationships form a directed cycle across entities 'customers' and 'orders', ${suffix}`]],
+    ['OneToMany and ManyToOne expanding in the same direction do not warn',
+     selfModel({
+       relationships: [
+         {
+           name: 'order_customer',
+           source: {entity: 'orders', columns: ['customer_id']},
+           destination: {entity: 'customers', columns: ['id']},
+         },
+         {
+           name: 'customer_orders',
+           cardinality: 'OneToMany',
+           source: {entity: 'customers', columns: ['id']},
+           destination: {entity: 'orders', columns: ['customer_id']},
          },
        ],
      }),
      []],
+    ['self-relationship plus 2-cycle on disjoint entities emits one plural warning',
+     selfModel({
+       entities: [
+         ent('customers', ['parent_id']),
+         ent('orders', ['item_id', 'amount']),
+         ent('items', ['order_id']),
+       ],
+       relationships: [
+         {name: 'referred_by', source: {entity: 'customers', columns: ['parent_id']}, destination: {entity: 'customers', columns: ['id']}},
+         {name: 'order_item', source: {entity: 'orders', columns: ['item_id']}, destination: {entity: 'items', columns: ['id']}},
+         {name: 'item_order', source: {entity: 'items', columns: ['order_id']}, destination: {entity: 'orders', columns: ['id']}},
+       ],
+     }),
+     [`relationships form directed cycles across entities 'customers', 'orders' and 'items', ${suffix}`]],
+    ['self-relationship on an entity inside a 2-cycle emits plural directed cycles',
+     selfModel({
+       relationships: [
+         {name: 'referred_by', source: {entity: 'customers', columns: ['parent_id']}, destination: {entity: 'customers', columns: ['id']}},
+         ...twoCycleRels,
+       ],
+     }),
+     [`relationships form directed cycles across entities 'customers' and 'orders', ${suffix}`]],
+    ['parallel same-direction edges do not warn',
+     selfModel({
+       relationships: [
+         {name: 'order_buyer', source: {entity: 'orders', columns: ['customer_id']}, destination: {entity: 'customers', columns: ['id']}},
+         {name: 'order_payer', source: {entity: 'orders', columns: ['customer_id']}, destination: {entity: 'customers', columns: ['id']}},
+       ],
+     }),
+     []],
+    ['4-node acyclic diamond does not warn',
+     selfModel({
+       entities: [
+         ent('a', ['b_id', 'c_id', 'amount']), ent('b', ['d_id']),
+         ent('c', ['d_id']), ent('d'),
+       ],
+       relationships: [
+         {name: 'a_b', source: {entity: 'a', columns: ['b_id']}, destination: {entity: 'b', columns: ['id']}},
+         {name: 'a_c', source: {entity: 'a', columns: ['c_id']}, destination: {entity: 'c', columns: ['id']}},
+         {name: 'b_d', source: {entity: 'b', columns: ['d_id']}, destination: {entity: 'd', columns: ['id']}},
+         {name: 'c_d', source: {entity: 'c', columns: ['d_id']}, destination: {entity: 'd', columns: ['id']}},
+       ],
+       metrics: [{name: 'total_amount', expression: 'SUM(a.amount)'}],
+     }),
+     []],
+    ['2-cycle without any measure does not warn',
+     selfModel({relationships: twoCycleRels, metrics: []}), []],
+    ['pruned 2-cycle with an excluded entity does not warn',
+     selfModel({relationships: twoCycleRels, excludedEntities: ['customers']}), []],
   ])('%s, emits valid DDL, and Spanner is silent', (_, model, warnings) => {
     const bq = generatePropertyGraph(model, GEN_OPTS);
     expect(bq.ddl).toContain('CREATE OR REPLACE PROPERTY GRAPH');
     expect(bq.warnings).toEqual(warnings);
     expect(generateSpannerPropertyGraph(model).warnings.filter(
-               w => w.includes('self-relationship')))
+               w => w.includes('cycle error')))
         .toEqual([]);
   });
 });
