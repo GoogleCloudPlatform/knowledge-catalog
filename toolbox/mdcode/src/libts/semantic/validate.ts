@@ -2639,7 +2639,8 @@ export async function localChecks(
           try {
             spec = loadProfileFile(pf.text, pf.name);
           } catch {
-            // Invalid profile files are already reported in profileErrors above.
+            // Invalid profile files are reported in profileErrors above or
+            // deploymentPlan below.
           }
         }
         loadedSpannerProfiles.set(d.profile, spec);
