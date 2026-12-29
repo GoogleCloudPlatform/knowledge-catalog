@@ -953,7 +953,61 @@ const GOOGLE_0_3_AGREEMENT_MODEL_CASES: Case[] = [
     m.entities.push({ name: 'base_order', abstract: true, fields: [{ name: 'order_code' }] });
     salesOrders(m).extends = ['base_order', 'base_order'];
   }), false],
+
+  // nonportable_dialects forbids duplicate dialect entries, even with different expressions.
+  ['duplicate dialect with same expression on a field', sales03(m => {
+    salesAmount(m).expression = {
+      nonportable_dialects: [
+        { dialect: 'BIGQUERY', expression: 'amount' },
+        { dialect: 'BIGQUERY', expression: 'amount' },
+      ],
+    };
+  }), false],
+  ['duplicate dialect with different expressions on a field', sales03(m => {
+    salesAmount(m).expression = {
+      nonportable_dialects: [
+        { dialect: 'BIGQUERY', expression: 'amount' },
+        { dialect: 'BIGQUERY', expression: 'amount * 1' },
+      ],
+    };
+  }), false],
+  ['duplicate dialect with different expressions on a model metric', sales03(m => {
+    m.metrics[0].expression = {
+      nonportable_dialects: [
+        { dialect: 'ANSI_SQL', expression: 'SUM(orders.amount)' },
+        { dialect: 'ANSI_SQL', expression: 'COUNT(orders.amount)' },
+      ],
+    };
+  }), false],
+  ['duplicate dialect with different expressions on an entity-scoped metric', sales03(m => {
+    salesOrders(m).metrics = [{
+      name: 'dup_dialect_metric',
+      expression: {
+        nonportable_dialects: [
+          { dialect: 'SPANNER', expression: 'SUM(amount)' },
+          { dialect: 'SPANNER', expression: 'AVG(amount)' },
+        ],
+      },
+    }];
+  }), false],
+  ['distinct dialects in nonportable_dialects', sales03(m => {
+    salesAmount(m).expression = {
+      nonportable_dialects: [
+        { dialect: 'ANSI_SQL', expression: 'amount' },
+        { dialect: 'BIGQUERY', expression: 'amount' },
+      ],
+    };
+  }), true],
 ];
+
+test('0.3.0.dev0/google schema nonportable_dialects uniqueness guards cover every Dialect enum value', () => {
+  const defs = google03.$defs as Record<string, any>;
+  const dialects: string[] = defs.Dialect.enum;
+  const np = defs.Expression.properties.nonportable_dialects;
+  expect(np.maxItems).toBe(dialects.length);
+  const guarded = (np.allOf as any[]).map(c => c.not.contains.properties.dialect.const);
+  expect(guarded).toEqual(dialects);
+});
 
 describeAgreement('the 0.3.0.dev0/google schema and the loader agree on model documents',
   validateGoogle03, loaderErrors, GOOGLE_0_3_AGREEMENT_MODEL_CASES);
@@ -1076,6 +1130,14 @@ describeAgreement('the 0.3.0.dev0/google schema and the loader agree on profile 
     ['a field sql calling SUM', sales03Profile(p => {
       p.entities[2].fields[4].expression = { sql: 'SUM(amount)' };
     }), true, SQL_TEXT],
+    ['a profile field with duplicate dialect in nonportable_dialects', sales03Profile(p => {
+      p.entities[2].fields[4].expression = {
+        nonportable_dialects: [
+          { dialect: 'BIGQUERY', expression: 'amount' },
+          { dialect: 'BIGQUERY', expression: 'amount + 0' },
+        ],
+      };
+    }), false],
     // entities_exclude accepts an empty list or explicit concrete entity names
     // without duplicates; '*' and datasets_exclude are rejected.
     ['an empty entities_exclude', sales03Profile(p => {

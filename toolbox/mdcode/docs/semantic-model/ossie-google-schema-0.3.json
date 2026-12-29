@@ -231,9 +231,22 @@
         "nonportable_dialects": {
           "type": "array",
           "minItems": 1,
+          "maxItems": 9,
+          "uniqueItems": true,
           "items": {
             "$ref": "#/$defs/DialectExpression"
-          }
+          },
+          "allOf": [
+            { "not": { "contains": { "required": ["dialect"], "properties": { "dialect": { "const": "ANSI_SQL" } } }, "minContains": 2 } },
+            { "not": { "contains": { "required": ["dialect"], "properties": { "dialect": { "const": "BIGQUERY" } } }, "minContains": 2 } },
+            { "not": { "contains": { "required": ["dialect"], "properties": { "dialect": { "const": "SPANNER" } } }, "minContains": 2 } },
+            { "not": { "contains": { "required": ["dialect"], "properties": { "dialect": { "const": "MYSQL" } } }, "minContains": 2 } },
+            { "not": { "contains": { "required": ["dialect"], "properties": { "dialect": { "const": "POSTGRES" } } }, "minContains": 2 } },
+            { "not": { "contains": { "required": ["dialect"], "properties": { "dialect": { "const": "ALLOYDB" } } }, "minContains": 2 } },
+            { "not": { "contains": { "required": ["dialect"], "properties": { "dialect": { "const": "SNOWFLAKE" } } }, "minContains": 2 } },
+            { "not": { "contains": { "required": ["dialect"], "properties": { "dialect": { "const": "DATABRICKS" } } }, "minContains": 2 } },
+            { "not": { "contains": { "required": ["dialect"], "properties": { "dialect": { "const": "SQLSERVER" } } }, "minContains": 2 } }
+          ]
         }
       },
       "anyOf": [
@@ -1203,6 +1216,7 @@
         },
         "parameters": {
           "type": "array",
+          "description": "JSON Schema rejects exact duplicate entries via uniqueItems; kcmd also rejects any repeated parameter name.",
           "items": {
             "$ref": "#/$defs/ActionParameter"
           },
