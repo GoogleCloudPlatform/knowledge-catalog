@@ -26,7 +26,9 @@ import * as deploySpannerLeg from '../libts/semantic/deploy_spanner';
 import {googleDeploymentTargets, graphDeploymentProfiles, parseDeploymentSelection, ResolvedDeployment, resolveModelDeployments, unnamedDeployments} from '../libts/semantic/deployment_target';
 import {importSemanticModelYaml, MODEL_INPUT_EXTENSION} from '../libts/semantic/import_model';
 import {allMetrics, ProfileSpec, SemanticModel} from '../libts/semantic/ir';
+import {modelNameOf} from '../libts/semantic/kc_converter';
 import {provisionCustomTypes, PUSH_STATE_LABEL, PUSH_WRITING} from '../libts/semantic/kc_custom_types';
+import {entryIdOf} from '../libts/semantic/kc_ids';
 import {entityWord, flavorOf, listed, LoadedModel, loadModels, loadSemanticModels, modelUniqueKeyWarnings, plural, SemanticModelError, withoutImportAdvice, writtenSource} from '../libts/semantic/loader';
 import {overlongFileNameError, overlongPathComponent} from '../libts/semantic/names';
 import {SerializedFile, serializeModelFiles} from '../libts/semantic/osi_converter';
@@ -1592,7 +1594,10 @@ async function recordSemanticPush(
     const anchor = anchors.length === 1 ? anchors[0] : undefined;
     const writing = anchors.some(
         e => e.entrySource?.labels?.[PUSH_STATE_LABEL] === PUSH_WRITING);
-    const mismatch = !anchor ||
+    const wrongModel = anchor !== undefined &&
+        modelNameOf(anchor) !== form.model.name &&
+        entryIdOf(anchor.name) !== form.model.name;
+    const mismatch = !anchor || wrongModel ||
         (!!anchorUpdateTime && anchor.updateTime !== anchorUpdateTime);
     if (writing || mismatch) listed = undefined;
   }
@@ -2730,8 +2735,10 @@ async function pullSemanticModel(
             ];
             const keepSuffix = !hasSyncRecord ?
                 '' :
-                vanillaProfiles.length ? ` to keep '${own[0]}'` :
-                                         ` to keep ${them}`;
+                groups.length > 1 ? ` to keep ${them}` :
+                files.length > 1 && groups[0].length === 1 ?
+                                    ` to keep '${own[groups[0][0]]}'` :
+                                    ' to keep it';
             const action = listed(steps)! + keepSuffix;
             choices.push(
                 hasSyncRecord ? action :

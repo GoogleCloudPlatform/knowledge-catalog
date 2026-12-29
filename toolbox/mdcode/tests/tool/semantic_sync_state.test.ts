@@ -2614,6 +2614,13 @@ describe('sync recovery and staleLocal safety (b/601548256..b/601549598)', () =>
         expect(await pull()).toBe(1);
         expect(fs.readFileSync(conflictCopy(), 'utf8')).toContain('Unseen W2 push.');
         expect(record().files[MODEL_PATH].conflictRemoteDigest).toBe(digestOf(CHANGED2));
+        // pushRefusal must also bypass nothingMoved while a conflict is active,
+        // even when listed timestamps still match base.entries (t1).
+        baseMocks();
+        const blockedAtT1 = preflightLists(listing('t1'));
+        catalogHolds(CHANGED2, listing('t1'));
+        expect(await push({})).toBe(1);
+        expect(blockedAtT1).not.toHaveBeenCalled();
         // Catalog reverts to MODEL (matching rec.remoteDigest): clears conflict
         // flag, conflictRemoteDigest, and .remote.yaml while keeping edited4.
         baseMocks();
@@ -2623,6 +2630,33 @@ describe('sync recovery and staleLocal safety (b/601548256..b/601549598)', () =>
         expect(record().files[MODEL_PATH].conflictRemoteDigest).toBeUndefined();
         expect(fs.existsSync(conflictCopy())).toBe(false);
         expect(fs.readFileSync(modelFile(), 'utf8')).toBe(edited4);
+
+        // 5. Orphan conflict-revert cleanup: both sides add a profile (conflict
+        //    with no base remoteDigest), then catalog drops it back to base.
+        fs.rmSync(dir, {recursive: true, force: true});
+        fs.mkdirSync(dir, {recursive: true});
+        process.chdir(dir);
+        writeWorkspace(UNPROFILED);
+        baseMocks();
+        catalogHolds(UNPROFILED, listing('t1'));
+        expect(await pull()).toBe(0);
+        const localProf = PROD_PROFILE.replaceAll('cust_key', 'cust_local');
+        fs.writeFileSync(profileFile(), localProf);
+        baseMocks();
+        catalogHolds(MODEL, listing('t2'));
+        expect(await pull()).toBe(1);
+        expect(record().files[PROFILE_PATH].conflict).toBe(true);
+        expect(record().files[PROFILE_PATH].remoteDigest).toBeUndefined();
+        expect(fs.existsSync(conflictCopy('commerce.profile.prod'))).toBe(true);
+        // Catalog reverts to UNPROFILED: clears conflict and .remote.yaml while
+        // preserving the local profile file.
+        baseMocks();
+        catalogHolds(UNPROFILED, listing('t3'));
+        expect(await pull()).toBe(0);
+        expect(record().files[PROFILE_PATH].conflict).toBeUndefined();
+        expect(record().files[PROFILE_PATH].conflictRemoteDigest).toBeUndefined();
+        expect(fs.existsSync(conflictCopy('commerce.profile.prod'))).toBe(false);
+        expect(fs.readFileSync(profileFile(), 'utf8')).toBe(localProf);
       });
     }
 
@@ -2835,6 +2869,15 @@ describe('sync recovery and staleLocal safety (b/601548256..b/601549598)', () =>
       {
         label: 'multiple anchors',
         postListing: [...listing('t2'), {...anchorEntry, name: `${anchorEntry.name}_other`} as Entry],
+        anchorUpdateTime: 't2',
+      },
+      {
+        label: 'sole anchor belongs to another model',
+        postListing: [{
+          ...anchorEntry,
+          name: anchorEntry.name.replace(/\/entries\/[^/]+$/, '/entries/other_model'),
+          entrySource: {displayName: 'other_model'},
+        } as Entry],
         anchorUpdateTime: 't2',
       },
     ];

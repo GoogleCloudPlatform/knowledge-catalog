@@ -313,7 +313,10 @@ export class SemanticSyncState {
     const listedWriting = listedAnchors.some(
       e => e.entrySource?.labels?.[PUSH_STATE_LABEL] === PUSH_WRITING,
     );
-    if (sameMetadataFlag && moved && nothingMoved(moved) && !listedWriting) return undefined;
+    const hasConflict = Object.values(base.files).some(r => r.conflict);
+    if (sameMetadataFlag && moved && nothingMoved(moved) && !listedWriting && !hasConflict) {
+      return undefined;
+    }
     let catalog: CatalogModel | undefined;
     try {
       catalog = await readCatalog();

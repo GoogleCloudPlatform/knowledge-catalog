@@ -174,8 +174,27 @@ export interface KcDeployResult {
 }
 
 interface WriteProgress {
+  // True once any catalog write or delete RPC succeeded (2xx) or threw a
+  // transport error (leaving server state unknown so callers keep
+  // `pendingPush` rather than restoring the pre-push sync record).
   mutatedCatalog: boolean;
   anchorUpdateTime?: string;
+}
+
+// Runs one catalog write or delete RPC and marks `progress.mutatedCatalog`
+// when it succeeds (2xx) or throws a transport error.
+async function runCatalogWrite<T>(
+    progress: WriteProgress,
+    rpc: () => Promise<ApiResult<T>>): Promise<ApiResult<T>> {
+  let res: ApiResult<T>;
+  try {
+    res = await rpc();
+  } catch (err) {
+    progress.mutatedCatalog = true;
+    throw err;
+  }
+  if (isOkStatus(res)) progress.mutatedCatalog = true;
+  return res;
 }
 
 // Running tallies threaded through the write phase so a partial failure still
@@ -1399,10 +1418,10 @@ async function setPushState(
     }
     const {name, entryType} = anchor;
     const entrySource = withPushState(held?.entrySource, state);
-    const res =
-        await cat.updateEntry({name, entryType, entrySource}, ['entry_source']);
+    const res = await runCatalogWrite(
+        progress,
+        () => cat.updateEntry({name, entryType, entrySource}, ['entry_source']));
     if (!isOkStatus(res)) return {error: errText(res)};
-    progress.mutatedCatalog = true;
     return {updateTime: res.result?.updateTime};
   } catch (err: any) {
     return {error: thrownMessage(err)};
@@ -1487,11 +1506,11 @@ async function deleteEntries(
   let deleted = 0;
   for (const entry of entries) {
     const id = entryId(entry);
-    const res =
-        await cat.deleteEntry(opts.project, opts.location, opts.entryGroup, id);
+    const res = await runCatalogWrite(
+        progress,
+        () => cat.deleteEntry(opts.project, opts.location, opts.entryGroup, id));
     // A 404 means it is already gone -- reconciliation's goal is met.
     if (isOkStatus(res) || isNotFoundStatus(res)) {
-      if (isOkStatus(res)) progress.mutatedCatalog = true;
       deleted++;
       continue;
     }
@@ -1654,13 +1673,14 @@ async function deleteEntryLinks(
     const id = linkId(link);
     let del: ApiResult<EntryLink>;
     try {
-      del = await cat.deleteEntryLink(
-          opts.project, opts.location, opts.entryGroup, id);
+      del = await runCatalogWrite(
+          progress,
+          () => cat.deleteEntryLink(
+              opts.project, opts.location, opts.entryGroup, id));
     } catch (err: any) {
       return {deleted, error: {linkId: id, message: thrownMessage(err)}};
     }
     if (isOkStatus(del) || isNotFoundStatus(del)) {
-      if (isOkStatus(del)) progress.mutatedCatalog = true;
       deleted.push(link);
       continue;
     }
@@ -1859,12 +1879,12 @@ async function deleteCascadeAware(
     const idx = await pickRootIndex(remaining, opts, isScopeProject);
     const [entry] = remaining.splice(idx, 1);
     const id = entryId(entry);
-    const res =
-        await cat.deleteEntry(opts.project, opts.location, opts.entryGroup, id);
+    const res = await runCatalogWrite(
+        progress,
+        () => cat.deleteEntry(opts.project, opts.location, opts.entryGroup, id));
     if (!isOkStatus(res) && !isNotFoundStatus(res)) {
       return {deleted, cascaded, error: {entryId: id, message: errText(res)}};
     }
-    if (isOkStatus(res)) progress.mutatedCatalog = true;
     deleted++;
     deletedById.set(id, entryProject(entry.name));
     const split = await partitionCascadedEntries(
@@ -2189,10 +2209,11 @@ async function writeEntryLink(
     if (holdsAspects(found.aspects, link.aspects)) return {unchanged: true};
     return linkOutcome(link, await updateEntryLink(cat, link, progress));
   }
-  const res = await cat.createEntryLink(
-      opts.project, opts.location, opts.entryGroup, id, link);
+  const res = await runCatalogWrite(
+      progress,
+      () => cat.createEntryLink(
+          opts.project, opts.location, opts.entryGroup, id, link));
   if (!isExistsStatus(res)) {
-    if (isOkStatus(res)) progress.mutatedCatalog = true;
     return linkOutcome(link, res);
   }
 
@@ -2254,16 +2275,18 @@ async function replaceEntryLink(
     cat: CatalogClient, opts: KcDeployOptions, existingLink: EntryLink,
     link: EntryLink, progress: WriteProgress): Promise<LinkWriteOutcome> {
   const id = linkId(link);
-  const del = await cat.deleteEntryLink(
-      opts.project, opts.location, opts.entryGroup, id);
+  const del = await runCatalogWrite(
+      progress,
+      () => cat.deleteEntryLink(
+          opts.project, opts.location, opts.entryGroup, id));
   if (!isOkStatus(del) && !isNotFoundStatus(del)) {
     return {error: `entry link '${id}': ${errText(del)}`};
   }
-  if (isOkStatus(del)) progress.mutatedCatalog = true;
   try {
-    const recreated = await cat.createEntryLink(
-        opts.project, opts.location, opts.entryGroup, id, link);
-    if (isOkStatus(recreated)) progress.mutatedCatalog = true;
+    const recreated = await runCatalogWrite(
+        progress,
+        () => cat.createEntryLink(
+            opts.project, opts.location, opts.entryGroup, id, link));
     return {...linkOutcome(link, recreated), deleted: existingLink};
   } catch (err: any) {
     return {
@@ -2308,11 +2331,12 @@ function keyWithoutProject(key: string): string {
 async function updateEntryLink(
     cat: CatalogClient, link: EntryLink,
     progress: WriteProgress): Promise<ApiResult<EntryLink>> {
-  if (!link.aspects) return {status: 200};
-  const res = await cat.updateEntryLink(
-      {name: link.name, aspects: link.aspects} as EntryLink,
-      Object.keys(link.aspects));
-  if (isOkStatus(res)) progress.mutatedCatalog = true;
+  const aspects = link.aspects;
+  if (!aspects) return {status: 200};
+  const res = await runCatalogWrite(
+      progress,
+      () => cat.updateEntryLink(
+          {name: link.name, aspects} as EntryLink, Object.keys(aspects)));
   return res;
 }
 
@@ -2376,7 +2400,8 @@ async function writeEntry(
     sources: ReadonlyMap<string, Entry['entrySource']>,
     progress: WriteProgress): Promise<WriteOutcome> {
   const id = entryId(entry);
-  const res = await createEntry(cat, opts, id, entry);
+  const res =
+      await runCatalogWrite(progress, () => createEntry(cat, opts, id, entry));
   if (isExistsStatus(res)) {
     if (sources.has(id)) {
       return updateEntry(cat, opts, entry, sources.get(id), progress);
@@ -2391,7 +2416,6 @@ async function writeEntry(
     return updateEntry(cat, opts, entry, read.result?.entrySource, progress);
   }
   if (!isOkStatus(res)) return {error: `entry '${id}': ${errText(res)}`};
-  progress.mutatedCatalog = true;
   return {updateTime: res.result?.updateTime};
 }
 
@@ -2421,13 +2445,14 @@ async function updateEntry(
     progress: WriteProgress): Promise<WriteOutcome> {
   entry = updateBody(entry, source);
   const aspectKeys = entryAspectKeys(entry, opts);
-  const upd = await cat.updateEntry(
-      entry, ['entry_source', 'aspects'], [...aspectKeys],
-      /* deleteMissingAspects= */ true);
+  const upd = await runCatalogWrite(
+      progress,
+      () => cat.updateEntry(
+          entry, ['entry_source', 'aspects'], [...aspectKeys],
+          /* deleteMissingAspects= */ true));
   if (!isOkStatus(upd)) {
     return {error: `entry '${entryId(entry)}': ${errText(upd)}`};
   }
-  progress.mutatedCatalog = true;
   return {updated: true, updateTime: upd.result?.updateTime};
 }
 
