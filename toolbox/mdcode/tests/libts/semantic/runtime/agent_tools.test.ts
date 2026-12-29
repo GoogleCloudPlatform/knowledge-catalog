@@ -91,7 +91,6 @@ describe('action tools', () => {
         {name: 'day', type: 'Date', description: 'Billing date.'},
         {name: 'tod', type: 'Time', description: 'Cutoff time.'},
         {name: 'civil', type: 'DateTime', description: 'Local appointment.'},
-        {name: 'bareCivil', type: 'DateTime'},
         {name: 'ts', type: 'DateTimeTz', description: 'Audit timestamp.'},
       ],
     });
@@ -102,9 +101,14 @@ describe('action tools', () => {
     expect(byName['tod']).toBe('Cutoff time. As a time, HH:MM:SS.');
     expect(byName['civil']).toBe(
         'Local appointment. As a date and time, YYYY-MM-DDTHH:MM:SS, with no timezone.');
-    expect(byName['bareCivil']).toBe(
-        'The bareCivil, as a date and time, YYYY-MM-DDTHH:MM:SS, with no timezone.');
     expect(byName['ts']).toBe('Audit timestamp. As a timestamp in RFC 3339 form.');
+
+    const bareCivil = withExecutor(model, {
+      parameters: [{name: 'bareCivil', type: 'DateTime'}],
+    });
+    const [bareTool] = actionTools({runtime: rt(bareCivil)});
+    expect(bareTool.parameters[0].description).toBe(
+        'The bareCivil, as a date and time, YYYY-MM-DDTHH:MM:SS, with no timezone.');
   });
 
   test('every action parameter is required by default', () => {

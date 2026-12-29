@@ -264,16 +264,27 @@ export function bindScalar(
       if (!m || !isCalendarDay(m[1]) ||
           !isValidClock(Number(m[2]), Number(m[3]), Number(m[4]))) {
         const target = projectedFieldTarget(param, opts.declaringEntity);
-        const advice = opts.spannerSql ?
-            `${target ? `Change ${target} to DateTimeTz` : 'Use DateTimeTz'} ` +
-                `(Spanner binds DateTime as TIMESTAMP, which requires a ` +
-                `timezone).` :
-            `Omit the timezone or ${
-                target ? `change ${target} to DateTimeTz` : 'use DateTimeTz'}.`;
+        if (opts.spannerSql) {
+          const action = target ? `Change ${target} to DateTimeTz` :
+                                  'Use DateTimeTz';
+          return {
+            error: isValidDateTimeTz(text) ?
+                `'${param.name}' is a DateTime, which has no timezone, but '${
+                    text}' includes one. ${action} (Spanner binds DateTime ` +
+                    `as TIMESTAMP, which requires a timezone).` :
+                `'${param.name}' is a DateTime, but '${
+                    text}' is not a date and time. ${action} with a ` +
+                    `timestamp like 2026-03-04T10:00:00Z, or omit the ` +
+                    `default (Spanner binds DateTime as TIMESTAMP, which ` +
+                    `requires a timezone).`,
+          };
+        }
         return {
           error: isValidDateTimeTz(text) ?
               `'${param.name}' is a DateTime, which has no timezone, but '${
-                  text}' includes one. ${advice}` :
+                  text}' includes one. Omit the timezone or ${
+                  target ? `change ${target} to DateTimeTz` :
+                           'use DateTimeTz'}.` :
               `'${param.name}' is a DateTime, but '${
                   text}' is not a date and time. Write it like ` +
                   `2026-03-04T10:00:00 without a timezone.`,

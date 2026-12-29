@@ -1524,23 +1524,34 @@ describe('parameter description, required, and default', () => {
 
   // Portable Integer and Decimal defaults stay arbitrary-precision on non-SQL
   // executors (mcp, rest, grpc) even when a BigQuery or Spanner deployment exists.
-  test.each([
-    ['mcp', MCP],
-    ['rest', {rest: {endpoint: 'https://x/op', method: 'POST'}}],
-    ['grpc', {grpc: {service: 's.Svc', method: 'Do'}}],
-  ])('non-SQL %s executor keeps portable Integer, Decimal, and DateTime defaults', (_, executor) => {
-    const {models} = withActions([{
-      name: 'Portable', executor,
-      parameters: [
-        {name: 'bigInt', type: 'Integer', default: '9223372036854775808'},
-        {name: 'bigDec', type: 'Decimal', default: `${'1'}${'0'.repeat(29)}.${'1'.repeat(10)}`},
-        {name: 'civil', type: 'DateTime', default: '2024-01-01T10:00:00.1234567890'},
-      ],
-    }], {
-      deployments: [
-        {name: 'bq', target: 'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g'},
-        {name: 'sp', target: 'spanner.googleapis.com/projects/p/instances/i/databases/db/graphs/g'},
-      ],
+  test.each<[string, 'bigquery'|'spanner', any]>([
+    ['mcp on BigQuery', 'bigquery', MCP],
+    ['rest on BigQuery', 'bigquery', {rest: {endpoint: 'https://x/op', method: 'POST'}}],
+    ['grpc on Spanner', 'spanner', {grpc: {service: 's.Svc', method: 'Do'}}],
+  ])('non-SQL %s executor keeps portable Integer, Decimal, and DateTime defaults', (_, store, executor) => {
+    const target = store === 'bigquery' ?
+        'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g' :
+        'spanner.googleapis.com/projects/p/instances/i/databases/db/graphs/g';
+    const {models} = fromDocument({
+      version: '0.3.0.dev0/google',
+      name: 'm',
+      entities: [{
+        name: 'customer',
+        source: store === 'bigquery' ?
+            'bigquery.googleapis.com/projects/p/datasets/d/tables/c' :
+            'spanner.googleapis.com/projects/p/instances/i/databases/db/tables/c',
+        primary_key: ['id'],
+        fields: [{name: 'id', datatype: 'Integer', expression: {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]}}],
+      }],
+      deployments: [{name: store, target}],
+      actions: [{
+        name: 'Portable', executor,
+        parameters: [
+          {name: 'bigInt', type: 'Integer', default: '9223372036854775808'},
+          {name: 'bigDec', type: 'Decimal', default: `${'1'}${'0'.repeat(29)}.${'1'.repeat(10)}`},
+          {name: 'civil', type: 'DateTime', default: '2024-01-01T10:00:00.1234567890'},
+        ],
+      }],
     });
     expect(validatePushRequirements([{document: 'test.yaml', model: models[0]}])).toEqual([]);
   });
@@ -1574,6 +1585,7 @@ describe('parameter description, required, and default', () => {
     ['civil DateTime with null default on Spanner', 'spanner', {name: 'at', type: 'DateTime', default: null}, null],
     ['civil DateTime projected on Spanner', 'spanner', {name: 'at', field: 'customer.updated_at', default: '2024-01-01T10:00:00'}, "Change 'customer.updated_at' to DateTimeTz"],
     ['DateTime with timezone on Spanner SQL omits civil advice', 'spanner', {name: 'at', type: 'DateTime', default: '2024-01-01T10:00:00Z'}, 'Use DateTimeTz (Spanner binds DateTime as TIMESTAMP'],
+    ['malformed DateTime on Spanner SQL omits civil advice', 'spanner', {name: 'at', type: 'DateTime', default: '2024-01-01T10:00:00+0530'}, 'Use DateTimeTz with a timestamp like 2026-03-04T10:00:00Z'],
     ['projected DateTime with timezone suffix', 'bigquery', {name: 'at', field: 'customer.updated_at', default: '2024-01-01T10:00:00Z'}, "change 'customer.updated_at' to DateTimeTz"],
   ])('SQL action default: %s', (_, store, param, wantErr) => {
     const target = store === 'bigquery' ?
@@ -1602,8 +1614,9 @@ describe('parameter description, required, and default', () => {
     });
     const errs = validatePushRequirements([{document: 'test.yaml', model: models[0]}]);
     expect(errs).toEqual(wantErr ? [expect.stringContaining(wantErr)] : []);
-    if (store === 'spanner' && param.default === '2024-01-01T10:00:00Z') {
+    if (store === 'spanner' && param.type === 'DateTime' && wantErr) {
       expect(errs[0]).not.toContain('Omit the timezone');
+      expect(errs[0]).not.toContain('without a timezone');
     }
   });
 
@@ -1631,6 +1644,8 @@ describe('parameter description, required, and default', () => {
     for (const [def, want] of [
       ['2024-01-01T10:00:00', "Change 'base.updated_at' to DateTimeTz"],
       ['2024-01-01T10:00:00Z', "Change 'base.updated_at' to DateTimeTz (Spanner binds DateTime as TIMESTAMP"],
+      ['2024-01-01T10:00:00+0530', "Change 'base.updated_at' to DateTimeTz with a timestamp like 2026-03-04T10:00:00Z"],
+      ['not-a-date', "Change 'base.updated_at' to DateTimeTz with a timestamp like 2026-03-04T10:00:00Z"],
     ] as const) {
       const {models} = fromDocument({
         version: '0.3.0.dev0/google',
@@ -1650,6 +1665,7 @@ describe('parameter description, required, and default', () => {
       expect(errs).toEqual([expect.stringContaining(want)]);
       expect(errs[0]).not.toContain('customer.updated_at');
       expect(errs[0]).not.toContain('Omit the timezone');
+      expect(errs[0]).not.toContain('without a timezone');
     }
   });
 });

@@ -463,9 +463,6 @@ describe('action statement pre-flight', () => {
       ['civil DateTime default', {name: 'd', type: 'DateTime', default: '2024-01-01T10:00:00'},
        'UPDATE account SET memo = @d WHERE account_id = @id OR memo = @D',
        'Spanner has no DATETIME type'],
-      ['projected civil DateTime default', {name: 'd', concept: 'account', field: 'at', type: 'DateTime', default: '2024-01-01T10:00:00'},
-       'UPDATE account SET memo = @d WHERE account_id = @id',
-       'Spanner has no DATETIME type'],
       ['INT64 overflow default', {name: 'n', type: 'Integer', default: '9223372036854775808'},
        'UPDATE account SET account_id = @n WHERE account_id = @id',
        'overflows Spanner INT64'],
@@ -481,6 +478,40 @@ describe('action statement pre-flight', () => {
       const errs = await validateSpannerActionStatements(
           [spannerModel([sqlAction([sql], 'Transfer', [param])])], spanner);
       expect(errs).toEqual([expect.stringContaining(want)]);
+      expect(spanner.createdSessions).toEqual([]);
+      expect(spanner.planned).toEqual([]);
+    });
+
+    test('names the declaring supertype for inherited projected DateTime defaults in validateSpannerActionStatements', async () => {
+      const spanner = new SpannerClientMock();
+      spanner.schema = mockSchema(ACCOUNT);
+      const {models} = loadModels([
+        'version: "0.3.0.dev0/google"',
+        'name: m',
+        'entities:',
+        '  - name: base',
+        '    abstract: true',
+        '    fields:',
+        '      - {name: account_id, datatype: Integer}',
+        '      - {name: at, datatype: DateTime}',
+        '  - name: account',
+        '    extends: [base]',
+        '    source: spanner.googleapis.com/projects/p/instances/i/databases/db/tables/account',
+        '    primary_key: [account_id]',
+        '    fields:',
+        '      - {name: account_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: account_id}]}}',
+        '      - {name: at, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: memo}]}}',
+        `deployments: [{name: sp, target: ${SPANNER_TARGET}}]`,
+        'actions:',
+        '  - name: Touch',
+        '    executor: {sql: {statements: ["UPDATE account SET memo = @d WHERE account_id = @id"]}}',
+        '    parameters:',
+        '      - {name: id, field: account.account_id}',
+        '      - {name: d, field: account.at, default: "2024-01-01T10:00:00"}',
+      ].join('\n'));
+      const errs = await validateSpannerActionStatements([loaded(models[0])], spanner);
+      expect(errs).toEqual([expect.stringContaining("Change 'base.at' to DateTimeTz")]);
+      expect(errs[0]).not.toContain('account.at');
       expect(spanner.createdSessions).toEqual([]);
       expect(spanner.planned).toEqual([]);
     });
