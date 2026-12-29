@@ -2625,7 +2625,7 @@ export async function localChecks(
     const graphBinding = graphDeploymentProfiles(every).has(DEFAULT_PROFILE);
     const spannerDeployments = every.filter(d => d.engine === 'spanner');
     const spannerSqlActions = new Set<string>();
-    if (spannerDeployments.length) {
+    if (spannerDeployments.length && m.model.actions?.length) {
       const filesByProfile = new Map(
           profileDocs(m.document).map(f => [f.name, f]));
       const loadedSpannerProfiles = new Map<string, ProfileSpec|undefined>();
@@ -2644,15 +2644,20 @@ export async function localChecks(
         }
         loadedSpannerProfiles.set(d.profile, spec);
       }
-      for (const action of m.model.actions ?? []) {
+      for (const action of m.model.actions) {
         const runsOnSpanner = spannerDeployments.some(d => {
           if (d.profile === DEFAULT_PROFILE) {
             return action.executor?.kind === 'sql';
           }
           const prof = loadedSpannerProfiles.get(d.profile);
-          const ov = prof?.actions?.find(a => a.name === action.name);
-          const eff =
-              ov && ov.executor !== undefined ? ov.executor : action.executor;
+          // Match applyBindings: apply profile action overrides in order so
+          // the last entry with a defined executor wins (null withdraws it).
+          let eff = action.executor;
+          for (const ov of prof?.actions ?? []) {
+            if (ov.name === action.name && ov.executor !== undefined) {
+              eff = ov.executor ?? undefined;
+            }
+          }
           return eff?.kind === 'sql';
         });
         if (runsOnSpanner) spannerSqlActions.add(action.name);

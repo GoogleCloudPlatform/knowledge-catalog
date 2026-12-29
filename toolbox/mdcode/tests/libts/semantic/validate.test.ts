@@ -596,6 +596,52 @@ describe('action statement pre-flight', () => {
         expect(tzRes.errors[0].error).toContain("Change 'account.updated_at' to DateTimeTz");
         expect(tzRes.errors[0].error).not.toContain('Omit the timezone');
       }
+
+      // Duplicate profile action entries follow last-defined-entry-wins,
+      // matching applyBindings (both null-then-sql and sql-then-null/mcp).
+      const runWithActions = async (actionsYaml: string) => {
+        const prof = [
+          'name: prod',
+          'entities:',
+          '  - name: account',
+          '    source: spanner.googleapis.com/projects/p/instances/i/databases/db/tables/account',
+          `    fields: [{name: id, expression: ${ansi('id')}}, {name: updated_at, expression: ${ansi('updated_at')}}]`,
+          'actions:',
+          actionsYaml,
+        ].join('\n');
+        const docs = () => [{name: 'prod', text: prof, fileName: 'm.profile.prod.yaml'}];
+        const m = withProfileFiles(tzBase, docs);
+        if ('errors' in m) throw new Error(m.errors.map(e => e.error).join('\n'));
+        return localChecks({
+          docs: [{name: 'm.yaml', text: tzModelText}],
+          loaded: {models: [tzBase], warnings: tzLoaded.warnings},
+          models: [m],
+          profileDocs: docs,
+          declaredBy: () => [{name: 'prod', text: prof}],
+          load: {},
+        }, () => {});
+      };
+      for (const actionsYaml of [
+        '  - {name: Touch, executor: null}\n  - {name: Touch, executor: {sql: {statements: ["UPDATE account SET updated_at = @at WHERE id = @id"]}}}',
+        '  - {name: Touch}\n  - {name: Touch, executor: {sql: {statements: ["UPDATE account SET updated_at = @at WHERE id = @id"]}}}',
+      ]) {
+        const r = await runWithActions(actionsYaml);
+        expect('errors' in r).toBe(true);
+        if ('errors' in r) {
+          expect(r.errors[0].error).toContain("Change 'account.updated_at' to DateTimeTz");
+          expect(r.errors[0].error).not.toContain('Omit the timezone');
+        }
+      }
+      for (const actionsYaml of [
+        '  - {name: Touch, executor: {sql: {statements: ["UPDATE account SET updated_at = @at WHERE id = @id"]}}}\n  - {name: Touch, executor: null}',
+        '  - {name: Touch, executor: {sql: {statements: ["UPDATE account SET updated_at = @at WHERE id = @id"]}}}\n  - {name: Touch, executor: {mcp: {server: "https://s", tool: t}}}',
+      ]) {
+        const r = await runWithActions(actionsYaml);
+        expect('errors' in r).toBe(true);
+        if ('errors' in r) {
+          expect(r.errors[0].error).toContain('Omit the timezone');
+        }
+      }
     });
 
     test('omits a parameter the statement does not reference', async () => {

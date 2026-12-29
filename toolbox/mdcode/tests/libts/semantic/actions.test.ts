@@ -1614,7 +1614,7 @@ describe('parameter description, required, and default', () => {
     });
     const errs = validatePushRequirements([{document: 'test.yaml', model: models[0]}]);
     expect(errs).toEqual(wantErr ? [expect.stringContaining(wantErr)] : []);
-    if (store === 'spanner' && param.type === 'DateTime' && wantErr) {
+    if (store === 'spanner' && models[0].actions![0].parameters[0].type === 'DateTime' && wantErr) {
       expect(errs[0]).not.toContain('Omit the timezone');
       expect(errs[0]).not.toContain('without a timezone');
     }
