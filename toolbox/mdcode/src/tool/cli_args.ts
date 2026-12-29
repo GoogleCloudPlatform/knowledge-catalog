@@ -6,7 +6,7 @@
 // positional argument when it immediately follows a boolean flag. This module
 // mirrors cac/mri tokenization up to `--` and keeps every string verbatim.
 
-export type RawOptionValue = string|boolean|Array<string|boolean>;
+export type RawOptionValue = string|boolean|string[];
 
 export interface RawCliArgSpec {
   /** Required single-value string flags (`<value>`, kebab-case or camelCase). */
@@ -22,7 +22,7 @@ export interface RawCliArgSpec {
 export interface ParsedRawCliArgs {
   /** Positional tokens before `--` in order, including the subcommand name. */
   args: string[];
-  /** Raw values for matched `strings` and `repeated` flags, keyed in camelCase. */
+  /** Raw values for matched `strings`, `optionalStrings`, and `repeated` flags, keyed in camelCase. */
   options: Record<string, RawOptionValue>;
 }
 
@@ -114,14 +114,14 @@ export function parseRawCliArgs(
       } else if (optionalSingles.has(key)) {
         options[key] = itemVal;
       } else if (repeated.has(key)) {
-        if (itemVal === true) {
+        if (typeof itemVal !== 'string') {
           throw new Error(
               `option '${dashes === 2 ? '--' : '-'}${names[k]}' value is missing`);
         }
         const prev = options[key];
-        options[key] = prev === undefined ?
-            itemVal :
-            Array.isArray(prev) ? [...prev, itemVal] : [prev, itemVal];
+        options[key] = typeof prev === 'string' ?
+            [prev, itemVal] :
+            Array.isArray(prev) ? [...prev, itemVal] : itemVal;
       }
     }
   }
