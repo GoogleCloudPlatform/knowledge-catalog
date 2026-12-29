@@ -844,6 +844,145 @@ describe('a graph with a directed relationship cycle and a measure', () => {
   });
 });
 
+describe('GRAPH_EXPAND multi-root and flattened column alias warnings', () => {
+  const ent = (name: string, extraFields: string[] = []): Entity => ({
+    name,
+    dataSource: `p.d.${name}`,
+    keys: ['id'],
+    fields: [
+      {name: 'id', expression: 'id'},
+      ...extraFields.map(f => ({name: f, expression: f})),
+    ],
+  });
+  const rootMsg = (noun: string, who: string) =>
+      `${noun} ${who} are multiple root node tables; GRAPH_EXPAND and ` +
+      'BQ.SHOW_GRAPH_EXPAND_SCHEMA require a single root node table, so they ' +
+      'fail on the graph and its measures cannot be read because only ' +
+      'GRAPH_EXPAND reads them';
+  const aliasMsg = (who: string, alias: string) =>
+      `${who} flatten to the same column alias '${alias}', so GRAPH_EXPAND ` +
+      'and BQ.SHOW_GRAPH_EXPAND_SCHEMA fail with a duplicate column alias ' +
+      'error on the graph, and its measures cannot be read because only ' +
+      'GRAPH_EXPAND reads them';
+
+  const baseTwoRoots = (more: Partial<SemanticModel> = {}): SemanticModel => ({
+    version: '0.3.0.dev0/google',
+    name: 'm',
+    entities: [
+      ent('orders', ['customer_id', 'amount']),
+      ent('order_items', ['customer_id']),
+      ent('customers'),
+    ],
+    relationships: [
+      {name: 'o_c', source: {entity: 'orders', columns: ['customer_id']}, destination: {entity: 'customers', columns: ['id']}},
+      {name: 'oi_c', source: {entity: 'order_items', columns: ['customer_id']}, destination: {entity: 'customers', columns: ['id']}},
+    ],
+    metrics: [{name: 'total', expression: 'SUM(orders.amount)'}],
+    ...more,
+  });
+
+  test.each<[string, SemanticModel, string[]]>([
+    ['two fact tables pointing to one dimension warn',
+     baseTwoRoots(), [rootMsg('entities', "'orders' and 'order_items'")]],
+    ['OneToMany relationships reversed to two roots warn',
+     baseTwoRoots({
+       relationships: [
+         {name: 'c_o', cardinality: 'OneToMany', source: {entity: 'customers', columns: ['id']}, destination: {entity: 'orders', columns: ['customer_id']}},
+         {name: 'c_oi', cardinality: 'OneToMany', source: {entity: 'customers', columns: ['id']}, destination: {entity: 'order_items', columns: ['customer_id']}},
+       ],
+     }),
+     [rootMsg('entities', "'orders' and 'order_items'")]],
+    ['isolated node beside a joined pair warns',
+     baseTwoRoots({
+       relationships: [
+         {name: 'o_c', source: {entity: 'orders', columns: ['customer_id']}, destination: {entity: 'customers', columns: ['id']}},
+       ],
+     }),
+     [rootMsg('entities', "'orders' and 'order_items'")]],
+    ['vanilla model uses dataset wording',
+     baseTwoRoots({version: '0.3.0.dev0'}),
+     [rootMsg('datasets', "'orders' and 'order_items'")]],
+    ['multiple roots without measures do not warn',
+     baseTwoRoots({metrics: []}), []],
+    ['single-root chain does not warn',
+     baseTwoRoots({
+       entities: [ent('orders', ['customer_id', 'amount']), ent('customers', ['region_id']), ent('region')],
+       relationships: [
+         {name: 'o_c', source: {entity: 'orders', columns: ['customer_id']}, destination: {entity: 'customers', columns: ['id']}},
+         {name: 'c_r', source: {entity: 'customers', columns: ['region_id']}, destination: {entity: 'region', columns: ['id']}},
+       ],
+     }),
+     []],
+    ['self-edge on a root beside another root warns for both cycle and roots',
+     baseTwoRoots({
+       entities: [ent('orders', ['customer_id', 'parent_id', 'amount']), ent('customers'), ent('products')],
+       relationships: [
+         {name: 'o_c', source: {entity: 'orders', columns: ['customer_id']}, destination: {entity: 'customers', columns: ['id']}},
+         {name: 'o_o', source: {entity: 'orders', columns: ['parent_id']}, destination: {entity: 'orders', columns: ['id']}},
+       ],
+     }),
+     [
+       "a self-relationship references entity 'orders', so GRAPH_EXPAND and BQ.SHOW_GRAPH_EXPAND_SCHEMA can fail with a cycle error on the graph, and measures in the graph may not be readable because only GRAPH_EXPAND reads them",
+       rootMsg('entities', "'orders' and 'products'"),
+     ]],
+    ['zero edges emits only the zero-edge warning without duplicating roots',
+     baseTwoRoots({relationships: []}),
+     ["no relationship joins entities 'orders', 'order_items' and 'customers', so GRAPH_EXPAND and BQ.SHOW_GRAPH_EXPAND_SCHEMA fail on the graph, and its measures cannot be read because only GRAPH_EXPAND reads them; declare at least one relationship"]],
+  ])('multi-root: %s', (_, model, expected) => {
+    expect(generatePropertyGraph(model, GEN_OPTS).warnings).toEqual(expected);
+    expect(generateSpannerPropertyGraph(model).warnings.filter(w => w.includes('root node'))).toEqual([]);
+  });
+
+  const flatModel = (
+      entities: Entity[],
+      metrics: Metric[],
+      relationships: SemanticModel['relationships'] = [
+        {name: 'e1', source: {entity: entities[0].name, columns: ['id']}, destination: {entity: entities[1].name, columns: ['id']}},
+      ]): SemanticModel => ({
+    version: '0.3.0.dev0/google',
+    name: 'm',
+    entities,
+    relationships,
+    metrics,
+  });
+
+  test.each<[string, SemanticModel, string[]]>([
+    ['field collision a.b_c vs a_b.c',
+     flatModel([ent('a', ['b_c', 'amt']), ent('a_b', ['c'])], [{name: 'total', expression: 'SUM(a.amt)'}]),
+     [aliasMsg("'a.b_c' and 'a_b.c'", 'a_b_c')]],
+    ['case-insensitive collision A.b_c vs a_B.C',
+     flatModel([ent('A', ['b_c', 'amt']), ent('a_B', ['C'])], [{name: 'total', expression: 'SUM(A.amt)'}]),
+     [aliasMsg("'A.b_c' and 'a_B.C'", 'a_b_c')]],
+    ['field vs measure collision a.b_c vs a_b.c',
+     flatModel([ent('a', ['b_c']), ent('a_b', ['amt'])], [{name: 'c', expression: 'SUM(a_b.amt)'}]),
+     [aliasMsg("'a.b_c' and 'a_b.c'", 'a_b_c')]],
+    ['measure vs measure collision a.b_c vs a_b.c',
+     flatModel([ent('a', ['amt']), ent('a_b', ['amt'])], [
+       {name: 'b_c', expression: 'SUM(a.amt)'},
+       {name: 'c', expression: 'SUM(a_b.amt)'},
+     ]),
+     [aliasMsg("'a.b_c' and 'a_b.c'", 'a_b_c')]],
+    ['synthesized operand property collision a.m_input vs a_m.input',
+     flatModel([ent('a', ['amt']), ent('a_m', ['input'])], [{name: 'm', expression: 'SUM(a.amt * 2)'}]),
+     [aliasMsg("'a.m_input' and 'a_m.input'", 'a_m_input')]],
+    ['three-way collision reports all three paths in one warning',
+     flatModel(
+         [ent('a', ['b_c_d', 'amt']), ent('a_b', ['c_d']), ent('a_b_c', ['d'])],
+         [{name: 'total', expression: 'SUM(a.amt)'}],
+         [
+           {name: 'e1', source: {entity: 'a', columns: ['id']}, destination: {entity: 'a_b', columns: ['id']}},
+           {name: 'e2', source: {entity: 'a_b', columns: ['id']}, destination: {entity: 'a_b_c', columns: ['id']}},
+         ]),
+     [aliasMsg("'a.b_c_d', 'a_b.c_d' and 'a_b_c.d'", 'a_b_c_d')]],
+    ['no measures emits no flattened alias warning',
+     flatModel([ent('a', ['b_c']), ent('a_b', ['c'])], []), []],
+  ])('flattened alias: %s', (_, model, expected) => {
+    const res = generatePropertyGraph(model, GEN_OPTS);
+    expect(res.warnings).toEqual(expected);
+    expect(generateSpannerPropertyGraph(model).warnings.filter(w => w.includes('column alias'))).toEqual([]);
+  });
+});
+
 describe('degenerate inputs and GenerateOptions behavior', () => {
   test(
       'a model with no entities throws, rather than emit an empty (invalid) graph',

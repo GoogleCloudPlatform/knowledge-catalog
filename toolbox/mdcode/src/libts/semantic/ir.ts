@@ -148,6 +148,10 @@ export interface SemanticModel {
   // naming an import command names one that reads that file. Absent
   // otherwise.
   thirdPartyImport?: boolean;
+  // Active `--source-prefix` and `--out` flags from `kcmd import`, preserved
+  // in `--transpile` command hints so following the advice keeps the same
+  // target and source completion. Absent outside `kcmd import`.
+  importFlags?: {sourcePrefix?: string; out?: string};
 }
 
 /**

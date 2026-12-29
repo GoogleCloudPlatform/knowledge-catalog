@@ -708,3 +708,41 @@ function endsInKeptBlock(text: string): boolean {
   });
   return found;
 }
+
+test('objects with a toString/valueOf key never crash updateText (b/601548532)', () => {
+  const input = 'ai_context:\n  toString: hello\n  valueOf: world\n';
+  const {document, text} = parseForUpdate(input);
+  const next = {ai_context: {custom: {toString: 'hello', valueOf: 'world'}}};
+  const output = updateText(text, document, next, new Map());
+  expect(yaml.parse(output)).toEqual(next);
+});
+
+test.each<[string, string, Record<string, unknown>]>([
+  ['block mapping add via patchItems', 'ai_context:\n  custom:\n    k: v\n',
+   {ai_context: {'line1\nline2': 'note', 'a: b': 'colon', 'end:': 'tail'}}],
+  ['new nested block mapping via items', 'ai_context:\n  "line1\\nline2": note\n',
+   {ai_context: {custom: {'line1\nline2': 'note', 'r\r\nn': 'crlf'}}}],
+  ['flow mapping add', 'ai_context: {a: 1}\n',
+   {ai_context: {a: 1, 'line1\nline2': 'note'}}],
+])('mapping keys with newlines or colons stay single-line (%s, b/601549340)',
+   (_, input, next) => {
+     const {document, text} = parseForUpdate(input);
+     const output = updateText(text, document, next, new Map());
+     expect(yaml.parse(output)).toEqual(next);
+   });
+
+test('parseForUpdate preserves precision-losing JSON numbers through updateText (b/601548813)', () => {
+  const json = '{"name":"shop","a":9007199254740993,"b":-9223372036854775808,"c":123456789.123456789,"d":42}\n';
+  const {document, text} = parseForUpdate(json);
+  expect(text).toContain('a: 9007199254740993');
+  expect(text).toContain('b: -9223372036854775808');
+  expect(text).toContain('c: 123456789.123456789');
+  const root = document.toJS();
+  const links = linkNodes(root, document.contents);
+  root.name = 'shop2';
+  const updated = updateText(text, document, root, links);
+  expect(updated).toContain('a: 9007199254740993');
+  expect(updated).toContain('b: -9223372036854775808');
+  expect(updated).toContain('c: 123456789.123456789');
+  expect(updated).toContain('name: shop2');
+});

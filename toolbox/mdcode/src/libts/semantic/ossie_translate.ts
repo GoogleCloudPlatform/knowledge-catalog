@@ -138,6 +138,10 @@ const AGGREGATES = new Set([
 ]);
 const FRAMELESS = new Set(['ROW_NUMBER', 'RANK', 'DENSE_RANK', 'PERCENT_RANK', 'CUME_DIST', 'NTILE', 'LAG', 'LEAD']);
 const WINDOW_FUNCTIONS = new Set([...FRAMELESS, 'FIRST_VALUE', 'LAST_VALUE', 'NTH_VALUE']);
+const BIGQUERY_ORDERED_WINDOWS = new Set([
+  'FIRST_VALUE', 'LAST_VALUE', 'NTH_VALUE', 'PERCENT_RANK', 'CUME_DIST',
+  'LAG', 'LEAD', 'RANK', 'DENSE_RANK', 'NTILE',
+]);
 const PERCENTILES = new Set(['MEDIAN', 'PERCENTILE_CONT', 'PERCENTILE_DISC', 'APPROX_PERCENTILE']);
 
 // Functions that Spanner GoogleSQL lacks (windows, percentiles, STDDEV_POP, VAR_POP).
@@ -517,11 +521,103 @@ const MISREAD = new Set([
 
 // --- Constants ------------------------------------------------------------------
 
-// What an expression of constants gives: a number, a truth value or NULL.
-type Constant = number|boolean|null;
-
+// Exact base-10 value `unscaled * 10^(-scale)` (`scale >= 0`, stripped of
+// trailing fractional zeros) for exact decimal constant folding.
+interface Decimal {
+  readonly unscaled: bigint;
+  readonly scale: number;
+}
+const MAX_DEC_SCALE = 100;
+type Constant = Decimal|number|boolean|null;
 type Call = Extract<OssieNode, {kind: 'functionCall'}>;
 type Cast = Extract<OssieNode, {kind: 'cast'}>;
+
+const isDecimal = (v: unknown): v is Decimal => typeof v === 'object' && v !== null;
+const isNumeric = (v: Constant|undefined): v is Decimal|number => typeof v === 'number' || isDecimal(v);
+const toNum = (v: Decimal|number): number => typeof v === 'number' ? v : Number(decimalSql(v));
+
+function dec(unscaled: bigint, scale: number): Decimal {
+  if (unscaled === 0n) return {unscaled: 0n, scale: 0};
+  while (scale > 0 && unscaled % 10n === 0n) { unscaled /= 10n; scale--; }
+  return {unscaled, scale};
+}
+
+function decimalSql(d: Decimal): string {
+  if (d.unscaled === 0n) return '0';
+  const neg = d.unscaled < 0n;
+  const s = (neg ? -d.unscaled : d.unscaled).toString();
+  if (d.scale === 0) return `${neg ? '-' : ''}${s}`;
+  if (s.length <= d.scale) return `${neg ? '-' : ''}0.${s.padStart(d.scale, '0')}`;
+  return `${neg ? '-' : ''}${s.slice(0, s.length - d.scale)}.${s.slice(s.length - d.scale)}`;
+}
+
+function parseDecimal(text: string): Decimal|number {
+  const m = /^([-+]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(text);
+  if (!m || !(m[2] || m[3])) return Number(text);
+  const frac = m[3] ?? '';
+  const digits = `${m[2]}${frac}`.replace(/^0+/, '');
+  if (!digits) return {unscaled: 0n, scale: 0};
+  const exp = Number(m[4] ?? 0) - frac.length;
+  if (!Number.isSafeInteger(exp) || Math.abs(exp) > MAX_DEC_SCALE || digits.length + Math.max(0, exp) > 200) {
+    return Number(text);
+  }
+  const mag = exp >= 0 ? BigInt(digits) * (10n ** BigInt(exp)) : BigInt(digits);
+  return dec(m[1] === '-' ? -mag : mag, exp >= 0 ? 0 : -exp);
+}
+
+function alignDec(a: Decimal, b: Decimal): [bigint, bigint, number] {
+  const s = Math.max(a.scale, b.scale);
+  return [a.unscaled * (10n ** BigInt(s - a.scale)), b.unscaled * (10n ** BigInt(s - b.scale)), s];
+}
+
+function cmpDec(a: Decimal, b: Decimal): number {
+  const [av, bv] = alignDec(a, b);
+  return av < bv ? -1 : av > bv ? 1 : 0;
+}
+
+function equalConstant(a: Constant, b: Constant): boolean {
+  if (isDecimal(a) && isDecimal(b)) return a.unscaled === b.unscaled && a.scale === b.scale;
+  return isNumeric(a) && isNumeric(b) ? toNum(a) === toNum(b) : a === b;
+}
+
+function divDec(a: Decimal, b: Decimal): Decimal|number {
+  if (b.unscaled === 0n) return toNum(a) / toNum(b);
+  let [num, den] = alignDec(a, b);
+  if (den < 0n) [num, den] = [-num, -den];
+  let x = num < 0n ? -num : num, y = den;
+  while (y !== 0n) [x, y] = [y, x % y];
+  num /= x; den /= x;
+  let d = den, c2 = 0, c5 = 0;
+  while (d % 2n === 0n) { d /= 2n; c2++; }
+  while (d % 5n === 0n) { d /= 5n; c5++; }
+  const s = Math.max(c2, c5);
+  if (d !== 1n || s > MAX_DEC_SCALE) return toNum(a) / toNum(b);
+  return dec(num * (2n ** BigInt(s - c2)) * (5n ** BigInt(s - c5)), s);
+}
+
+// Rounds (half away from zero) or truncates `x` to `places` decimal places.
+function scaleDec(x: Decimal, places: number, round: boolean): Decimal|number {
+  if (places >= x.scale) return x;
+  const shift = x.scale - places;
+  if (shift > MAX_DEC_SCALE || places < -MAX_DEC_SCALE) return (round ? roundAway : truncated)(toNum(x), places);
+  const step = 10n ** BigInt(shift);
+  let q = x.unscaled / step;
+  if (round) {
+    const rem = x.unscaled % step;
+    if ((rem < 0n ? -rem : rem) * 2n >= step) q += x.unscaled < 0n ? -1n : 1n;
+  }
+  return places >= 0 ? dec(q, places) : dec(q * (10n ** BigInt(-places)), 0);
+}
+
+function intBoundDec(x: Decimal, dir: 'floor'|'ceil'): Decimal {
+  if (x.scale === 0) return x;
+  const step = 10n ** BigInt(x.scale);
+  let q = x.unscaled / step;
+  const r = x.unscaled % step;
+  if (dir === 'floor' && r < 0n) q -= 1n;
+  if (dir === 'ceil' && r > 0n) q += 1n;
+  return {unscaled: q, scale: 0};
+}
 
 // BigQuery's ROUND of `x` to `d` places, which rounds a tie away from zero.
 function roundAway(x: number, d = 0): number {
@@ -546,26 +642,50 @@ const COMPARED: Record<string, (a: number, b: number) => boolean> = {
   '>': (a, b) => a > b, '>=': (a, b) => a >= b,
 };
 
-// The value of `node` where the text computes it from constants alone, with
-// JavaScript's numbers, such as 2 for 1 + 1, CAST(2 AS INTEGER), ABS(-2) or
-// GREATEST(1, 2). Undefined where `node` reads a column, or is a construct or
-// calls a function this does not compute.
+// Whether `node` has no column references, current-datetime calls, aggregates,
+// or window functions (as required for BigQuery's 3rd argument to LAG/LEAD).
+function isConstantExpr(node: OssieNode): boolean {
+  switch (node.kind) {
+    case 'reference': case 'currentDatetime': return false;
+    case 'literal': case 'typedLiteral': return true;
+    case 'parenthesized': return isConstantExpr(node.inner);
+    case 'unary': case 'isNull': case 'not': case 'cast': case 'extract': return isConstantExpr(node.operand);
+    case 'multiplicative': case 'additive': case 'comparison': case 'isDistinctFrom': case 'and': case 'or':
+      return isConstantExpr(node.left) && isConstantExpr(node.right);
+    case 'between': return isConstantExpr(node.operand) && isConstantExpr(node.low) && isConstantExpr(node.high);
+    case 'inList': return isConstantExpr(node.operand) && node.list.every(isConstantExpr);
+    case 'like': return isConstantExpr(node.operand) && isConstantExpr(node.pattern);
+    case 'position': return isConstantExpr(node.substring) && isConstantExpr(node.string);
+    case 'case':
+      return (!node.operand || isConstantExpr(node.operand)) && (!node.else || isConstantExpr(node.else)) &&
+          node.whens.every(w => isConstantExpr(w.condition) && isConstantExpr(w.result));
+    case 'functionCall': {
+      if (node.name.quoted || node.star || node.over || node.filter || node.withinGroup) return false;
+      const name = upperAscii(node.name.name);
+      if (!arity(name) || AGGREGATES.has(name) || WINDOW_FUNCTIONS.has(name) || name === 'AGG') return false;
+      const partArg = PARTS[name] ? ossieDatePart(node) : undefined;
+      return node.args.every(a => a === partArg || isConstantExpr(a));
+    }
+    default: return node satisfies never;
+  }
+}
+
+// Evaluates `node` from constants alone, keeping exact decimals where possible
+// and falling back to JS numbers for non-exact operations.
 function constant(node: OssieNode): Constant|undefined {
   switch (node.kind) {
     case 'literal':
-      return node.type === 'number' ? Number(node.text) : node.type === 'null' ? null :
+      return node.type === 'number' ? parseDecimal(node.text) : node.type === 'null' ? null :
           node.type === 'boolean' ? node.value.toUpperCase() === 'TRUE' : undefined;
-    case 'parenthesized':
-      return constant(node.inner);
-    case 'unary':
-      return computed(node.op, [0, constant(node.operand)]);
-    case 'additive':
-    case 'multiplicative':
-      return computed(node.op, [node.left, node.right].map(constant));
+    case 'parenthesized': return constant(node.inner);
+    case 'unary': return computed(node.op, [{unscaled: 0n, scale: 0}, constant(node.operand)]);
+    case 'additive': case 'multiplicative': return computed(node.op, [node.left, node.right].map(constant));
     case 'comparison': {
       const [a, b] = [node.left, node.right].map(constant);
       if (a === null || b === null) return null;
-      return typeof a === 'number' && typeof b === 'number' ? COMPARED[node.op](a, b) : undefined;
+      if (!isNumeric(a) || !isNumeric(b)) return undefined;
+      return isDecimal(a) && isDecimal(b) ? COMPARED[node.op](cmpDec(a, b), 0) :
+                                            COMPARED[node.op](toNum(a), toNum(b));
     }
     case 'isNull': {
       const x = constant(node.operand);
@@ -575,85 +695,95 @@ function constant(node: OssieNode): Constant|undefined {
       const x = constant(node.operand);
       return typeof x === 'boolean' ? !x : x;
     }
-    case 'and':
-    case 'or': {
+    case 'and': case 'or': {
       const [a, b] = [node.left, node.right].map(constant);
-      if (a === undefined || b === undefined || typeof a === 'number' || typeof b === 'number') return undefined;
+      if (a === undefined || b === undefined || isNumeric(a) || isNumeric(b)) return undefined;
       const decides = node.kind === 'or';
       return a === decides || b === decides ? decides : a === null || b === null ? null : !decides;
     }
-    case 'case':
-      return chosen(node);
-    case 'cast':
-      return castConstant(node);
-    case 'functionCall':
-      return calledConstant(node);
-    default:
-      return undefined;
+    case 'case': return chosen(node);
+    case 'cast': return castConstant(node);
+    case 'functionCall': return calledConstant(node);
+    default: return undefined;
   }
 }
 
-// The operation `name` of NUMBER_OPERATIONS on `values`: NULL for a NULL
-// among them, and undefined for a value that is not a number.
-function computed(name: string, values: readonly (Constant|undefined)[]): Constant|undefined {
-  if (values.some(v => v === undefined || typeof v === 'boolean') || !NUMBER_OPERATIONS[name]) return undefined;
-  return values.includes(null) ? null : NUMBER_OPERATIONS[name](...values as number[]);
+function exactComputed(name: string, v: readonly Decimal[]): Decimal|number|undefined {
+  switch (name) {
+    case '+': case '-': {
+      const [a, b, s] = alignDec(v[0], v[1]);
+      return dec(name === '+' ? a + b : a - b, s);
+    }
+    case '*':
+      return v[0].scale + v[1].scale <= MAX_DEC_SCALE ? dec(v[0].unscaled * v[1].unscaled, v[0].scale + v[1].scale) : undefined;
+    case '/': return divDec(v[0], v[1]);
+    case '%': {
+      if (v[1].unscaled === 0n) return undefined;
+      const [a, b, s] = alignDec(v[0], v[1]);
+      return dec(a % b, s);
+    }
+    case 'ABS': return {unscaled: v[0].unscaled < 0n ? -v[0].unscaled : v[0].unscaled, scale: v[0].scale};
+    case 'FLOOR': return intBoundDec(v[0], 'floor');
+    case 'CEIL': case 'CEILING': return intBoundDec(v[0], 'ceil');
+    case 'ROUND': case 'TRUNC': case 'TRUNCATE': {
+      if (v.length === 2 && v[1].scale !== 0) return undefined;
+      if (v.length === 2 && v[1].unscaled >= BigInt(v[0].scale)) return v[0];
+      const p = v.length === 1 ? 0 :
+          v[1].unscaled >= -BigInt(MAX_DEC_SCALE) ? Number(v[1].unscaled) : undefined;
+      return p === undefined ? undefined : scaleDec(v[0], p, name === 'ROUND');
+    }
+    case 'GREATEST': return v.reduce((a, b) => cmpDec(a, b) >= 0 ? a : b);
+    case 'LEAST': return v.reduce((a, b) => cmpDec(a, b) <= 0 ? a : b);
+    case 'POWER':
+      return v[1].scale === 0 && v[1].unscaled >= 0n && v[1].unscaled <= 20n &&
+          v[0].scale * Number(v[1].unscaled) <= MAX_DEC_SCALE ?
+          dec(v[0].unscaled ** v[1].unscaled, v[0].scale * Number(v[1].unscaled)) : undefined;
+    default: return undefined;
+  }
 }
 
-// The value a CASE of constants gives.
+function computed(name: string, values: readonly (Constant|undefined)[]): Constant|undefined {
+  if (values.some(v => v === undefined || typeof v === 'boolean') || !NUMBER_OPERATIONS[name]) return undefined;
+  if (values.includes(null)) return null;
+  const nums = values as Array<Decimal|number>;
+  return (nums.every(isDecimal) ? exactComputed(name, nums) : undefined) ?? NUMBER_OPERATIONS[name](...nums.map(toNum));
+}
+
 function chosen(node: Extract<OssieNode, {kind: 'case'}>): Constant|undefined {
   const operand = node.operand ? constant(node.operand) : true;
   const whens = node.whens.map(w => [constant(w.condition), constant(w.result)]);
   const otherwise = node.else ? constant(node.else) : null;
   if (operand === undefined || otherwise === undefined || whens.flat().includes(undefined)) return undefined;
-  const taken = whens.find(([c]) => c !== null && operand !== null && c === operand);
+  const taken = whens.find(([c]) => c !== null && operand !== null && equalConstant(c!, operand));
   return taken ? taken[1]! : otherwise;
 }
 
-// The value a cast of a constant to a number type gives: a cast to an integer,
-// DECIMAL, or NUMERIC rounds half away from zero to its scale, which defaults
-// to 0 when omitted.
 function castConstant(node: Cast): Constant|undefined {
   const x = constant(node.operand);
-  if (typeof x !== 'number') return x === null ? null : undefined;
+  if (!isNumeric(x)) return x === null ? null : undefined;
   switch (upperAscii(node.type.name.name)) {
-    case 'INTEGER':
-    case 'INT':
-    case 'BIGINT':
-      return roundAway(x);
-    case 'DECIMAL':
-    case 'NUMERIC':
-      return roundAway(x, Number(node.type.params[1] ?? 0));
-    case 'FLOAT':
-    case 'DOUBLE':
-      return x;
-    default:
-      return undefined;
+    case 'INTEGER': case 'INT': case 'BIGINT': return isDecimal(x) ? scaleDec(x, 0, true) : roundAway(x);
+    case 'DECIMAL': case 'NUMERIC': {
+      const s = node.type.params[1] ?? '0';
+      if (!/^\d+$/.test(s)) return undefined;
+      return isDecimal(x) ? scaleDec(x, Number(s), true) : roundAway(x, Number(s));
+    }
+    case 'FLOAT': case 'DOUBLE': return toNum(x);
+    default: return undefined;
   }
 }
 
-// The value a call of a function in NUMBER_OPERATIONS, IF, IFF, COALESCE or
-// NULLIF gives from constants.
 function calledConstant(node: Call): Constant|undefined {
   const name = upperAscii(node.name.name);
   const [fewest, most] = arity(name) ?? [1, 0];
   if (node.name.quoted || node.over || node.filter || node.distinct || node.star ||
-      node.args.length < fewest || node.args.length > most) {
-    return undefined;
-  }
+      node.args.length < fewest || node.args.length > most) return undefined;
   const values = node.args.map(constant);
   if (values.includes(undefined)) return undefined;
-  switch (name) {
-    case 'IF':
-    case 'IFF':
-      return values[0] === true ? values[1] : values[2];
-    case 'COALESCE':
-      return values.find(v => v !== null) ?? null;
-    case 'NULLIF':
-      return values[0] === values[1] ? null : values[0];
-    default:
-      return computed(name, values);
-  }
+  if (name === 'IF' || name === 'IFF') return values[0] === true ? values[1] : values[2];
+  if (name === 'COALESCE') return values.find(v => v !== null) ?? null;
+  if (name === 'NULLIF') return values[0] !== null && values[1] !== null && equalConstant(values[0]!, values[1]!) ? null : values[0];
+  return computed(name, values);
 }
 
 // `v` as an SQL number literal: a whole number within INT64's range in full,
@@ -1008,15 +1138,21 @@ class Translator {
   // keeps the first n characters of the text.
   private cast(node: Cast): Out {
     const fn = node.try ? 'SAFE_CAST' : 'CAST';
-    const params = node.type.params;
+    const rawParams = node.type.params;
     const upper = upperAscii(node.type.name.name);
     if (this.target === 'SPANNER') {
       const what = `${node.try ? 'TRY_CAST' : 'CAST'} to ${this.written(node.type)}`;
       if (SPANNER_TYPE_REASONS[upper]) refuse(`${what}, ${SPANNER_TYPE_REASONS[upper]}`);
-      if ((upper === 'DECIMAL' || upper === 'NUMERIC') && params.length > 0) {
+      if ((upper === 'DECIMAL' || upper === 'NUMERIC') && rawParams.length > 0) {
         refuse(`${what}, since Spanner GoogleSQL's NUMERIC takes no precision or scale`);
       }
     }
+    // SQL:2003 Core default precisions (6.1 CR 3-4): TIME(0) and TIMESTAMP(6)
+    // match bare TIME and TIMESTAMP on BigQuery and Spanner.
+    const defaultTemporalPrecision = rawParams.length === 1 && /^\d+$/.test(rawParams[0]) &&
+        ((upper === 'TIME' && BigInt(rawParams[0]) === 0n) ||
+         (upper === 'TIMESTAMP' && BigInt(rawParams[0]) === 6n));
+    const params = defaultTemporalPrecision ? [] : rawParams;
     const named = CAST_TYPES[upper];
     const type = named === 'NUMERIC' && params.length ? decimal(params) : named;
     const sizes = type === 'STRING' ? 1 : type?.endsWith('NUMERIC') ? 2 : 0;
@@ -1150,11 +1286,18 @@ class Translator {
       node.over && !AGGREGATES.has(name) && !WINDOW_FUNCTIONS.has(name) && 'with OVER',
       !node.over && WINDOW_FUNCTIONS.has(name) && 'without OVER',
       node.over?.frame && FRAMELESS.has(name) && 'with a frame', node.over && UNWINDOWED.has(name) && 'with OVER',
+      this.target === 'BIGQUERY' && node.over && node.over.orderBy.length === 0 &&
+          BIGQUERY_ORDERED_WINDOWS.has(name) &&
+          'over a window without ORDER BY, since BigQuery requires ORDER BY there',
       ordered && PERCENTILES.has(name) && 'over a window with ORDER BY or a frame',
       ordered && node.distinct && 'with DISTINCT over a window with ORDER BY or a frame',
       node.over && node.distinct && UNDISTINCT.has(name) && 'with DISTINCT and OVER',
     ].find(c => c);
     if (clause) refuse(`${fn} ${clause}`);
+    if (this.target === 'BIGQUERY' && (name === 'LAG' || name === 'LEAD') &&
+        node.args.length === 3 && !isConstantExpr(node.args[2])) {
+      refuse(`${fn} with non-constant default ${this.written(node.args[2])}, since BigQuery takes only a constant there`);
+    }
     // HOUR, MINUTE and SECOND read the part they are named for; YEAR through
     // DAYOFYEAR read date parts that BigQuery rejects on TIME.
     this.refuseShortPartOfDate(fn, name, node.args);
@@ -1422,6 +1565,15 @@ class Translator {
     const text = n.kind === 'literal' && n.type === 'number' ? n.text : undefined;
     const digits = text !== undefined && /^\d+$/.test(text) ? text : undefined;
     const v = constant(node);
+    if (isDecimal(v)) {
+      const ok = cmpDec(v, {unscaled: BigInt(least), scale: 0}) >= 0 &&
+          (!whole || (v.scale === 0 && v.unscaled <= MAX_INT64));
+      if (!ok) {
+        refuse(`${what} ${this.written(node)}, since BigQuery takes only a literal ${whole ? 'INT64' : 'number'} of ${
+            least} or more there`);
+      }
+      return digits ?? (v.scale === 0 || text === undefined ? decimalSql(v) : text);
+    }
     if (typeof v !== 'number' || !Number.isFinite(v) || v < least ||
         whole && !(digits ? BigInt(digits) < 2n ** 63n : Number.isInteger(v) && Math.abs(v) < 2 ** 63)) {
       refuse(`${what} ${this.written(node)}, since BigQuery takes only a literal ${whole ? 'INT64' : 'number'} of ${
@@ -1484,9 +1636,18 @@ class Translator {
     const x = this.aggregated(node, this.out(within ? order![0].expr : node.args[0]).sql);
     const fraction = node.args.at(-1)!;
     const p = name === 'MEDIAN' ? '0.5' : this.literal(fraction, `${fn} with the fraction`, 0, false);
-    if (Number(p) > 1) refuse(`${fn} with the fraction ${this.written(fraction)}, since a fraction is at most 1`);
+    const pd = parseDecimal(p);
+    if (isDecimal(pd) ? cmpDec(pd, {unscaled: 1n, scale: 0}) > 0 : pd > 1) {
+      refuse(`${fn} with the fraction ${this.written(fraction)}, since a fraction is at most 1`);
+    }
     if (node.over) return `${name === 'PERCENTILE_DISC' ? name : 'PERCENTILE_CONT'}(${x}, ${p})`;
     if (name !== 'APPROX_PERCENTILE') this.reminders.add('PERCENTILE');
+    if (isDecimal(pd)) {
+      const places = Math.max(2, pd.scale);
+      if (places > 5) refuse(`${fn} with a fraction of more than 5 decimal places`);
+      const offset = pd.unscaled * (10n ** BigInt(places - pd.scale));
+      return `APPROX_QUANTILES(${x}, ${10 ** places})[OFFSET(${offset})]`;
+    }
     const [digits, exponent = '0'] = p.split(/e/i);
     const places = Math.max(2, (digits.split('.')[1] ?? '').length - Number(exponent));
     if (places > 5) refuse(`${fn} with a fraction of more than 5 decimal places`);

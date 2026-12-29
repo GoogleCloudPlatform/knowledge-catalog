@@ -12,7 +12,7 @@
 import * as yaml from 'yaml';
 import * as z from 'zod';
 
-import {blockDataProblem, described, keyText, problemText} from './block_data';
+import {blockDataProblem, described, keyText, numberSourceLosesPrecision, problemText} from './block_data';
 import {deploymentTargetKey} from './deployment_target';
 import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, CANONICAL_DATA_TYPES, canonicalDataType, CARDINALITIES, checkedJoinSides, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, coversKey, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, FIELD_DEFAULT_AGGREGATIONS, FIELD_DEFAULT_TIME_GRANULARITIES, FieldExtendedMetadata, Flavor, hasUsableKey, Metric, METRIC_DESIRED_DIRECTIONS, MetricExtendedMetadata, normalizeDataType, OSSIE_0_3_VERSION, OSSIE_SQL, ProfileSpec, Relationship, SemanticModel, SqlDialect, VIOLATION_EFFECTS,} from './ir';
 import {keyEntryIdentity, lowerAscii, NameKind, NameLookup, nameProblem, QuotedMatch, unquoteOssieIdentifier} from './names';
@@ -65,6 +65,9 @@ export interface LoadOptions {
   // wrote, unless it writes a GOOGLE block over that file. The load sets
   // SemanticModel.thirdPartyImport on each model.
   thirdPartyImport?: boolean;
+  // Active `--source-prefix` and `--out` flags from `kcmd import`, copied onto
+  // SemanticModel.importFlags for `--transpile` command hints.
+  importFlags?: SemanticModel['importFlags'];
   // Set to word the error for a version this kcmd does not read as "unknown
   // version '<v>'" in place of "version '<v>' is not supported by this kcmd".
   // kcmd import sets it for a file another product wrote, without `--input
@@ -2391,7 +2394,8 @@ export function fromDocument(
   if (blockError) throw new SemanticModelError(blockError);
 
   const warnings: string[] = [];
-  const models = [convertModel(result.data as ModelDoc, version, opts, warnings)];
+  const models = [convertModel(
+      result.data as ModelDoc, version, opts, warnings, document)];
   return {models, warnings: [...new Set(warnings)]};
 }
 
@@ -2435,7 +2439,8 @@ interface Subject {
   metricName?: string;
   model: Pick<
       SemanticModel,
-      'entities'|'version'|'messageFlavor'|'thirdPartyImport'|'profiles'>;
+      'entities'|'version'|'messageFlavor'|'thirdPartyImport'|'importFlags'|
+      'profiles'>;
   entityMetrics?: EntityMetricsIndex;
   document: string;
   outcomes?: TranspileOutcomes;
@@ -2629,12 +2634,14 @@ function metricWarning(
         'name'|'authoredEntity'|'sql'|'expression'|'dialects'|
         'importedExpression'|'importedDialect'>,
     model: Pick<
-        SemanticModel, 'version'|'messageFlavor'|'thirdPartyImport'|'profiles'>&
+        SemanticModel,
+        'version'|'messageFlavor'|'thirdPartyImport'|'importFlags'|'profiles'>&
     {entities: Entity[]},
     preferred: string, impliedDialect: string|null|undefined, document: string,
     outcomes?: TranspileOutcomes, owner?: Entity,
     adviceModel: Pick<
-        SemanticModel, 'version'|'messageFlavor'|'thirdPartyImport'|'profiles'>&
+        SemanticModel,
+        'version'|'messageFlavor'|'thirdPartyImport'|'importFlags'|'profiles'>&
     {entities: Entity[]} = model,
     adviceOwner: Entity|undefined = owner,
     dialects?: AdviceDialects,
@@ -3081,7 +3088,7 @@ function rejectInvalidName(
 
 function convertModel(
     m: ModelDoc, version: FormatVersion, opts: LoadOptions,
-    warnings: string[]): SemanticModel {
+    warnings: string[], documentAst?: yaml.Document): SemanticModel {
   const dialect = opts.dialect ?? DEFAULT_DIALECT;
   const messageFlavor =
       opts.messageFlavor !== version ? opts.messageFlavor : undefined;
@@ -3121,7 +3128,8 @@ function convertModel(
   const document = opts.document ?? m.name;
   warnings.push(...fieldWarnings(
       {name: m.name, version, messageFlavor, entities, relationships,
-       metrics: [], thirdPartyImport: opts.thirdPartyImport},
+       metrics: [], thirdPartyImport: opts.thirdPartyImport,
+       importFlags: opts.importFlags},
       dialect, !!opts.fieldTextChecked, document, opts.transpileOutcomes, opts));
   const impliedDialect = sourcesDialect({entities});
   const metricProfiles = [
@@ -3134,7 +3142,7 @@ function convertModel(
     const entityMetrics = ds.metrics.map(
         mt => convertMetric(
             mt, version, messageFlavor, entities, warnings, dialect,
-            impliedDialect, opts.thirdPartyImport, document,
+            impliedDialect, opts.thirdPartyImport, opts.importFlags, document,
             opts.transpileOutcomes, owner, metricProfiles, opts));
     rejectDuplicateNames(
         entityMetrics.map(mt => mt.name), 'metric name',
@@ -3145,7 +3153,7 @@ function convertModel(
   const metrics = (m.metrics ?? []).map(
       mt => convertMetric(
           mt, version, messageFlavor, entities, warnings, dialect,
-          impliedDialect, opts.thirdPartyImport, document,
+          impliedDialect, opts.thirdPartyImport, opts.importFlags, document,
           opts.transpileOutcomes, undefined, metricProfiles, opts,
           entityMetricsIndexForModel));
   rejectDuplicateNames(
@@ -3189,9 +3197,12 @@ function convertModel(
   }
   const actions = (m.actions ?? [])
                       .map(
-                          a => convertAction(
+                          (a, i) => convertAction(
                               a, concepts, entityNameSet, relationshipNameSet,
-                              warnings, version, inheritanceResolved));
+                              warnings, version, inheritanceResolved,
+                              documentAst ?
+                                  nodeAtPath(documentAst, ['actions', i]) :
+                                  undefined));
   rejectDuplicateNames(
       actions.map(a => a.name), 'action name', `model '${m.name}'`);
 
@@ -3237,6 +3248,7 @@ function convertModel(
       {name: m.name, version, entities, relationships, metrics};
   if (messageFlavor) model.messageFlavor = messageFlavor;
   if (opts.thirdPartyImport) model.thirdPartyImport = true;
+  if (opts.importFlags) model.importFlags = opts.importFlags;
   if (actions.length) model.actions = actions;
   if (constraints.length) model.constraints = constraints;
   if (deployments.length) model.deployments = deployments;
@@ -3516,6 +3528,7 @@ function convertMetric(
     messageFlavor: FormatVersion|undefined, entities: Entity[],
     warnings: string[], dialect: string,
     impliedDialect: string|null|undefined, thirdPartyImport: boolean|undefined,
+    importFlags: SemanticModel['importFlags'],
     document: string, outcomes?: TranspileOutcomes, owner?: Entity,
     profiles?: ProfileSpec[], adviceDialects?: AdviceDialects,
     entityMetrics?: EntityMetricsIndex): Metric {
@@ -3562,7 +3575,8 @@ function convertMetric(
         dialects,
         ...picked
       },
-      {entities, version, messageFlavor, thirdPartyImport, profiles}, dialect,
+      {entities, version, messageFlavor, thirdPartyImport, importFlags, profiles},
+      dialect,
       impliedDialect, document, outcomes, owner, undefined, undefined,
       adviceDialects, entityMetrics);
   if (ew) warnings.push(ew);
@@ -3633,13 +3647,15 @@ function convertAction(
     a: ActionDoc, concepts: Map<string, DeclaredConcept>,
     entityNames: Set<string>, relationshipNames: Set<string>,
     warnings: string[], version: FormatVersion,
-    inheritanceResolved = true): Action {
+    inheritanceResolved = true, actionNode?: unknown): Action {
+  const paramsNode = actionNode ? nodeAt(actionNode, 'parameters') : undefined;
   const parameters =
       (a.parameters ?? [])
           .map(
-              p => convertParameter(
+              (p, i) => convertParameter(
                   p, a.name, concepts, warnings, version,
-                  inheritanceResolved));
+                  inheritanceResolved,
+                  yaml.isSeq(paramsNode) ? paramsNode.items[i] : undefined));
   // Parameter names address the inputs at dispatch, so a collision is as
   // ambiguous as a duplicate field or metric name -- reject it the same way.
   rejectDuplicateNames(
@@ -3761,10 +3777,23 @@ function warnMixedAffectsPrecision(
 // unbound field has in full. So a derived parameter never makes its action
 // unavailable, and a logical-only model with no bindings at all publishes
 // exactly as it would with them.
+// Preserves the raw decimal or integer source text for a numeric parameter
+// default when IEEE 754 number parsing loses precision, such as 64-bit Integer
+// or high-precision Decimal defaults.
+function exactNumericDefault(value: unknown, node: unknown): unknown {
+  if (typeof value === 'number' && yaml.isScalar(node) &&
+      typeof node.source === 'string' &&
+      /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(node.source) &&
+      numberSourceLosesPrecision(node.source, value)) {
+    return node.source;
+  }
+  return value;
+}
+
 function convertParameter(
     p: ParameterDoc, actionName: string, concepts: Map<string, DeclaredConcept>,
     warnings: string[], version: FormatVersion,
-    inheritanceResolved = true): ActionParameter {
+    inheritanceResolved = true, paramNode?: unknown): ActionParameter {
   const where = `action '${actionName}'`;
   if (p.type !== undefined && p.datatype !== undefined) {
     throw new SemanticModelError(
@@ -3871,7 +3900,10 @@ function convertParameter(
   // Never inherited. A field says what a thing HAS; whether a CALL must supply
   // a value for it is the action's own business.
   if (p.required !== undefined) param.required = p.required;
-  if (p.default !== undefined) param.default = p.default;
+  if (p.default !== undefined) {
+    param.default = exactNumericDefault(
+        p.default, paramNode ? nodeAt(paramNode, 'default') : undefined);
+  }
 
   if (param.type === undefined) {
     if (!hasConcept) {

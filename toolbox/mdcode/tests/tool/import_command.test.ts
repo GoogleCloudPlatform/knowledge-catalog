@@ -15,6 +15,7 @@ import {ApiContext} from '../../src/libts/gcp/context';
 import {CatalogClient} from '../../src/libts/gcp/dataplex';
 import {SpannerClient} from '../../src/libts/gcp/spanner';
 import * as engine from '../../src/libts/semantic/import_model';
+import {loadModels} from '../../src/libts/semantic/loader';
 import {Sources} from '../../src/libts/source';
 import {ImportCommandOptions, importModel, profiles} from '../../src/tool/commands';
 
@@ -141,7 +142,7 @@ describe('kcmd import', () => {
       expect(await importModel('retail.yaml', {...options, out: 'out'})).toBe(0);
       expect(call.mock.calls).toEqual(
           [[model(), {
-            ...expected, profileFiles: [], fileName: 'retail.yaml',
+            ...expected, out: 'out', profileFiles: [], fileName: 'retail.yaml',
             listEntries: expect.any(Function), readDialects: expect.any(Function),
             overwritesInput: expect.any(Function),
             // An import with --transpile runs no second import for its advice.
@@ -220,7 +221,8 @@ describe('kcmd import', () => {
     // draw their warning from the load. Every warning that names a command
     // names the same one as push's check.
     const hint = (firstParty: unknown) => `add one with 'kcmd import <file>${
-        firstParty ? ' --input first-party' : ''} --flavor ossie --transpile'`;
+        firstParty ? ' --input first-party' : ''} --flavor ossie${
+        out ? ` --out ${out}` : ''} --transpile'`;
     expect(warnings).toContain(
         "Warning: field 'orders.order_id' in model 'retail' (retail) has no expression for " +
         "BIGQUERY or ANSI_SQL, and the model file binds dataset 'orders' to a BIGQUERY source; " +
@@ -277,7 +279,7 @@ describe('kcmd import', () => {
     expect(await importModel('raw.yaml', {flavor: 'ossie', out: 'raw.yaml'})).toBe(0);
     expect(warnings).toContainEqual(expect.stringMatching(/^Warning: \[retail\] source /));
     expect(warnings).toContainEqual(expect.stringContaining(
-        `'kcmd import <file> --input first-party --flavor ossie --transpile' after fixing this: ${says('raw')}`));
+        `'kcmd import <file> --input first-party --flavor ossie --out raw.yaml --transpile' after fixing this: ${says('raw')}`));
     expect(await importModel('raw.yaml', {flavor: 'ossie', input: 'first-party', transpile: true}))
         .toBe(1);
     expect(errors).toEqual([expect.stringContaining(`Error: ${says('raw')}`)]);
@@ -1132,5 +1134,74 @@ describe('kcmd import', () => {
     expect(warnings).toEqual(result.warnings.map(w => `Warning: ${w}`));
     expect(fs.readFileSync(path.join(dir, 'out', 'retail.yaml'), 'utf8'))
         .toContain('source: orders');
+  });
+
+  test('--transpile advice preserves --out and --source-prefix with shell quoting and agrees with transpileOutcome (b/601548414)', async () => {
+    workspace();
+    const bare = model('orders').replace('dialect: BIGQUERY', 'dialect: SNOWFLAKE');
+    write('retail.yaml', bare);
+    const spacedOut = 'my out/a$b.yaml';
+    expect(await importModel('retail.yaml', {
+      flavor: 'google', sourcePrefix: PREFIX, out: spacedOut,
+    })).toBe(0);
+    const expectedCmd =
+        `kcmd import <file> --flavor google --source-prefix ${PREFIX} --out "my out/a\\$b.yaml" --transpile`;
+    expect(warnings.some(w => w.includes(`add one with '${expectedCmd}'.`))).toBe(true);
+    expect(filesIn(GROUP)).toEqual([]);
+
+    // Following the advised flags produces transpiled output at spacedOut with completed source.
+    warnings = [];
+    expect(await importModel('retail.yaml', {
+      flavor: 'google', sourcePrefix: PREFIX, out: spacedOut, transpile: true,
+    })).toBe(0);
+    const written = fs.readFileSync(path.join(dir, spacedOut), 'utf8');
+    expect(written).toContain(`${PREFIX}/tables/orders`);
+    expect(written).toContain('dialect: BIGQUERY');
+    expect(filesIn(GROUP)).toEqual([]);
+  });
+
+  test('in-place vanilla-to-Google CLI import advises --input first-party alongside --source-prefix (b/601548925)', async () => {
+    write('retail.yaml', model('orders'));
+    expect(await importModel('retail.yaml', {flavor: 'google', out: 'retail.yaml'})).toBe(0);
+    expect(warnings.some(w => w.includes(
+        "or until 'kcmd import' runs again with '--input first-party' and '--source-prefix'."))).toBe(true);
+    warnings = [];
+    expect(await importModel('retail.yaml', {
+      input: 'first-party', flavor: 'google', sourcePrefix: PREFIX, out: 'retail.yaml',
+    })).toBe(0);
+    expect(errors).toEqual([]);
+    expect(fs.readFileSync(path.join(dir, 'retail.yaml'), 'utf8'))
+        .toContain(`${PREFIX}/tables/orders`);
+  });
+
+  test('first-party JSON CLI import writes exact 64-bit Integer and Decimal action defaults (b/601548813)', async () => {
+    const json = JSON.stringify({
+      version: '0.3.0.dev0/google',
+      name: 'shop',
+      entities: [{
+        name: 'orders',
+        source: `${PREFIX}/tables/orders`,
+        primary_key: ['order_id'],
+        fields: [{name: 'order_id', expression: {nonportable_dialects: [{dialect: 'BIGQUERY', expression: 'order_id'}]}}],
+      }],
+      actions: [{
+        name: 'refund',
+        parameters: [
+          {name: 'big_id', type: 'Integer', default: 1},
+          {name: 'amount', type: 'Decimal', default: 2},
+        ],
+      }],
+    }).replace('"default":1', '"default":9007199254740993')
+        .replace('"default":2', '"default":123456789.123456789');
+    write('shop.json', json);
+    expect(await importModel('shop.json', {input: 'first-party', flavor: 'google', out: 'out'})).toBe(0);
+    expect(errors).toEqual([]);
+    const outYaml = fs.readFileSync(path.join(dir, 'out', 'shop.yaml'), 'utf8');
+    expect(outYaml).toContain('default: 9007199254740993');
+    expect(outYaml).toContain('default: 123456789.123456789');
+    const loaded = loadModels(outYaml).models[0];
+    expect(loaded.actions![0].parameters.map(p => p.default)).toEqual([
+      '9007199254740993', '123456789.123456789',
+    ]);
   });
 });

@@ -901,6 +901,107 @@ describe('BigQuery --transpile TIME refusals', () => {
   });
 });
 
+describe('ai_context custom keys, exact JSON defaults, and bare-source hints', () => {
+  test('round-trips ai_context custom keys named toString/valueOf and keys containing newlines (b/601548532, b/601549340)', async () => {
+    const vanilla = toYaml(doc('ossie', {
+      ai_context: {toString: 'hello', valueOf: 'world', 'line1\nline2': 'note'},
+      datasets: [ent('orders', {ai_context: {toString: 'ds_val'}})],
+    }));
+    const toGoogle = await importSemanticModelYaml(vanilla, {flavor: 'google', strict: false});
+    expect([toGoogle.ok, toGoogle.errors]).toEqual([true, []]);
+    const loadedG = loadModels(toGoogle.files[0].content).models[0];
+    expect(loadedG.aiContext?.instructions).toBeUndefined();
+    expect(loadedG.aiContext?.additionalProperties).toEqual(
+        {toString: 'hello', valueOf: 'world', 'line1\nline2': 'note'});
+    expect(loadedG.entities[0].aiContext?.additionalProperties).toEqual({toString: 'ds_val'});
+
+    const toVanilla = await importSemanticModelYaml(
+        toGoogle.files[0].content, {flavor: 'ossie', strict: true});
+    expect([toVanilla.ok, toVanilla.errors]).toEqual([true, []]);
+    const loadedV = loadModels(toVanilla.files[0].content).models[0];
+    expect(loadedV.aiContext?.instructions).toBeUndefined();
+    expect(loadedV.aiContext?.additionalProperties).toEqual(
+        {toString: 'hello', valueOf: 'world', 'line1\nline2': 'note'});
+
+    const backGoogle = await importSemanticModelYaml(
+        toVanilla.files[0].content, {flavor: 'google', strict: true});
+    expect([backGoogle.ok, backGoogle.errors]).toEqual([true, []]);
+    expect(loadModels(backGoogle.files[0].content).models[0].aiContext?.additionalProperties)
+        .toEqual({toString: 'hello', valueOf: 'world', 'line1\nline2': 'note'});
+  });
+
+  test('first-party JSON import and loadModels preserve exact 64-bit Integer and Decimal action defaults while still refusing inexact extension data (b/601548813)', async () => {
+    const json = JSON.stringify({
+      version: '0.3.0.dev0/google',
+      name: 'shop',
+      entities: [{
+        name: 'orders',
+        source: BQ('orders'),
+        primary_key: ['id'],
+        fields: [{name: 'id', expression: bq('id')}],
+      }],
+      actions: [{
+        name: 'refund',
+        parameters: [
+          {name: 'big_id', type: 'Integer', description: '64-bit ID', default: 1},
+          {name: 'amount', type: 'Decimal', description: 'Exact amount', default: 2},
+          {name: 'normal', type: 'Integer', description: 'Small count', default: 42},
+        ],
+      }],
+    }).replace('"default":1', '"default":9007199254740993')
+        .replace('"default":2', '"default":123456789.123456789');
+
+    const res = await importSemanticModelYaml(json, {flavor: 'google', strict: true, fileName: 'shop.json'});
+    expect([res.ok, res.errors]).toEqual([true, []]);
+    const outYaml = res.files[0].content;
+    expect(outYaml).toContain('default: 9007199254740993');
+    expect(outYaml).toContain('default: 123456789.123456789');
+
+    for (const src of [outYaml, json]) {
+      const m = loadModels(src).models[0];
+      expect(m.actions![0].parameters.map(p => p.default)).toEqual([
+        '9007199254740993',
+        '123456789.123456789',
+        42,
+      ]);
+      expect(validatePushRequirements([{document: 'shop', model: m}])).toEqual([]);
+    }
+
+    // Extension data precision refusal stays intact.
+    const badExt = json.replace(
+        '"actions":',
+        '"nonportable_extensions":[{"vendor_name":"DBT","data":{"v":9007199254740993}}],"actions":');
+    const refused = await importSemanticModelYaml(badExt, {flavor: 'google', strict: true});
+    expect(refused.ok).toBe(false);
+    expect(refused.errors[0]).toContain('9007199254740993');
+  });
+
+  test.each<[string, Parameters<typeof importSemanticModelYaml>[1], boolean, string]>([
+    ['in-place vanilla-to-google includes --input first-party',
+     {flavor: 'google', overwritesInput: async () => true}, true,
+     "until 'kcmd import' runs again with '--input first-party' and '--source-prefix'."],
+    ['in-place vanilla-to-google with mismatched prefix includes --input first-party',
+     {flavor: 'google', sourcePrefix: 'bigquery.googleapis.com/projects/p/datasets/other', overwritesInput: async () => true},
+     true,
+     "until 'kcmd import' runs again with '--input first-party' and a different '--source-prefix'."],
+    ['non-in-place vanilla-to-google omits --input first-party',
+     {flavor: 'google', overwritesInput: async () => false}, true,
+     "until 'kcmd import' runs again with '--source-prefix'."],
+    ['strict mode bare source error includes --input first-party',
+     {flavor: 'google', strict: true}, false,
+     "until 'kcmd import' runs again with '--input first-party' and '--source-prefix'."],
+  ])('bare-source hint: %s (b/601548925)', async (_, opts, ok, expected) => {
+    const src = opts?.sourcePrefix ? 'raw.orders' : 'orders';
+    const input = toYaml(doc('ossie', {
+      datasets: [ent('orders', {source: src, fields: [fld('order_id', {sql: 'o_id'})]})],
+    }));
+    const res = await importSemanticModelYaml(input, opts);
+    expect(res.ok).toBe(ok);
+    const msgs = ok ? res.warnings : res.errors;
+    expect(msgs.some(m => m.includes(expected))).toBe(true);
+  });
+});
+
 describe('0.3.0 CLI smoke tests', () => {
   let dir = '';
   let cwd = '';

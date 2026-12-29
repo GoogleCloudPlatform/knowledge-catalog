@@ -1141,6 +1141,71 @@ describe('exact literals, LIKE, SUBSTRING, casts, reminders, and DATEDIFF', () =
     ["DATEDIFF(month, CAST(a AS VARCHAR), REGEXP_EXTRACT(b, '(x)'))",
      "DATE_DIFF(CAST(REGEXP_EXTRACT(b, '(x)') AS DATE), CAST(CAST(a AS STRING) AS DATE), MONTH)",
      'BIGQUERY_DATEDIFF', 'CAST_BOOL_TO_STRING', 'CAST_DECIMAL_TO_STRING', 'REGEXP_EXTRACT'],
+
+    // LAG/LEAD 3rd default argument must be constant on BigQuery (b/601549182).
+    ['LAG(x, 1, y) OVER (ORDER BY x)',
+     'kcmd does not translate LAG with non-constant default y, since BigQuery takes only a constant there'],
+    ['LEAD(x, 1, y + 1) OVER (ORDER BY x)',
+     'kcmd does not translate LEAD with non-constant default y + 1, since BigQuery takes only a constant there'],
+    ['LAG(x, 1, COALESCE(y, 0)) OVER (ORDER BY x)',
+     'kcmd does not translate LAG with non-constant default COALESCE(y, 0), since BigQuery takes only a constant there'],
+    ['LAG(x, 1, CAST(y AS INTEGER)) OVER (ORDER BY x)',
+     'kcmd does not translate LAG with non-constant default CAST(y AS INTEGER), since BigQuery takes only a constant there'],
+    ['LAG(x, 1, CASE WHEN y > 0 THEN 1 ELSE 0 END) OVER (ORDER BY x)',
+     'kcmd does not translate LAG with non-constant default CASE WHEN y > 0 THEN 1 ELSE 0 END, since BigQuery takes only a constant there'],
+    ['LAG(x, 1, CURRENT_DATE) OVER (ORDER BY x)',
+     'kcmd does not translate LAG with non-constant default CURRENT_DATE, since BigQuery takes only a constant there'],
+    ['LEAD(x, 1, CURRENT_TIMESTAMP()) OVER (ORDER BY x)',
+     'kcmd does not translate LEAD with non-constant default CURRENT_TIMESTAMP(), since BigQuery takes only a constant there'],
+    ['LAG(x, 1, DATEADD(day, y, DATE \'2024-01-01\')) OVER (ORDER BY x)',
+     'kcmd does not translate LAG with non-constant default DATEADD(day, y, DATE \'2024-01-01\'), since BigQuery takes only a constant there'],
+    ['LAG(x, 1, NULL) OVER (ORDER BY x)', 'LAG(x, 1, NULL) OVER (ORDER BY x NULLS LAST)'],
+    ['LEAD(x, 1, -1 + 2) OVER (ORDER BY x)', 'LEAD(x, 1, -1 + 2) OVER (ORDER BY x NULLS LAST)'],
+    ['LAG(x, 1, CAST(0 AS DECIMAL(5, 2))) OVER (ORDER BY x)',
+     'LAG(x, 1, CAST(0 AS NUMERIC(5, 2))) OVER (ORDER BY x NULLS LAST)'],
+    ['LAG(x, 1, CASE WHEN 1 = 1 THEN 0 ELSE 1 END) OVER (ORDER BY x)',
+     'LAG(x, 1, CASE WHEN 1 = 1 THEN 0 ELSE 1 END) OVER (ORDER BY x NULLS LAST)'],
+    ['LAG(x, 1, DATEADD(day, 1, DATE \'2024-01-01\')) OVER (ORDER BY x)',
+     'LAG(x, 1, DATE_ADD(DATE \'2024-01-01\', INTERVAL 1 DAY)) OVER (ORDER BY x NULLS LAST)'],
+
+    // Window functions requiring ORDER BY on BigQuery (b/601549262).
+    ['FIRST_VALUE(x) OVER ()',
+     'kcmd does not translate FIRST_VALUE over a window without ORDER BY, since BigQuery requires ORDER BY there'],
+    ['LAST_VALUE(x) OVER (PARTITION BY region)',
+     'kcmd does not translate LAST_VALUE over a window without ORDER BY, since BigQuery requires ORDER BY there'],
+    ['NTH_VALUE(x, 2) OVER ()',
+     'kcmd does not translate NTH_VALUE over a window without ORDER BY, since BigQuery requires ORDER BY there'],
+    ['FIRST_VALUE(x) OVER (ROWS UNBOUNDED PRECEDING)',
+     'kcmd does not translate FIRST_VALUE over a window without ORDER BY, since BigQuery requires ORDER BY there'],
+    ['ROW_NUMBER() OVER ()', 'ROW_NUMBER() OVER ()'],
+    ['ROW_NUMBER() OVER (PARTITION BY region)', 'ROW_NUMBER() OVER (PARTITION BY region)'],
+
+    // Exact BigInt decimal folding for percentiles and constants (b/601548116).
+    ['PERCENTILE_CONT(ROUND(CAST(0.145 AS DECIMAL(5, 3)), 2)) WITHIN GROUP (ORDER BY x) OVER ()',
+     'PERCENTILE_CONT(x, 0.15) OVER ()'],
+    ['PERCENTILE_CONT(ROUND(CAST(0.145 AS DECIMAL(5, 3)), 2)) WITHIN GROUP (ORDER BY x)',
+     'APPROX_QUANTILES(x, 100)[OFFSET(15)]', 'PERCENTILE'],
+    ['PERCENTILE_CONT(TRUNC(CAST(0.290 AS DECIMAL(5, 3)), 2)) WITHIN GROUP (ORDER BY x) OVER ()',
+     'PERCENTILE_CONT(x, 0.29) OVER ()'],
+    ['PERCENTILE_CONT(TRUNC(CAST(0.290 AS DECIMAL(5, 3)), 2)) WITHIN GROUP (ORDER BY x)',
+     'APPROX_QUANTILES(x, 100)[OFFSET(29)]', 'PERCENTILE'],
+    ['PERCENTILE_CONT(1 + ROUND(-0.145, 2)) WITHIN GROUP (ORDER BY x) OVER ()',
+     'PERCENTILE_CONT(x, 0.85) OVER ()'],
+    ['PERCENTILE_CONT(ABS(ROUND(-0.145, 2))) WITHIN GROUP (ORDER BY x) OVER ()',
+     'PERCENTILE_CONT(x, 0.15) OVER ()'],
+    ['PERCENTILE_CONT(ROUND(29 / 200, 2)) WITHIN GROUP (ORDER BY x) OVER ()',
+     'PERCENTILE_CONT(x, 0.15) OVER ()'],
+    ['PERCENTILE_CONT(ROUND(0.145, 1000)) WITHIN GROUP (ORDER BY x) OVER ()',
+     'PERCENTILE_CONT(x, 0.145) OVER ()'],
+    ['PERCENTILE_CONT(ROUND(125, -1) / 1000) WITHIN GROUP (ORDER BY x) OVER () + PERCENTILE_DISC(TRUNC(129, -1) / 1000) WITHIN GROUP (ORDER BY x) OVER ()',
+     'PERCENTILE_CONT(x, 0.13) OVER () + PERCENTILE_DISC(x, 0.12) OVER ()'],
+
+    // SQL:2003 Core default precisions TIME(0) and TIMESTAMP(6) (b/601548664).
+    ['CAST(s AS TIME(0))', 'CAST(s AS TIME)'],
+    ['TRY_CAST(s AS TIME(0))', 'SAFE_CAST(s AS TIME)'],
+    ['CAST(s AS TIMESTAMP(6))', 'CAST(s AS TIMESTAMP)', 'TIMESTAMP_UTC'],
+    ['TRY_CAST(s AS TIMESTAMP(6))', 'SAFE_CAST(s AS TIMESTAMP)', 'TIMESTAMP_UTC'],
+    ['CAST(s AS TIMESTAMP(0))', 'kcmd does not translate CAST to TIMESTAMP(0)'],
   ];
 
   test.each(bqOnly)('BQ only: %s', (text, expected, ...rems) => {
@@ -1178,12 +1243,46 @@ describe('exact literals, LIKE, SUBSTRING, casts, reminders, and DATEDIFF', () =
      'CAST_BOOL_TO_STRING', 'CAST_DECIMAL_TO_STRING', 'SPANNER_CAST_STRING', 'VARCHAR', 'REGEXP_EXTRACT'],
     ['TRY_CAST(1 AS DECIMAL(4, 0)) LIKE TRY_CAST(2 AS DECIMAL(4, 1))',
      "kcmd does not translate TRY_CAST to DECIMAL(4, 0), since Spanner GoogleSQL's NUMERIC takes no precision or scale"],
+    ["CAST('2024-01-01 00:00:00' AS TIMESTAMP(6))",
+     "TIMESTAMP('2024-01-01 00:00:00', 'UTC')", 'SPANNER_TIMESTAMP_UTC'],
+    ["TRY_CAST(DATE '2024-01-01' AS TIMESTAMP(6))",
+     "SAFE.TIMESTAMP(DATE '2024-01-01', 'UTC')", 'SPANNER_TIMESTAMP_UTC'],
+    ['CAST(s AS TIMESTAMP(6))', 'CAST(s AS TIMESTAMP)', 'SPANNER_TIMESTAMP_UTC', 'SPANNER_CAST_TIMESTAMP'],
+    ['CAST(s AS TIME(0))', 'kcmd does not translate CAST to TIME(0), since Spanner GoogleSQL has no TIME type'],
+    ['CAST(s AS TIMESTAMP(0))', 'kcmd does not translate CAST to TIMESTAMP(0)'],
   ];
 
   test.each(spOnly)('Spanner only: %s', (text, expected, ...rems) => {
     expect('error' in validateOssieSql(text)).toBe(false);
     expect(ossieToSpanner(text)).toEqual(expected.startsWith('kcmd does not translate') ?
         {error: expected} : {sql: expected, reminders: rems.map(spReminder)});
+  });
+
+  // Direct translator boundary checks for inputs validateOssieSql itself refuses,
+  // such as non-core CAST precisions, unordered ranking/offset windows, and fractions above 1.
+  test.each<[string, string]>([
+    ['PERCENT_RANK() OVER ()',
+     'kcmd does not translate PERCENT_RANK over a window without ORDER BY, since BigQuery requires ORDER BY there'],
+    ['CUME_DIST() OVER (PARTITION BY region)',
+     'kcmd does not translate CUME_DIST over a window without ORDER BY, since BigQuery requires ORDER BY there'],
+    ['LAG(x) OVER ()',
+     'kcmd does not translate LAG over a window without ORDER BY, since BigQuery requires ORDER BY there'],
+    ['LEAD(x) OVER ()',
+     'kcmd does not translate LEAD over a window without ORDER BY, since BigQuery requires ORDER BY there'],
+    ['RANK() OVER ()',
+     'kcmd does not translate RANK over a window without ORDER BY, since BigQuery requires ORDER BY there'],
+    ['DENSE_RANK() OVER ()',
+     'kcmd does not translate DENSE_RANK over a window without ORDER BY, since BigQuery requires ORDER BY there'],
+    ['NTILE(4) OVER ()',
+     'kcmd does not translate NTILE over a window without ORDER BY, since BigQuery requires ORDER BY there'],
+    ['LAG(x, 1, SUM(1)) OVER (ORDER BY x)',
+     'kcmd does not translate LAG with non-constant default SUM(1), since BigQuery takes only a constant there'],
+    ['APPROX_PERCENTILE(x, 1.00000000000000001)',
+     'kcmd does not translate APPROX_PERCENTILE with the fraction 1.00000000000000001, since a fraction is at most 1'],
+    ['CAST(s AS TIME(3))', 'kcmd does not translate CAST to TIME(3)'],
+    ['CAST(s AS TIMESTAMP(3))', 'kcmd does not translate CAST to TIMESTAMP(3)'],
+  ])('BQ direct refusal: %s', (text, expected) => {
+    expect(ossieToBigQuery(text)).toEqual({error: expected});
   });
 
   test('refuses SUBSTRING expansion past 4096 UTF-16 code units in start and len', () => {

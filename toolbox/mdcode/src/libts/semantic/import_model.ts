@@ -69,6 +69,11 @@ export interface ImportSemanticModelOptions {
    */
   profileFiles?: SerializedFile[];
   /**
+   * The `--out` path passed to `kcmd import`, preserved in `--transpile`
+   * advice commands so re-running the advised command writes to the same path.
+   */
+  out?: string;
+  /**
    * The input file's name. The warning that a JSON input was written as YAML
    * names it, or `<model>.yaml` when it is unset. When set, in strict mode
    * each message about the model's bindings names the input file or profile
@@ -212,6 +217,12 @@ interface ImportDocument {
   modified: boolean;
   /** Collected non-fatal warnings. */
   warnings: string[];
+  /**
+   * Bare-source warnings emitted during repair, so validateOutputDocument can
+   * add `--input first-party` when an in-place import overwrites the input
+   * with a first-party file.
+   */
+  bareSourceWarnings?: Array<{oldMsg: string; ctx: string; source: string}>;
   /** Collected validation or strict-mode errors. */
   errors: string[];
   /** Appends `msg` to `errors` in strict mode or `warnings` otherwise. */
@@ -263,7 +274,8 @@ function prefixKinds(prefix?: ParsedSourcePrefix):
 // or another --source-prefix run when a prefix of that kind, or of any kind
 // when none ran, completes the name, or else why the table cannot be named.
 function sourceWarning(
-    ctx: string, source: string, prefix?: ParsedSourcePrefix): string {
+    ctx: string, source: string, prefix?: ParsedSourcePrefix,
+    firstParty = false): string {
   const problem = oldSourceForm(source) ?? systemEntrySourceProblem(source);
   if (problem !== undefined) {
     return `${ctx}: source '${source}' is ${problem}. 'kcmd push' rejects ` +
@@ -294,14 +306,15 @@ function sourceWarning(
              why: dottedPartProblem(prefixSegments(source, k.form), k.form),
            }))
           .find(d => d.why);
+  const rerunFlags = `${firstParty ? "'--input first-party' and " : ''}${
+      prefix ? 'a different ' : ''}'--source-prefix'`;
   return `${ctx}: source '${source}' is not a valid GCP resource name` +
       (cannot ? `, and ${cannot}. ` :
            dotted ? `; ${dotted.why}. Write the table's GCP resource name ` +
                    `instead, such as '${dotted.form}'. ` :
                     '; ') +
       `'kcmd push' rejects the file until it is repointed` +
-      (rerun ? `, or until 'kcmd import' runs again with ${
-                   prefix ? 'a different ' : ''}'--source-prefix'.` :
+      (rerun ? `, or until 'kcmd import' runs again with ${rerunFlags}.` :
                '.') +
       (isGoogleCloudForm(source) ? '' : ` ${THIRD_PARTY_SOURCE}`);
 }
@@ -1631,9 +1644,16 @@ function repairDataset(ds: Record<string, any>, doc: ImportDocument): void {
             `import cannot complete it; add the ${lacks} to the source or to ` +
             `'--source-prefix'.`;
       }
-      doc.warnOrError(
-          why ? `${dsLabel}: source '${trimmed}' ${why}` :
-                sourceWarning(dsLabel, trimmed, doc.sourcePrefix));
+      if (why) {
+        doc.warnOrError(`${dsLabel}: source '${trimmed}' ${why}`);
+      } else {
+        const msg = sourceWarning(dsLabel, trimmed, doc.sourcePrefix, doc.strict);
+        if (!doc.strict) {
+          (doc.bareSourceWarnings ??= []).push(
+              {oldMsg: msg, ctx: dsLabel, source: trimmed});
+        }
+        doc.warnOrError(msg);
+      }
     }
   }
   // A table source import wrote as a bare name and did not complete is
@@ -2768,6 +2788,14 @@ async function validateOutputDocument(
   // non-strict mode, deduplicating warnings already recorded. Step 2 gives
   // push's error for a field its table cannot run, so the load warns about
   // it only on a table of the preferred dialect or one no lookup has read.
+  const importPrefix = doc.sourcePrefix?.base ?? doc.entryGroup?.base;
+  const importOut = opts.out ? opts.out : undefined;
+  const importFlags = importPrefix !== undefined || importOut !== undefined ?
+      {
+        ...(importPrefix !== undefined ? {sourcePrefix: importPrefix} : {}),
+        ...(importOut !== undefined ? {out: importOut} : {}),
+      } :
+      undefined;
   const baseLoad = {
     bindingOptional: true,
     warnUnacceptedSource: !doc.strict,
@@ -2776,6 +2804,7 @@ async function validateOutputDocument(
     sourceDialects: load.sourceDialects,
     document,
     messageFlavor: messageFlavor(doc),
+    importFlags,
   };
   // Whether the model file loads and names only deployment targets in an
   // accepted form. The import stops below on either, and writes nothing.
@@ -2801,6 +2830,15 @@ async function validateOutputDocument(
       !((documentHasGoogleBlock(doc.root) ||
          flavorOf(doc.targetVersion) === 'google') &&
         await overwrites());
+  if (!doc.strict && !thirdPartyImport && doc.bareSourceWarnings?.length) {
+    for (const entry of doc.bareSourceWarnings) {
+      const idx = doc.warnings.indexOf(entry.oldMsg);
+      if (idx >= 0) {
+        doc.warnings[idx] = sourceWarning(
+            entry.ctx, entry.source, doc.sourcePrefix, true);
+      }
+    }
+  }
   try {
     const validProfileFiles = doc.profileFileError ? [] : profileFiles;
     const parsedProfiles = readProfileSpecs(validProfileFiles.map(
@@ -2906,8 +2944,8 @@ async function validateOutputDocument(
       for (const {error} of namedProfileErrors(
                [model], new Map([[model.name, loaded.models[0]]]),
                () => profiles, declaredBy, doc.warnings,
-               {...load, transpileOutcomes, siblingProfiles,
-                messageFlavor: baseLoad.messageFlavor},
+               {...load, thirdPartyImport, importFlags, transpileOutcomes,
+                siblingProfiles, messageFlavor: baseLoad.messageFlavor},
                // validateInlineDialects does not run here, so no profile
                // leaves a field to its report.
                deployedByDoc, undefined, missingTextRecord())) {
@@ -2933,6 +2971,7 @@ async function validateOutputDocument(
           load: {
             ...load,
             thirdPartyImport,
+            importFlags,
             transpileOutcomes,
             siblingProfiles,
             messageFlavor: baseLoad.messageFlavor,

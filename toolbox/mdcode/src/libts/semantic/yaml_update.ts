@@ -5,8 +5,26 @@
 
 import * as yaml from 'yaml';
 
+import {numberSourceLosesPrecision} from './block_data';
 import {isGoogleVendor, isRecord} from './loader';
 import {YAML_OPTIONS} from './yaml_options';
+
+// Wraps a precision-losing numeric scalar's raw source while parseForUpdate
+// rewrites a JSON or flow-mapping document into block YAML.
+class RawNumber {
+  constructor(readonly source: string) {}
+}
+const RAW_NUMBER_TAG = {
+  identify: (v: unknown) => v instanceof RawNumber,
+  default: true,
+  tag: '!raw-number',
+  resolve: (s: string) => s,
+  stringify: (item: yaml.Scalar) => (item.value as RawNumber).source,
+};
+
+// Plain JSON/YAML 1.2 decimal number text (excluding leading-zero octals).
+const DECIMAL_NUMBER_SOURCE =
+    /^[-+]?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/;
 
 /**
  * Parses `text` for `updateText`. A JSON file, which is one flow mapping, is
@@ -25,6 +43,8 @@ export function parseForUpdate(text: string):
   // collection's first item is dropped, since it would print as a line of
   // spaces or a `- ` alone on its line. A string a YAML 1.1 reader takes for
   // another type, such as `yes`, is quoted, as in every changed part.
+  // Numbers that IEEE 754 rounds keep their exact raw source text.
+  let hasRawNumber = false;
   yaml.visit(document, {
     Collection: (_, n) => {
       n.flow = n.items.length === 0;
@@ -32,9 +52,23 @@ export function parseForUpdate(text: string):
       const owner = yaml.isPair(first) ? first.key : first;
       if (yaml.isNode(owner)) owner.spaceBefore = false;
     },
-    Scalar: (_, n) => void delete n.type,
+    Scalar: (_, n) => {
+      delete n.type;
+      const src = n.source ??
+          (n.srcToken as {source?: string}|undefined)?.source;
+      if (typeof n.value === 'number' && typeof src === 'string' && !n.tag &&
+          DECIMAL_NUMBER_SOURCE.test(src) &&
+          numberSourceLosesPrecision(src, n.value)) {
+        n.value = new RawNumber(src);
+        hasRawNumber = true;
+      }
+    },
   });
-  document.setSchema('1.2', {...YAML_OPTIONS, compat: 'yaml-1.1'});
+  document.setSchema('1.2', {
+    ...YAML_OPTIONS,
+    compat: 'yaml-1.1',
+    ...(hasRawNumber ? {customTags: [RAW_NUMBER_TAG]} : {}),
+  });
   const yamlText = document.toString({lineWidth: 0});
   return {document: parse(yamlText), text: yamlText};
 }
@@ -53,7 +87,8 @@ export function linkNodes(
     links.set(value, node);
     for (const pair of node.items) {
       if (yaml.isScalar(pair.key)) {
-        linkNodes(value[keyOf(pair)], pair.value, links);
+        const k = keyOf(pair);
+        if (Object.hasOwn(value, k)) linkNodes(value[k], pair.value, links);
       }
     }
   }
@@ -387,7 +422,10 @@ function keep(
       setScalar(u, pair.key, pair.key.value, {col: 0, prefix: ':', flow: true});
     }
     const n = pair ? pair.value : item;
-    const v = pair ? (value as Record<string, unknown>)[keyOf(pair)] :
+    const k = pair ? keyOf(pair) : '';
+    const v = pair ? (Object.hasOwn(value as object, k) ?
+                          (value as Record<string, unknown>)[k] :
+                          undefined) :
                      (value as unknown[])[i];
     if (yaml.isAlias(n)) {
       u.aliases.push([n, v, inPlace(n)]);
@@ -527,7 +565,8 @@ function patchItems(
       // them as they are.
       if (yaml.isScalar(key) && typeof key.value === 'string' &&
           key.source !== key.value) {
-        setScalar(u, key, key.value, {...slotOf(at[i]), props: undefined});
+        setScalar(
+            u, key, key.value, {...slotOf(at[i]), flow: true, props: undefined});
       }
       if (yaml.isAlias(key)) keepKey(u, key, String(k));
       patch(u, v, item.value, slotOf(at[i]));
@@ -535,7 +574,7 @@ function patchItems(
       patch(u, v, item, slotOf(at[i]));
     } else {
       const before = follows[i];
-      const key = yaml.isMap(node) ? `${scalarText(u, k, 0, flow)}:` : '-';
+      const key = yaml.isMap(node) ? `${keyText(u, k)}:` : '-';
       const text = !flow ? block(u, key, v, col, String(k)) :
           yaml.isMap(node) ? [`${key} ${flowValue(u, String(k), v)}`] :
                              [scalarText(u, v, 0, true)];
@@ -880,8 +919,7 @@ function block(
 function items(u: Update, value: object, col: number): string[] {
   release(u, value);
   return entriesOf(value).flatMap(([k, v]) => {
-    const prefix =
-        Array.isArray(value) ? '-' : `${scalarText(u, k, 0, false)}:`;
+    const prefix = Array.isArray(value) ? '-' : `${keyText(u, k)}:`;
     return block(u, prefix, v, col, String(k));
   });
 }
@@ -914,18 +952,24 @@ function movedText(
     u: Update, key: string|undefined, value: unknown,
     col?: number): string[]|undefined {
   if (u.fresh) return undefined;
-  const node = isObject(value) ? u.links.get(value) : undefined;
+  const obj = isObject(value);
+  const node = obj ? u.links.get(value) : undefined;
+  if (obj && !node) return undefined;
+  const sk = !obj && key !== undefined ? scalarKey(key, value) : undefined;
   const candidates = node ? u.byValue.get(node) : [
     ...(u.byValue.get(u.replacing) ?? []),
-    ...(key !== undefined ? u.byScalar.get(scalarKey(key, value)) ?? [] : []),
+    ...(sk !== undefined ? u.byScalar.get(sk) ?? [] : []),
   ];
-  const found = candidates?.find(([p, parent]) => !u.used.has(p) &&
-      (node ? p.value === node && u.held.get(node) === value :
-              yaml.isScalar(p.value) && p.value.value === value &&
-              (p.value === u.replacing ||
-               key !== undefined && keyOf(p) === key &&
-               (u.held.get(parent) as Record<string, unknown>|undefined)?.[key] !==
-                   value)));
+  const found = candidates?.find(([p, parent]) => {
+    if (u.used.has(p)) return false;
+    if (node) return p.value === node && u.held.get(node) === value;
+    if (!yaml.isScalar(p.value) || p.value.value !== value) return false;
+    if (p.value === u.replacing) return true;
+    if (key === undefined || keyOf(p) !== key) return false;
+    const heldParent = u.held.get(parent) as Record<string, unknown>|undefined;
+    return !(heldParent !== undefined && Object.hasOwn(heldParent, key) &&
+             heldParent[key] === value);
+  });
   const p = found?.[0];
   const v = p?.value as yaml.Node|undefined;
   if (!p || !v?.range || !yaml.isNode(p.key) || keeps(u, v)) return undefined;
@@ -1058,6 +1102,26 @@ function indentOf(line: string): number {
 }
 
 /**
+ * Formats a YAML mapping key on a single line so a key containing line breaks
+ * or punctuation never emits a multi-line block scalar or breaks key parsing.
+ */
+function keyText(u: Update, key: unknown): string {
+  const forceDouble = typeof key === 'string' &&
+      (/[\r\n\x7f-\x9f\u2028\u2029]/.test(key) || /[:#]$/.test(key));
+  const s = scalarText(
+      u, key, 0, true, forceDouble ? 'QUOTE_DOUBLE' : undefined, true);
+  if (!forceDouble && typeof key === 'string' &&
+      !/^(?:["']|[A-Za-z0-9_-]+$)/.test(s)) {
+    try {
+      const parsed = yaml.parse(`${s}: 1`, YAML_OPTIONS);
+      if (isRecord(parsed) && Object.hasOwn(parsed, key)) return s;
+    } catch {}
+    return scalarText(u, key, 0, true, 'QUOTE_DOUBLE', true);
+  }
+  return s;
+}
+
+/**
  * `value` written as a scalar or flow collection. Each line after the first
  * that is not empty is indented under column `col`. In a flow collection, or
  * when `oneLine` is set, a double-quoted string of several lines is one line.
@@ -1071,10 +1135,10 @@ function scalarText(
     const pad = seq ? u.pad.seq : u.pad.map;
     const parts = entriesOf(value).map(([k, v]) => seq ?
         scalarText(u, v, col, true) :
-        `${scalarText(u, k, 0, true)}: ${flowValue(u, String(k), v)}`);
+        `${keyText(u, k)}: ${flowValue(u, String(k), v)}`);
     return `${seq ? '[' : '{'}${pad}${parts.join(', ')}${pad}${seq ? ']' : '}'}`;
   }
-  const lines = flow && typeof value === 'string' && value.includes('\n');
+  const lines = flow && typeof value === 'string' && /[\r\n]/.test(value);
   // YAML allows DEL and the C1 controls other than NEL only as escapes, and
   // YAML 1.1 reads NEL, U+2028 and U+2029 as line breaks where YAML 1.2 does
   // not, so a string that holds one is double-quoted and writes them as
@@ -1330,7 +1394,8 @@ function pairsIndexed(doc: yaml.Document): Pick<Update, 'byValue'|'byScalar'> {
       const entry: [yaml.Pair, unknown] = [p, path.at(-1)];
       if (p.value != null) add(byValue, p.value, entry);
       if (yaml.isScalar(p.value)) {
-        add(byScalar, scalarKey(keyOf(p), p.value.value), entry);
+        const sk = scalarKey(keyOf(p), p.value.value);
+        if (sk !== undefined) add(byScalar, sk, entry);
       }
     },
   });
@@ -1338,13 +1403,17 @@ function pairsIndexed(doc: yaml.Document): Pick<Update, 'byValue'|'byScalar'> {
 }
 
 /** The text byScalar files a pair under: its key, value type and value. */
-function scalarKey(key: string, value: unknown): string {
+function scalarKey(key: string, value: unknown): string|undefined {
+  if (isObject(value) || typeof value === 'symbol') return undefined;
   return `${key}\0${typeof value}\0${String(value)}`;
 }
 
 function keyOf(pair: yaml.Pair): string {
   const key = yaml.isScalar(pair.key) ? pair.key.value : pair.key;
-  return key === null ? '' : String(key);
+  if (key === null) return '';
+  if (typeof key === 'symbol') return key.toString();
+  if (isObject(key) && !yaml.isNode(key)) return canonical(key);
+  return String(key);
 }
 
 function entriesOf(value: object): Array<[string|number, unknown]> {
