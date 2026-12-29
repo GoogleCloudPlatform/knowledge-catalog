@@ -112,7 +112,8 @@ export async function pullKnowledgeCatalog(
       `its model entry's ${PUSH_STATE_LABEL} label still says ${PUSH_WRITING}` :
       undefined;
   if (writingReason) {
-    throw new UnfinishedPushError(modelNameOf(anchor!), writingReason);
+    throw new UnfinishedPushError(
+        modelNameOf(anchor!), writingReason, anchor?.updateTime);
   }
   // The hydrated entries keep the order of `targets`.
   const hydrated = await mapConcurrent(
@@ -134,10 +135,13 @@ export async function pullKnowledgeCatalog(
 
 /** Error thrown when a model entry's `kcmd-push-state` label still says `writing`. */
 export class UnfinishedPushError extends Error {
-  constructor(readonly model: string, reason: string) {
+  constructor(
+      readonly model: string, reason: string,
+      readonly anchorUpdateTime?: string) {
     super(
         `the last push of model '${model}' did not finish: ${reason}, so pull ` +
-        `writes nothing. Push again, then pull.`);
+        `writes nothing. Retry 'kcmd push' from the workspace that started ` +
+        `the push, then pull.`);
     this.name = 'UnfinishedPushError';
   }
 }

@@ -22,7 +22,7 @@ import {entryIdOf} from '../../../src/libts/semantic/kc_ids';
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {serializeModelFiles} from '../../../src/libts/semantic/osi_converter';
-import {pullKnowledgeCatalog} from '../../../src/libts/semantic/pull_kc';
+import {pullKnowledgeCatalog, UnfinishedPushError} from '../../../src/libts/semantic/pull_kc';
 import {applyProfile, loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
 import {generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
@@ -352,18 +352,29 @@ describe('pullKnowledgeCatalog: a model an older kcmd pushed', () => {
   // An older kcmd labels the model entry as writing when it writes that
   // entry, so a push of it that stopped right after leaves this label.
   test('a model entry labeled as being written aborts the pull, naming the ' +
-           'model',
+           'model and anchor updateTime',
        async () => {
          const listed = firstGenEntries();
          const anchor = listed.find(
              e => e.entryType.endsWith('/entryTypes/semantic-model'))!;
          anchor.entrySource!.labels!['kcmd-push-state'] = 'writing';
+         anchor.updateTime = '2026-12-29T10:00:00Z';
          stubClient(listed, listed);
 
-         await expect(pullKnowledgeCatalog(cat, FIRST_GEN_OPTS))
-             .rejects.toThrow(
-                 'the last push of model \'shop\' did not finish: its model ' +
-                 'entry\'s kcmd-push-state label still says writing');
+         let caught: unknown;
+         try {
+           await pullKnowledgeCatalog(cat, FIRST_GEN_OPTS);
+         } catch (err) {
+           caught = err;
+         }
+         expect(caught).toBeInstanceOf(UnfinishedPushError);
+         const err = caught as UnfinishedPushError;
+         expect(err.message).toBe(
+             "the last push of model 'shop' did not finish: its model " +
+             "entry's kcmd-push-state label still says writing, so pull " +
+             "writes nothing. Retry 'kcmd push' from the workspace that " +
+             'started the push, then pull.');
+         expect(err.anchorUpdateTime).toBe('2026-12-29T10:00:00Z');
        });
 });
 

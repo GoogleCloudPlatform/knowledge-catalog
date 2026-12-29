@@ -415,9 +415,9 @@ Every push that changes the model sets the `kcmd-push-state` label of the
 model entry to `writing` before it writes the model's other entries, and to
 `finished` with its last write, after it deletes what the model no longer has.
 A push that finds the whole model unchanged and the label `finished` writes
-nothing to the model. Pull
-refuses a model entry still labeled `writing`: it writes and deletes nothing and
-asks you to push again. A model with no such label, such as one an older `kcmd`
+nothing to the model. Pull refuses a model entry still labeled `writing`: it
+writes and deletes nothing and asks you to retry `kcmd push` from the workspace
+that started the push. A model with no such label, such as one an older `kcmd`
 pushed, counts as finished.
 
 Pull cannot catch a push that stopped before it changed the model entry. The
@@ -468,8 +468,9 @@ files and records the removal; push then re-creates the model, or delete the
 files to accept the removal. Before writing to the catalog, push records an
 in-progress push on disk (`pendingPush`). If that push stops partway and the
 catalog's model entry still carries `kcmd-push-state: writing`, `kcmd pull`
-refuses (`Push again, then pull.`) and pushing again from the workspace that
-started the push finishes it. If another writer finished a push in the
+refuses (`Retry 'kcmd push' from the workspace that started the push, then
+pull.`) and pushing again from the workspace that started the push finishes it.
+If another writer finished a push in the
 meantime, your next `kcmd push` refuses and `kcmd pull` reconciles or reports
 conflicts normally instead of overwriting the catalog.
 

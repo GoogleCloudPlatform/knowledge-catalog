@@ -3405,6 +3405,8 @@ describe('a pull', () => {
   // nothing. Following one choice of each refusal makes pull succeed, and the
   // next pull changes nothing.
   const holds = "Error: local model file 'mysales.yaml' holds model 'commerce', ";
+  const noSyncNote = "Without sync state, pull overwrites local edits with " +
+      "Knowledge Catalog's version. Back up any local edits, then ";
   const force = (files: string) =>
       `re-run with --force-remove to delete ${files} and pull the catalog's.`;
   const rename = (from: string, to: string) => `${from}>${to}`;
@@ -3417,37 +3419,37 @@ describe('a pull', () => {
   // pulls with --force-remove]
   test.each([
     ['the rename that keeps it', ['mysales.yaml'], 'commerce',
-     holds + "which pull writes as 'commerce.yaml'. Rename the file to " +
-         "'commerce.yaml' to keep it, or " + force('it'),
+     holds + "which pull writes as 'commerce.yaml'. " + noSyncNote +
+         "rename the file to 'commerce.yaml', or " + force('it'),
      [[rename('mysales.yaml', 'commerce.yaml')], ['force']]],
     ['the rename of each profile file', ['mysales.yaml', 'mysales.profile.prod.yaml'],
      'commerce',
-     holds + "which pull writes as 'commerce.yaml'. Rename the file to " +
-         "'commerce.yaml' and 'mysales.profile.prod.yaml' to " +
-         "'commerce.profile.prod.yaml' to keep them, or " + force('them'),
+     holds + "which pull writes as 'commerce.yaml'. " + noSyncNote +
+         "rename the file to 'commerce.yaml' and 'mysales.profile.prod.yaml' " +
+         "to 'commerce.profile.prod.yaml', or " + force('them'),
      [[rename('mysales.yaml', 'commerce.yaml'),
        rename('mysales.profile.prod.yaml', 'commerce.profile.prod.yaml')], ['force']]],
     ['the rename of a file in the older profile directory',
      ['mysales.yaml', 'mysales.profiles/prod.yaml'], 'commerce',
-     holds + "which pull writes as 'commerce.yaml'. Rename the file to " +
-         "'commerce.yaml' and 'mysales.profiles/prod.yaml' to " +
-         "'commerce.profile.prod.yaml' to keep them, or " + force('them'),
+     holds + "which pull writes as 'commerce.yaml'. " + noSyncNote +
+         "rename the file to 'commerce.yaml' and 'mysales.profiles/prod.yaml' " +
+         "to 'commerce.profile.prod.yaml', or " + force('them'),
      [[rename('mysales.yaml', 'commerce.yaml'),
        rename('mysales.profiles/prod.yaml', 'commerce.profile.prod.yaml')], ['force']]],
     ['the deletion of a profile file with no valid profile name',
      ['mysales.yaml', 'mysales.profile.1x.yaml'], 'commerce',
-     holds + "which pull writes as 'commerce.yaml'. Delete " +
-         "'mysales.profile.1x.yaml' and rename 'mysales.yaml' to " +
-         "'commerce.yaml' to keep them, or " +
+     holds + "which pull writes as 'commerce.yaml'. " + noSyncNote +
+         "delete 'mysales.profile.1x.yaml' and rename 'mysales.yaml' to " +
+         "'commerce.yaml', or " +
          force("'mysales.yaml' and 'mysales.profile.1x.yaml'"),
      [['-mysales.profile.1x.yaml', rename('mysales.yaml', 'commerce.yaml')], ['force']]],
     ['one profile in both forms',
      ['mysales.yaml', 'mysales.profile.prod.yaml', 'mysales.profiles/prod.yaml'], 'commerce',
      holds + "and its profile 'prod' is in both 'mysales.profile.prod.yaml' " +
-         "and 'mysales.profiles/prod.yaml'. Delete one of " +
+         "and 'mysales.profiles/prod.yaml'. " + noSyncNote + "delete one of " +
          "'mysales.profile.prod.yaml' and 'mysales.profiles/prod.yaml' and " +
          "rename 'mysales.yaml' to 'commerce.yaml' and the other to " +
-         "'commerce.profile.prod.yaml' to keep them, or " +
+         "'commerce.profile.prod.yaml', or " +
          force("'mysales.yaml', 'mysales.profile.prod.yaml' and " +
                "'mysales.profiles/prod.yaml'"),
      [['-mysales.profiles/prod.yaml', rename('mysales.yaml', 'commerce.yaml'),
@@ -3458,68 +3460,69 @@ describe('a pull', () => {
     ['a profile file already there',
      ['mysales.yaml', 'mysales.profile.prod.yaml', 'commerce.profile.prod.yaml'], 'commerce',
      holds + "which pull writes as 'commerce.yaml', and " +
-         "'commerce.profile.prod.yaml' is already there. Delete " +
-         "'commerce.profile.prod.yaml' and rename 'mysales.yaml' to " +
+         "'commerce.profile.prod.yaml' is already there. " + noSyncNote +
+         "delete 'commerce.profile.prod.yaml' and rename 'mysales.yaml' to " +
          "'commerce.yaml' and 'mysales.profile.prod.yaml' to " +
-         "'commerce.profile.prod.yaml' to keep them, or " +
+         "'commerce.profile.prod.yaml', or " +
          force("'mysales.yaml' and 'mysales.profile.prod.yaml'"),
      [['-commerce.profile.prod.yaml', rename('mysales.yaml', 'commerce.yaml'),
        rename('mysales.profile.prod.yaml', 'commerce.profile.prod.yaml')], ['force']]],
     ['a profile file already there for one in the older directory',
      ['mysales.yaml', 'mysales.profiles/prod.yaml', 'commerce.profile.prod.yaml'], 'commerce',
      holds + "which pull writes as 'commerce.yaml', and " +
-         "'commerce.profile.prod.yaml' is already there. Delete " +
-         "'commerce.profile.prod.yaml' and rename 'mysales.yaml' to " +
+         "'commerce.profile.prod.yaml' is already there. " + noSyncNote +
+         "delete 'commerce.profile.prod.yaml' and rename 'mysales.yaml' to " +
          "'commerce.yaml' and 'mysales.profiles/prod.yaml' to " +
-         "'commerce.profile.prod.yaml' to keep them, or " +
+         "'commerce.profile.prod.yaml', or " +
          force("'mysales.yaml' and 'mysales.profiles/prod.yaml'"),
      [['-commerce.profile.prod.yaml', rename('mysales.yaml', 'commerce.yaml'),
        rename('mysales.profiles/prod.yaml', 'commerce.profile.prod.yaml')], ['force']]],
     ['the file pull writes, which holds another model',
      ['commerce.yaml', 'mysales.yaml'], {'commerce.yaml': 'other', 'mysales.yaml': 'commerce'},
      holds + "which pull writes as 'commerce.yaml', and 'commerce.yaml' is " +
-         "already there. Delete 'commerce.yaml' and rename 'mysales.yaml' to " +
-         "'commerce.yaml' to keep it, or " + force("'mysales.yaml'"),
+         "already there. " + noSyncNote + "delete 'commerce.yaml' and rename " +
+         "'mysales.yaml' to 'commerce.yaml', or " + force("'mysales.yaml'"),
      [['-commerce.yaml', rename('mysales.yaml', 'commerce.yaml')], ['force']]],
     ['the file pull writes, which holds another model, and its profile file',
      ['commerce.yaml', 'commerce.profile.prod.yaml', 'mysales.yaml', 'mysales.profile.prod.yaml'],
      {'commerce.yaml': 'other', 'mysales.yaml': 'commerce'},
      holds + "which pull writes as 'commerce.yaml', and 'commerce.yaml' and " +
-         "'commerce.profile.prod.yaml' are already there. Delete " +
-         "'commerce.yaml' and 'commerce.profile.prod.yaml' and rename " +
+         "'commerce.profile.prod.yaml' are already there. " + noSyncNote +
+         "delete 'commerce.yaml' and 'commerce.profile.prod.yaml' and rename " +
          "'mysales.yaml' to 'commerce.yaml' and 'mysales.profile.prod.yaml' " +
-         "to 'commerce.profile.prod.yaml' to keep them, or " +
+         "to 'commerce.profile.prod.yaml', or " +
          force("'mysales.yaml' and 'mysales.profile.prod.yaml'"),
      [['-commerce.yaml', '-commerce.profile.prod.yaml', rename('mysales.yaml', 'commerce.yaml'),
        rename('mysales.profile.prod.yaml', 'commerce.profile.prod.yaml')], ['force']]],
     ['the catalog model\'s file, which holds it too',
      ['commerce.yaml', 'mysales.yaml', 'mysales.profile.prod.yaml'], 'commerce',
-     holds + "which 'commerce.yaml' also holds. Delete 'commerce.yaml' and " +
-         "rename 'mysales.yaml' to 'commerce.yaml' and " +
-         "'mysales.profile.prod.yaml' to 'commerce.profile.prod.yaml' to " +
-         "keep them, or " + force("'mysales.yaml' and 'mysales.profile.prod.yaml'"),
+     holds + "which 'commerce.yaml' also holds. " + noSyncNote +
+         "delete 'commerce.yaml' and rename 'mysales.yaml' to 'commerce.yaml' " +
+         "and 'mysales.profile.prod.yaml' to 'commerce.profile.prod.yaml', " +
+         "or " + force("'mysales.yaml' and 'mysales.profile.prod.yaml'"),
      [['-commerce.yaml', rename('mysales.yaml', 'commerce.yaml'),
        rename('mysales.profile.prod.yaml', 'commerce.profile.prod.yaml')], ['force']]],
     ['the catalog model\'s file, which holds it too, and its profile file',
      ['commerce.yaml', 'commerce.profile.prod.yaml', 'mysales.yaml'], 'commerce',
-     holds + "which 'commerce.yaml' also holds. Delete 'commerce.yaml' and " +
-         "'commerce.profile.prod.yaml' and rename 'mysales.yaml' to " +
-         "'commerce.yaml' to keep it, or " + force("'mysales.yaml'"),
+     holds + "which 'commerce.yaml' also holds. " + noSyncNote +
+         "delete 'commerce.yaml' and 'commerce.profile.prod.yaml' and rename " +
+         "'mysales.yaml' to 'commerce.yaml', or " + force("'mysales.yaml'"),
      [['-commerce.yaml', '-commerce.profile.prod.yaml', rename('mysales.yaml', 'commerce.yaml')],
       ['force']]],
     ['the catalog model\'s file, which holds it too, and its profile in the older directory',
      ['commerce.yaml', 'commerce.profiles/prod.yaml', 'mysales.yaml'], 'commerce',
-     holds + "which 'commerce.yaml' also holds. Delete 'commerce.yaml' and " +
-         "'commerce.profiles/prod.yaml' and rename 'mysales.yaml' to " +
-         "'commerce.yaml' to keep it, or " +
+     holds + "which 'commerce.yaml' also holds. " + noSyncNote +
+         "delete 'commerce.yaml' and 'commerce.profiles/prod.yaml' and rename " +
+         "'mysales.yaml' to 'commerce.yaml', or " +
          force("'mysales.yaml' and 'commerce.profiles/prod.yaml'"),
      [['-commerce.yaml', '-commerce.profiles/prod.yaml', rename('mysales.yaml', 'commerce.yaml')],
       ['force']]],
     // Each message names 'a\b.yaml' as it is on disk.
     ['two files that hold it', ['a\\b.yaml', 'sales2.yaml'], 'commerce',
      holds.replace('mysales', 'a\\b') + "which pull writes as " +
-         "'commerce.yaml'. Rename the file to 'commerce.yaml' to keep it, " +
-         "or delete 'a\\b.yaml', or " + force("'a\\b.yaml' and 'sales2.yaml'") +
+         "'commerce.yaml'. " + noSyncNote + "rename the file to " +
+         "'commerce.yaml', or delete 'a\\b.yaml', or " +
+         force("'a\\b.yaml' and 'sales2.yaml'") +
          "\nError: local model file 'sales2.yaml' holds model 'commerce', " +
          "which 'a\\b.yaml' also holds. Delete 'sales2.yaml', or " +
          force("'a\\b.yaml' and 'sales2.yaml'"),
@@ -3528,8 +3531,8 @@ describe('a pull', () => {
     ['a second file that holds it, with one profile in both forms',
      ['mysales.yaml', 'sales2.yaml', 'sales2.profile.prod.yaml', 'sales2.profiles/prod.yaml'],
      'commerce',
-     holds + "which pull writes as 'commerce.yaml'. Rename the file to " +
-         "'commerce.yaml' to keep it, or delete 'mysales.yaml', or " +
+     holds + "which pull writes as 'commerce.yaml'. " + noSyncNote +
+         "rename the file to 'commerce.yaml', or delete 'mysales.yaml', or " +
          force(sales2) + "\nError: local model file 'sales2.yaml' holds " +
          "model 'commerce', which 'mysales.yaml' also holds. Delete " +
          "'sales2.yaml', 'sales2.profile.prod.yaml' and " +
@@ -3540,9 +3543,10 @@ describe('a pull', () => {
       ['force']]],
     ['two files that hold it beside the catalog model\'s file, which holds it too',
      ['commerce.yaml', 'mysales.yaml', 'sales2.yaml'], 'commerce',
-     holds + "which 'commerce.yaml' also holds. Delete 'commerce.yaml' and " +
-         "rename 'mysales.yaml' to 'commerce.yaml' to keep it, or delete " +
-         "'mysales.yaml', or " + force("'mysales.yaml' and 'sales2.yaml'") +
+     holds + "which 'commerce.yaml' also holds. " + noSyncNote +
+         "delete 'commerce.yaml' and rename 'mysales.yaml' to " +
+         "'commerce.yaml', or delete 'mysales.yaml', or " +
+         force("'mysales.yaml' and 'sales2.yaml'") +
          "\nError: local model file 'sales2.yaml' holds model 'commerce', " +
          "which 'commerce.yaml' also holds. Delete 'sales2.yaml', or " +
          force("'mysales.yaml' and 'sales2.yaml'"),
@@ -3556,8 +3560,8 @@ describe('a pull', () => {
      [['force']]],
     ['another model beside a file that holds it', ['mysales.yaml', 'old.yaml'],
      {'mysales.yaml': 'commerce', 'old.yaml': 'other'},
-     holds + "which pull writes as 'commerce.yaml'. Rename the file to " +
-         "'commerce.yaml' to keep it, or delete 'mysales.yaml', or " +
+     holds + "which pull writes as 'commerce.yaml'. " + noSyncNote +
+         "rename the file to 'commerce.yaml', or delete 'mysales.yaml', or " +
          force("'mysales.yaml' and 'old.yaml'") + "\nError: local model(s) " +
          "'other' in 'old.yaml' do not match the catalog model 'commerce' in " +
          "this entry group. An entry group holds one model, so pull will " +
@@ -3570,6 +3574,7 @@ describe('a pull', () => {
       async (_, files, declares, error, choices) => {
         pulled();
         for (const choice of choices) {
+          fs.rmSync(path.join(dir, '.kcmd'), {recursive: true, force: true});
           writeRoundTripWorkspace();
           fs.rmSync(entryGroupDir(), {recursive: true});
           for (const f of files) {
@@ -3613,8 +3618,8 @@ describe('a pull', () => {
          expect(await pull()).toBe(1);
          expect(messages(console.error)).toBe(
              holds.replace('mysales', 'Commerce') + "which pull writes as " +
-             "'commerce.yaml'. Rename the file to 'commerce.yaml' to keep it, " +
-             'or ' + force('it'));
+             "'commerce.yaml'. " + noSyncNote + "rename the file to " +
+             "'commerce.yaml', or " + force('it'));
        });
 
   // A case-insensitive file system also finds a file whose name differs only
@@ -3635,10 +3640,10 @@ describe('a pull', () => {
          expect(await pull()).toBe(1);
          expect(messages(console.error)).toBe(
              holds + "which pull writes as 'commerce.yaml', and " +
-             "'COMMERCE.profile.prod.yaml' is already there. Delete " +
-             "'COMMERCE.profile.prod.yaml' and rename 'mysales.yaml' to " +
-             "'commerce.yaml' and 'mysales.profile.prod.yaml' to " +
-             "'commerce.profile.prod.yaml' to keep them, or " +
+             "'COMMERCE.profile.prod.yaml' is already there. " + noSyncNote +
+             "delete 'COMMERCE.profile.prod.yaml' and rename 'mysales.yaml' " +
+             "to 'commerce.yaml' and 'mysales.profile.prod.yaml' to " +
+             "'commerce.profile.prod.yaml', or " +
              force("'mysales.yaml' and 'mysales.profile.prod.yaml'"));
        });
 
@@ -3663,9 +3668,9 @@ describe('a pull', () => {
          expect(await pull()).toBe(1);
          expect(messages(console.error)).toBe(
              holds.replace('mysales', 'Commerce') + "which pull writes as " +
-             "'commerce.yaml'. Rename the file to 'commerce.yaml' and " +
-             "'Commerce.profiles/prod.yaml' to 'commerce.profile.prod.yaml' to " +
-             'keep them, or ' + force('them'));
+             "'commerce.yaml'. " + noSyncNote + "rename the file to " +
+             "'commerce.yaml' and 'Commerce.profiles/prod.yaml' to " +
+             "'commerce.profile.prod.yaml', or " + force('them'));
        });
 
   test('under --dry-run nothing is written or deleted', async () => {
@@ -4306,7 +4311,8 @@ describe('the push-state label on the model entry', () => {
          // stopped before its last write, so only the label tells.
          expect(refused).toContain(
              'its model entry\'s kcmd-push-state label still says writing, ' +
-             'so pull writes nothing. Push again, then pull.');
+             'so pull writes nothing. Retry \'kcmd push\' from the workspace ' +
+             'that started the push, then pull.');
 
          // --validate-only, which --dry-run runs too, writes nothing, so it
          // leaves the label as it is.

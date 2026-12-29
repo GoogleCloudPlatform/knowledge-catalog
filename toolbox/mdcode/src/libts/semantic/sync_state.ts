@@ -67,11 +67,13 @@ import {
   resolveUnderConflicts,
   sha256Text,
   SYNC_STATE_DIR,
+  SyncStateMode,
   writeSyncStateSection,
 } from '../sync_state';
 import {kcMetadataEnabled, SemanticModel} from './ir';
-import {modelsFromCatalogResources} from './kc_converter';
+import {modelNameOf, modelsFromCatalogResources} from './kc_converter';
 import {PUSH_STATE_LABEL, PUSH_WRITING} from './kc_custom_types';
+import {entryIdOf} from './kc_ids';
 import {semanticAspectTypes} from './kc_read';
 import {generateCatalogResources} from './knowledge_catalog';
 import {MAX_FILENAME_BYTES} from './names';
@@ -93,6 +95,8 @@ export interface SemanticFileRecord {
   remoteDigest?: string;
   /** Pull kept the file as a conflict and saved the catalog's copy. */
   conflict?: boolean;
+  /** The catalog text digest saved in the conflict copy when `conflict` was recorded. */
+  conflictRemoteDigest?: string;
   /** The conflict is a local change to a file the catalog deleted. */
   remoteDeleted?: boolean;
 }
@@ -107,6 +111,8 @@ export interface SemanticSyncRecord {
   files: Record<string, SemanticFileRecord>;
   /** A push started writing to the catalog and has not yet recorded completion. */
   pendingPush?: boolean;
+  /** The model anchor's `updateTime` when this workspace marked it `writing`. */
+  pendingAnchorUpdateTime?: string;
   /** KCMD_OSSIE_0_3_KC_METADATA was enabled when the record was written. */
   kcMetadata?: boolean;
 }
@@ -250,6 +256,7 @@ export class SemanticSyncState {
   constructor(
     private readonly _workspaceRoot: string,
     private readonly _scope: CatalogScope,
+    private readonly _mode: SyncStateMode = 'semantic',
   ) {
     this._entryGroup = catalogContainer(_scope.project, _scope.location, _scope.entryGroup);
   }
@@ -300,17 +307,30 @@ export class SemanticSyncState {
     if (downgrade) return downgrade;
     const sameMetadataFlag = Boolean(base.kcMetadata) === kcMetadataEnabled();
     const moved = base.entries ? movedEntries(base.entries, entryTimes(listed)) : undefined;
-    const listedWriting = listed.some(
-      e => e.entryType?.endsWith('/entryTypes/semantic-model') &&
-        e.entrySource?.labels?.[PUSH_STATE_LABEL] === PUSH_WRITING,
+    const listedAnchors = listed.filter(
+      e => e.entryType?.endsWith('/entryTypes/semantic-model'),
+    );
+    const listedWriting = listedAnchors.some(
+      e => e.entrySource?.labels?.[PUSH_STATE_LABEL] === PUSH_WRITING,
     );
     if (sameMetadataFlag && moved && nothingMoved(moved) && !listedWriting) return undefined;
     let catalog: CatalogModel | undefined;
     try {
       catalog = await readCatalog();
     } catch (err: any) {
+      const liveAnchorUpdateTime = err instanceof UnfinishedPushError ?
+        (err.anchorUpdateTime ??
+          listedAnchors.find(
+            e => modelNameOf(e) === err.model || entryIdOf(e.name) === err.model,
+          )?.updateTime ??
+          (listedAnchors.length === 1 ? listedAnchors[0].updateTime : undefined)) :
+        undefined;
+      const anchorMatches = !base.pendingAnchorUpdateTime ||
+        (liveAnchorUpdateTime !== undefined &&
+          liveAnchorUpdateTime === base.pendingAnchorUpdateTime);
       const matchesPending = err instanceof UnfinishedPushError &&
-        (err.model === modelName || (!!base.model && err.model === base.model));
+        (err.model === modelName || (!!base.model && err.model === base.model)) &&
+        anchorMatches;
       if (base.pendingPush && matchesPending) return undefined;
       const reason = String(err?.message || err).replace(/\.+$/, '');
       const who = base.model ? `semantic model '${base.model}'` : 'the semantic model';
@@ -343,6 +363,7 @@ export class SemanticSyncState {
     listed: readonly Entry[] | undefined,
     files: readonly string[],
     targetOf: FileTarget,
+    localDigests?: ReadonlyMap<string, string>,
   ): void {
     if (!pushed) {
       this.recordFailedPush(files);
@@ -352,7 +373,11 @@ export class SemanticSyncState {
     const out: SemanticSyncRecord['files'] = {};
     for (const file of files) {
       const rel = this.relative(file);
-      const localDigest = fileDigest(file);
+      const localDigest = localDigests?.has(file) ?
+        localDigests.get(file) :
+        localDigests?.has(rel) ?
+        localDigests.get(rel) :
+        fileDigest(file);
       out[rel] = {
         ...(localDigest ? {localDigest} : {}),
         ...(remote.has(rel) ? {remoteDigest: remote.get(rel)} : {}),
@@ -382,10 +407,15 @@ export class SemanticSyncState {
    * Records a push that has not finished recording completion: the local side
    * of the record is kept (and started for files it did not hold) and
    * `pendingPush` is set. Pushing again finishes an interrupted push whose
-   * catalog anchor still says `writing`, while a finished catalog from another
-   * writer is still checked against the record.
+   * catalog anchor still says `writing` (and matches `pendingAnchorUpdateTime`
+   * when recorded), while a finished catalog from another writer is still
+   * checked against the record.
    */
-  recordFailedPush(files: readonly string[], model?: string): void {
+  recordFailedPush(
+    files: readonly string[],
+    model?: string,
+    pendingAnchorUpdateTime?: string,
+  ): void {
     const base = this.record;
     const out: SemanticSyncRecord['files'] = {...(base?.files ?? {})};
     for (const file of files) out[this.relative(file)] ??= {};
@@ -397,8 +427,18 @@ export class SemanticSyncState {
       ...(entries ? {entries} : {}),
       files: out,
       pendingPush: true,
+      ...(pendingAnchorUpdateTime ? {pendingAnchorUpdateTime} : {}),
       ...(kcMetadata ? {kcMetadata: true} : {}),
     });
+  }
+
+  /** Restores a previously snapshotted sync record, or clears it when undefined. */
+  restore(previous: SemanticSyncRecord | undefined): void {
+    if (previous === undefined) {
+      this.clear();
+      return;
+    }
+    this._write(previous);
   }
 
   /**
@@ -419,13 +459,15 @@ export class SemanticSyncState {
       return {actions};
     }
     const sameMetadataFlag = Boolean(base.kcMetadata) === kcMetadataEnabled();
-    const unmoved = sameMetadataFlag && !!base.entries && !!listed &&
+    const hasConflict = Object.values(base.files).some(r => r.conflict);
+    const unmoved = sameMetadataFlag && !hasConflict && !!base.entries && !!listed &&
         nothingMoved(movedEntries(base.entries, entryTimes(listed)));
     const live = unmoved ? undefined : catalogFileDigests(catalog, this._scope);
     for (const f of files) {
       const rec = base.files[this.relative(f.path)];
-      const remoteChanged = live !== undefined && live.get(f.fileName) !== rec?.remoteDigest;
-      actions.set(f.path, this._pullAction(f, rec, remoteChanged));
+      const liveDigest = live?.get(f.fileName);
+      const remoteChanged = live !== undefined && liveDigest !== rec?.remoteDigest;
+      actions.set(f.path, this._pullAction(f, rec, remoteChanged, liveDigest));
     }
     for (const file of orphans) {
       const action = this._orphanAction(file, base.files[this.relative(file)]);
@@ -445,7 +487,9 @@ export class SemanticSyncState {
     if (!rec?.remoteDigest) return undefined;
     const local = fileDigest(file);
     if (local === undefined) return undefined;
-    if (rec.conflict && !this.hasConflictCopy(file)) return 'resolved';
+    if (rec.conflict && rec.remoteDeleted && !this.hasConflictCopy(file)) {
+      return 'resolved';
+    }
     if (local === rec.localDigest) return 'delete-local';
     return 'conflict';
   }
@@ -454,9 +498,13 @@ export class SemanticSyncState {
     f: PulledFile,
     rec: SemanticFileRecord | undefined,
     remoteChanged: boolean,
+    liveDigest: string | undefined,
   ): SemanticPullAction {
     const local = fileDigest(f.path);
-    const resolved = !!rec?.conflict && !this.hasConflictCopy(f.path);
+    const resolved = !!rec?.conflict && !this.hasConflictCopy(f.path) &&
+        !rec.remoteDeleted &&
+        (rec.conflictRemoteDigest === undefined ||
+         liveDigest === rec.conflictRemoteDigest);
     if (local === undefined) {
       // A file the record never held is new from the catalog. Deleting a
       // conflicted file and its catalog copy takes the catalog's version.
@@ -510,12 +558,26 @@ export class SemanticSyncState {
           // side is now the catalog's, the local side stays changed.
           out[rel] = {...(rec?.localDigest ? {localDigest: rec.localDigest} : {}), ...remote};
           break;
-        case 'conflict':
-          out[rel] = {...(rec ?? {}), conflict: true};
+        case 'conflict': {
+          const {remoteDeleted: _rd, conflictRemoteDigest: _crd, ...kept} = rec ?? {};
+          out[rel] = {
+            ...kept,
+            conflict: true,
+            ...(remoteDigest ? {conflictRemoteDigest: remoteDigest} : {}),
+          };
           unresolved = true;
           break;
+        }
         default:
-          if (rec) out[rel] = rec;
+          if (rec) {
+            if (rec.conflict && rec.remoteDigest === remoteDigest) {
+              const {conflict: _c, conflictRemoteDigest: _crd, remoteDeleted: _rd, ...clean} = rec;
+              out[rel] = clean;
+              this.removeConflictCopy(f.path);
+            } else {
+              out[rel] = rec;
+            }
+          }
           // A kept file whose catalog side moved is still behind.
           if (rec?.remoteDigest !== remoteDigest) unresolved = true;
       }
@@ -531,14 +593,24 @@ export class SemanticSyncState {
           // Kept on purpose: a new local file, which push publishes.
           out[rel] = rec?.localDigest ? {localDigest: rec.localDigest} : {};
           break;
-        case 'conflict':
-          out[rel] = {...(rec ?? {}), conflict: true, remoteDeleted: true};
+        case 'conflict': {
+          const {conflictRemoteDigest: _crd, ...kept} = rec ?? {};
+          out[rel] = {...kept, conflict: true, remoteDeleted: true};
           unresolved = true;
           break;
+        }
         default:
           // A local file the catalog never held keeps its record; a kept
           // file the catalog deleted is still behind.
-          if (rec) out[rel] = rec;
+          if (rec) {
+            if (rec.conflict && !rec.remoteDigest) {
+              const {conflict: _c, conflictRemoteDigest: _crd, remoteDeleted: _rd, ...clean} = rec;
+              out[rel] = clean;
+              this.removeConflictCopy(file);
+            } else {
+              out[rel] = rec;
+            }
+          }
           if (rec?.remoteDigest) unresolved = true;
       }
     }
@@ -591,7 +663,8 @@ export class SemanticSyncState {
 
   /** Removes the record. */
   clear(): void {
-    writeSyncStateSection(this._workspaceRoot, this._entryGroup, SEMANTIC_SECTION, undefined);
+    writeSyncStateSection(
+      this._workspaceRoot, this._entryGroup, SEMANTIC_SECTION, undefined, this._mode);
     this._record = undefined;
   }
 
@@ -694,11 +767,11 @@ export class SemanticSyncState {
   }
 
   private _read(): SemanticSyncRecord | undefined {
-    const doc = readSyncStateDocument(this._workspaceRoot, this._entryGroup);
+    const doc = readSyncStateDocument(this._workspaceRoot, this._entryGroup, this._mode);
     const section = doc?.[SEMANTIC_SECTION];
     if (section === undefined) return undefined;
     if (!isRecord(section)) {
-      throw invalidSyncStateError('Malformed semantic model sync state');
+      throw invalidSyncStateError('Malformed semantic model sync state', this._mode);
     }
     return section;
   }
@@ -707,7 +780,8 @@ export class SemanticSyncState {
     const files: SemanticSyncRecord['files'] = {};
     for (const key of Object.keys(record.files).sort()) files[key] = record.files[key];
     const sorted = {...record, files};
-    writeSyncStateSection(this._workspaceRoot, this._entryGroup, SEMANTIC_SECTION, sorted);
+    writeSyncStateSection(
+      this._workspaceRoot, this._entryGroup, SEMANTIC_SECTION, sorted, this._mode);
     this._record = sorted;
   }
 }
@@ -733,6 +807,7 @@ function isRecord(value: unknown): value is SemanticSyncRecord {
   return (
     typeof r['model'] === 'string' &&
     (r['pendingPush'] === undefined || typeof r['pendingPush'] === 'boolean') &&
+    optionalString(r['pendingAnchorUpdateTime']) &&
     (r['kcMetadata'] === undefined || typeof r['kcMetadata'] === 'boolean') &&
     (entries === undefined ||
       (!!entries && typeof entries === 'object' && !Array.isArray(entries) &&
@@ -743,6 +818,7 @@ function isRecord(value: unknown): value is SemanticSyncRecord {
         optionalString((f as any).localDigest) &&
         optionalString((f as any).remoteDigest) &&
         ((f as any).conflict === undefined || typeof (f as any).conflict === 'boolean') &&
+        optionalString((f as any).conflictRemoteDigest) &&
         ((f as any).remoteDeleted === undefined || typeof (f as any).remoteDeleted === 'boolean'),
     )
   );

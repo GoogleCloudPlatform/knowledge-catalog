@@ -58,11 +58,36 @@ export function relativeSyncStatePath(): string {
   return `${SYNC_STATE_DIR}/${SYNC_STATE_FILE}`;
 }
 
+/** Which workspace half is reading or writing the sync-state file. */
+export type SyncStateMode = 'okf' | 'semantic' | 'split';
+
 /** The error for a sync-state file that cannot be trusted, with the way out. */
-export function invalidSyncStateError(reason: string): Error {
+export function invalidSyncStateError(
+  reason: string,
+  mode: SyncStateMode = 'okf',
+): Error {
+  const file = relativeSyncStatePath();
+  if (mode === 'semantic') {
+    return new Error(
+      `${reason} in '${file}'. ` +
+        `Back up any locally edited model, profile, and overview files first, ` +
+        `then remove '${file}' and run 'kcmd pull' to rebuild base sync state. ` +
+        `Without sync state, semantic 'kcmd pull' overwrites local files with ` +
+        `Knowledge Catalog's version.`,
+    );
+  }
+  if (mode === 'split') {
+    return new Error(
+      `${reason} in '${file}'. ` +
+        `Back up any locally edited semantic model, profile, and overview files first, ` +
+        `then remove '${file}' and run 'kcmd pull' to rebuild base sync state. ` +
+        `Without sync state, OKF bundle files are preserved as conflicts, whereas ` +
+        `semantic model files are overwritten with Knowledge Catalog's version.`,
+    );
+  }
   return new Error(
-    `${reason} in '${relativeSyncStatePath()}'. ` +
-      `Remove '${relativeSyncStatePath()}' and run 'kcmd pull' to rebuild base sync state ` +
+    `${reason} in '${file}'. ` +
+      `Remove '${file}' and run 'kcmd pull' to rebuild base sync state ` +
       `(locally edited files that differ from Knowledge Catalog will be preserved and reported as conflicts).`,
   );
 }
@@ -78,32 +103,37 @@ export function invalidSyncStateError(reason: string): Error {
 export function readSyncStateDocument(
   basePath: string,
   entryGroup: string,
+  mode: SyncStateMode = 'okf',
 ): SyncStateDocument | undefined {
-  const doc = readAnySyncStateDocument(basePath);
+  const doc = readAnySyncStateDocument(basePath, mode);
   if (!doc || doc['entryGroup'] !== entryGroup) return undefined;
   return doc;
 }
 
-function readAnySyncStateDocument(basePath: string): SyncStateDocument | undefined {
+function readAnySyncStateDocument(
+  basePath: string,
+  mode: SyncStateMode = 'okf',
+): SyncStateDocument | undefined {
   const file = syncStatePath(basePath);
   if (!fs.existsSync(file)) return undefined;
   let parsed: unknown;
   try {
     parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch (err: any) {
-    throw invalidSyncStateError(`Invalid sync state: ${err?.message || err}`);
+    throw invalidSyncStateError(`Invalid sync state: ${err?.message || err}`, mode);
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw invalidSyncStateError('Invalid sync state: expected a JSON object');
+    throw invalidSyncStateError('Invalid sync state: expected a JSON object', mode);
   }
   const doc = parsed as SyncStateDocument;
   if (doc['version'] !== SYNC_STATE_VERSION) {
     throw invalidSyncStateError(
       `Unsupported sync state version '${String(doc['version'])}'`,
+      mode,
     );
   }
   if (typeof doc['entryGroup'] !== 'string') {
-    throw invalidSyncStateError('Malformed sync state');
+    throw invalidSyncStateError('Malformed sync state', mode);
   }
   return doc;
 }
@@ -119,8 +149,9 @@ export function writeSyncStateSection(
   entryGroup: string,
   section: string,
   value: unknown,
+  mode: SyncStateMode = 'okf',
 ): void {
-  const existing = readAnySyncStateDocument(basePath);
+  const existing = readAnySyncStateDocument(basePath, mode);
   const doc: SyncStateDocument =
     existing && existing['entryGroup'] === entryGroup ? {...existing} : {};
   if (value === undefined) {

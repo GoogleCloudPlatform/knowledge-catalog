@@ -26,7 +26,7 @@ import * as deploySpannerLeg from '../libts/semantic/deploy_spanner';
 import {googleDeploymentTargets, graphDeploymentProfiles, parseDeploymentSelection, ResolvedDeployment, resolveModelDeployments, unnamedDeployments} from '../libts/semantic/deployment_target';
 import {importSemanticModelYaml, MODEL_INPUT_EXTENSION} from '../libts/semantic/import_model';
 import {allMetrics, ProfileSpec, SemanticModel} from '../libts/semantic/ir';
-import {provisionCustomTypes} from '../libts/semantic/kc_custom_types';
+import {provisionCustomTypes, PUSH_STATE_LABEL, PUSH_WRITING} from '../libts/semantic/kc_custom_types';
 import {entityWord, flavorOf, listed, LoadedModel, loadModels, loadSemanticModels, modelUniqueKeyWarnings, plural, SemanticModelError, withoutImportAdvice, writtenSource} from '../libts/semantic/loader';
 import {overlongFileNameError, overlongPathComponent} from '../libts/semantic/names';
 import {SerializedFile, serializeModelFiles} from '../libts/semantic/osi_converter';
@@ -40,10 +40,11 @@ import {generateSkill, SkillPackage} from '../libts/semantic/skills';
 import {dialectErrors, labeledFiles, SourceDialects, sourceDialects} from '../libts/semantic/source_dialect';
 import {hasCheckedSources, sourceEntryErrors} from '../libts/semantic/source_entries';
 import {loadSqlEngine} from '../libts/semantic/sql_parser';
-import {CatalogModel, FileTarget, formatSemanticPullConflicts, SemanticSyncState} from '../libts/semantic/sync_state';
+import {CatalogModel, FileTarget, formatSemanticPullConflicts, SemanticSyncRecord, SemanticSyncState} from '../libts/semantic/sync_state';
 import {bindingJoinKeyWarnings, DeploymentPlan, inlineBindingWarnings, localChecks, modelFileJoinKeyProblems, pruningLines, validateBigQueryActionStatements, validateBigQueryDataSources, validateInlineDialects, validateSpannerActionStatements, validateSpannerGraph, withProfileFiles, yamlChangedStatementErrors} from '../libts/semantic/validate';
 import {entryGroupCoordinates, Sources} from '../libts/source';
 import {SemanticModelSource} from '../libts/sources/semantic-model';
+import {sha256Text} from '../libts/sync_state';
 
 
 // `kcmd init --format <layout>` chooses how the workspace stores its entries
@@ -1215,7 +1216,7 @@ async function pushInTwoPhases(
   if (!load) return 1;
   const checked = await checkBeforeWrites(options, {...scope, load});
   if ('errors' in checked) return fail(...checked.errors.map(e => e.error));
-  const {plans, kcModels, leftOut, overviews} = checked;
+  const {plans, kcModels, leftOut, overviews, localDigests} = checked;
   const sourceErrors = await sourceCheckErrors(kcModels, ctx, options);
   if (sourceErrors.length) return fail(...sourceErrors);
   const kcOptions = catalogDeployOptions(options, source, overviews);
@@ -1311,10 +1312,15 @@ async function pushInTwoPhases(
   }
   printWarnings();
   console.log('Pushing semantic model (Knowledge Catalog)...');
+  const pushedFiles = [...localDigests.keys()];
   // Persist pending push state before the first catalog write so a crash or
   // termination mid-write still lets this workspace finish its own push.
+  let prevRecord: SemanticSyncRecord|undefined;
+  let recordedInProgress = false;
   try {
-    syncState.recordPushInProgress(semanticFiles(scope), modelName);
+    prevRecord = syncState.record;
+    syncState.recordPushInProgress(pushedFiles, modelName);
+    recordedInProgress = true;
   } catch (err: any) {
     console.warn(
         `Warning: could not record the semantic model's sync state: ${
@@ -1324,15 +1330,32 @@ async function pushInTwoPhases(
       await kc.applyKnowledgeCatalog(preflight.prepared!, ctx, kcOptions);
   const publishedCode = reportCatalogResult(published, options);
   if (publishedCode !== 0) {
+    if (recordedInProgress) {
+      try {
+        if (published.mutatedCatalog === false) {
+          syncState.restore(prevRecord);
+        } else if (published.anchorUpdateTime) {
+          syncState.recordFailedPush(
+              pushedFiles, modelName, published.anchorUpdateTime);
+        }
+      } catch (err: any) {
+        console.warn(
+            `Warning: could not record the semantic model's sync state: ${
+                err?.message || err}`);
+      }
+    }
     return publishedCode;
   }
   // The catalog already holds the model, so a record that cannot be written
   // warns rather than failing the push.
-  await recordSemanticPush(syncState, scope, overviews, modelName).catch((err: any) => {
-    console.warn(
-        `Warning: could not record the semantic model's sync state: ${
-            err?.message || err}`);
-  });
+  await recordSemanticPush(
+      syncState, scope, overviews, pushedFiles, localDigests,
+      published.anchorUpdateTime, modelName)
+      .catch((err: any) => {
+        console.warn(
+            `Warning: could not record the semantic model's sync state: ${
+                err?.message || err}`);
+      });
   for (const {deployment, model} of plans) {
     header(deployment);
     if (deployment.engine === 'alloydb') {
@@ -1366,6 +1389,7 @@ async function checkBeforeWrites(
     options: PushOptions, scope: TwoPhaseScope, quiet = false): Promise<{
   plans: DeploymentPlan[]; kcModels: LoadedModel[]; leftOut: string[];
   overviews?: Map<string, OverviewSidecar>;
+  localDigests: Map<string, string>;
 }|{errors: LocalCheckError[]}> {
   const {layout, source, docs, profileDocs, load} = scope;
   // Prints each warning once.
@@ -1424,6 +1448,7 @@ async function checkBeforeWrites(
         source.entryGroup, loaded.models.length));
   }
   const models: LoadedModel[] = [];
+  const localDigests = new Map<string, string>();
   for (const base of loaded.models) {
     const model = withProfileFiles(base, profileDocs);
     if ('errors' in model) return stop(model.errors);
@@ -1442,6 +1467,7 @@ async function checkBeforeWrites(
       const error =
           checkUtf8(file.path, file.fileName, file.text, layout.files);
       if (error) return fail(error);
+      localDigests.set(file.path, sha256Text(file.text));
     }
     const changed =
         yamlChangedStatementErrors(base, modelFile.text, profileDocs, load);
@@ -1452,13 +1478,15 @@ async function checkBeforeWrites(
   if (docs.length === 1) {
     const local = layout.overviewSidecarPaths();
     try {
-      for (const {path: sidecar} of local) {
-        const error = checkUtf8(
-            sidecar, fileNameOf(layout, docs[0].name, sidecar),
-            layout.files.read(sidecar).toString('utf8'), layout.files);
+      overviews = new Map();
+      for (const {entryId, path: sidecar} of local) {
+        const text = layout.files.read(sidecar).toString('utf8');
+        const fileName = fileNameOf(layout, docs[0].name, sidecar);
+        const error = checkUtf8(sidecar, fileName, text, layout.files);
         if (error) return fail(error);
+        overviews.set(entryId, parseOverviewSidecar(text, fileName));
+        localDigests.set(sidecar, sha256Text(text));
       }
-      overviews = layout.overviewSidecars(local);
     } catch (err: any) {
       return fail(err.message);
     }
@@ -1485,15 +1513,18 @@ async function checkBeforeWrites(
   if (contextSetErrors.length) return fail(...contextSetErrors);
   // What pruning leaves out of each deployment's model.
   const leftOut = checked.plans.flatMap(pruningLines);
-  return {plans: checked.plans, kcModels: models, leftOut, overviews};
+  return {plans: checked.plans, kcModels: models, leftOut, overviews, localDigests};
 }
 
 // The semantic-model half's sync state for the workspace of `snapshot`.
 function semanticSyncState(snapshot: kcmd.CatalogSnapshot): SemanticSyncState {
   const {project, location, entryGroup} =
       entryGroupCoordinates(snapshot.manifest.source);
+  const mode = snapshot.manifest.source.type === Sources.CONTEXT_SET ?
+      'split' :
+      'semantic';
   return new SemanticSyncState(
-      snapshot.basePath || '.', {project, location, entryGroup});
+      snapshot.basePath || '.', {project, location, entryGroup}, mode);
 }
 
 // The `kcmd init` flag that initializes a workspace of `source`'s scope type.
@@ -1524,32 +1555,26 @@ function fileTarget(layout: SemanticModelLayout): FileTarget {
              pulledFileTarget(layout, model, fileName, true)?.path;
 }
 
-// The local model, profile and overview sidecar files a push reads.
-function semanticFiles(scope: Omit<TwoPhaseScope, 'load'>): string[] {
-  const {layout, docs} = scope;
-  return [
-    ...docs.flatMap(
-        d => [layout.modelPath(d.name), ...layout.profileFilePaths(d.name)]),
-    ...layout.overviewSidecarPaths().map(s => s.path),
-  ];
-}
-
 // Records what a push that wrote the catalog leaves: the model as pull would
 // read it back, the entry group's listing after the writes, and the local
-// files push read. Without a listing the next push reads the model to check
-// it; without a model pull would read back, `recordFailedPush` keeps pre-push
-// digests with `pendingPush` set so the next push fails closed (refusing and
-// advising `kcmd pull` once the catalog is `finished`).
+// files and pre-push digests push read. Without a trustworthy listing (or when
+// another writer modified the anchor before the listing ran) the next push
+// reads the model to check it; without a model pull would read back,
+// `recordFailedPush` keeps pre-push digests with `pendingPush` set so the next
+// push fails closed.
 async function recordSemanticPush(
     syncState: SemanticSyncState, scope: Omit<TwoPhaseScope, 'load'>,
     overviews: ReadonlyMap<string, OverviewSidecar>|undefined,
+    pushedFiles: readonly string[],
+    localDigests: ReadonlyMap<string, string>,
+    anchorUpdateTime?: string,
     modelName?: string): Promise<void> {
   const {ctx, layout, source, docs, profileDocs} = scope;
   const form = docs.length === 1 ?
       catalogForm(docs[0], profileDocs, source) :
       {error: 'more than one model file'};
   if ('error' in form) {
-    syncState.recordFailedPush(semanticFiles(scope), modelName);
+    syncState.recordFailedPush(pushedFiles, modelName);
     return;
   }
   let listed: dataplex.Entry[]|undefined = [];
@@ -1561,9 +1586,21 @@ async function recordSemanticPush(
   } catch {
     listed = undefined;
   }
+  if (listed) {
+    const anchors = listed.filter(
+        e => e.entryType?.endsWith('/entryTypes/semantic-model'));
+    const anchor = anchors.length === 1 ? anchors[0] : undefined;
+    const writing = anchors.some(
+        e => e.entrySource?.labels?.[PUSH_STATE_LABEL] === PUSH_WRITING);
+    const mismatch = anchors.length > 1 ||
+        (!!anchorUpdateTime &&
+         (!anchor ||
+          (!!anchor.updateTime && anchor.updateTime !== anchorUpdateTime)));
+    if (writing || mismatch) listed = undefined;
+  }
   syncState.recordPush(
-      {model: form.model, overviews}, listed, semanticFiles(scope),
-      fileTarget(layout));
+      {model: form.model, overviews}, listed, pushedFiles,
+      fileTarget(layout), localDigests);
 }
 
 
@@ -2581,6 +2618,7 @@ async function pullSemanticModel(
         const text = choices.join(', or ');
         return `${text[0].toUpperCase()}${text.slice(1)}.`;
       };
+      const hasSyncRecord = syncState.record !== undefined;
       const errors: string[] = [];
       const othersFiles: string[] = [];
       const others: string[] = [];
@@ -2590,19 +2628,28 @@ async function pullSemanticModel(
         const declared = layout.declaredModelName(name);
         if (declared !== undefined &&
             catalogPaths.has(layout.modelPath(declared))) {
+          const catalogModel = result.models.find(
+              m => layout.modelPath(m.name) === layout.modelPath(declared));
+          const incomingVanilla = catalogModel !== undefined &&
+              flavorOf(catalogModel.version) === 'ossie';
           const files = localFiles(name);
           const own = files.map(f => shown(f.path));
           const stem = file(declared).replace(/\.yaml$/, '');
+          const vanillaProfiles = incomingVanilla ? own.slice(1) : [];
           // The file pull writes for each of `files`. A profile file with
-          // no valid profile name or an overlong target filename has none, so
-          // it is deleted.
+          // no valid profile name, an overlong target filename, or beside an
+          // incoming vanilla 0.3.0.dev0 model has none, so it is not renamed.
           const targets = files.map((f, i) => {
             if (i === 0) return file(declared);
-            if (f.profileName === undefined) return undefined;
+            if (incomingVanilla || f.profileName === undefined) {
+              return undefined;
+            }
             const candidate = `${stem}.profile.${f.profileName}.yaml`;
             return overlongPathComponent(candidate) ? undefined : candidate;
           });
-          const unnamed = own.filter((_, i) => targets[i] === undefined);
+          const unnamed = incomingVanilla ?
+              [] :
+              own.filter((_, i) => targets[i] === undefined);
           // The files renamed to each file pull writes, by its index in
           // `files`. Two files hold one profile when a sibling profile file
           // and a file in the older directory have the same profile name.
@@ -2611,11 +2658,20 @@ async function pullSemanticModel(
                   [] :
                   [files.flatMap((_, i) => targets[i] === t ? [i] : [])]);
           const twice = groups.filter(g => g.length > 1);
-          // Each other file at a name pull writes.
-          const taken = [...new Set(targets.flatMap(t => {
-            const there = t === undefined ? undefined : onDisk(t);
-            return there === undefined || own.includes(there) ? [] : [there];
-          }))];
+          const strayVanillaProfiles = incomingVanilla ?
+              layout.profileFilePaths(stem)
+                  .map(shown)
+                  .filter(p => !own.includes(p)) :
+              [];
+          // Each other file at a name pull writes (or a stray profile file
+          // sitting beside an incoming vanilla model).
+          const taken = [...new Set([
+            ...targets.flatMap(t => {
+              const there = t === undefined ? undefined : onDisk(t);
+              return there === undefined || own.includes(there) ? [] : [there];
+            }),
+            ...strayVanillaProfiles,
+          ])];
           // The catalog's model file when it holds this model too, else the
           // file a refusal before this one tells to keep it.
           const holder = layout.declaredModelName(stem) === declared ?
@@ -2655,7 +2711,7 @@ async function pullSemanticModel(
             ];
             // A plain rename keeps its short form, which names the model
             // file as "the file".
-            renamesOnly = !deletes.length;
+            renamesOnly = !deletes.length && !vanillaProfiles.length;
             const renames = groups.map(g => {
               const to = `'${targets[g[0]]}'`;
               if (g.length > 1) {
@@ -2667,19 +2723,41 @@ async function pullSemanticModel(
               return g[0] === 0 && renamesOnly ? `the file to ${to}` :
                                                  `'${own[g[0]]}' to ${to}`;
             });
+            const steps = [
+              ...vanillaProfiles.length ?
+                  [`move or remove ${quoted(vanillaProfiles)}`] :
+                  [],
+              ...deletes.length ? [`delete ${listed(deletes)}`] : [],
+              `rename ${listed(renames)}`,
+            ];
+            const keepSuffix = !hasSyncRecord ?
+                '' :
+                vanillaProfiles.length ? ` to keep '${own[0]}'` :
+                                         ` to keep ${them}`;
+            const action = listed(steps)! + keepSuffix;
             choices.push(
-                (deletes.length ? `delete ${listed(deletes)} and rename ` :
-                                  'rename ') +
-                `${listed(renames)} to keep ${them}`);
+                hasSyncRecord ? action :
+                                `back up any local edits, then ${action}`);
           }
           if (staleLocal.length > 1) choices.push(`delete ${quoted(own)}`);
           choices.push(forceRemove(
               renamesOnly && deletedFiles.length === own.length ?
                   them :
                   quoted(deletedFiles)));
+          const notes = [
+            ...vanillaProfiles.length ?
+                [`Vanilla ${catalogModel!.version} models do not use sibling ` +
+                 'profile files and keep profiles in their GOOGLE block.'] :
+                [],
+            ...keeps && !hasSyncRecord ?
+                ['Without sync state, pull overwrites local edits with ' +
+                 "Knowledge Catalog's version."] :
+                [],
+          ];
+          const prefix = notes.length ? ` ${notes.join(' ')}` : '';
           errors.push(
               `local model file '${localFile(name)}' holds model '${declared}'${
-                  facts}. ${offer(choices)}`);
+                  facts}.${prefix} ${offer(choices)}`);
         } else {
           othersFiles.push(...localFiles(name).map(f => shown(f.path)));
           others.push(
