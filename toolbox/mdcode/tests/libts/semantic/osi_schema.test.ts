@@ -1450,6 +1450,14 @@ describeAgreement('the 0.3.0.dev0/google schema and the loader agree on action p
     ['a projected parameter using concept and field with name', sales03(m => {
       m.actions = [{ name: 'cancel_order', parameters: [{ name: 'o', concept: 'orders', field: 'order_id' }] }];
     }), true],
+    ['a projected parameter on a leading-underscore field (separate keys)', sales03(m => {
+      salesOrders(m).fields.push({ name: '_internal_id', datatype: 'String', expression: { sql: 'order_id' } });
+      m.actions = [{ name: 'cancel_order', parameters: [{ concept: 'orders', field: '_internal_id' }] }];
+    }), true],
+    ['a projected parameter on a leading-underscore field (shorthand)', sales03(m => {
+      salesOrders(m).fields.push({ name: '_internal_id', datatype: 'String', expression: { sql: 'order_id' } });
+      m.actions = [{ name: 'cancel_order', parameters: [{ field: 'orders._internal_id' }] }];
+    }), true],
     ['a standalone parameter using type', sales03(m => {
       m.actions = [{ name: 'cancel_order', parameters: [{ name: 'x', type: 'String' }] }];
     }), true],
@@ -1544,6 +1552,9 @@ describeAgreement('the 0.3.0.dev0/google schema and the loader agree on action p
     }), false],
     ['a parameter with whitespace-only dotted field', sales03(m => {
       m.actions = [{ name: 'cancel_order', parameters: [{ field: ' . ' }] }];
+    }), false],
+    ['a parameter with leading-underscore concept in shorthand field', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ field: '_orders.order_id' }] }];
     }), false],
 
     // Duplicate parameters, guards, affects, and affects[].fields, plus empty string items.

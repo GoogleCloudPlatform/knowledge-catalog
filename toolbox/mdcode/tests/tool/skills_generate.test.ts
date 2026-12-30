@@ -994,9 +994,11 @@ entities_exclude: [Account]
       expect(await createSemanticRuntimes({path: dir, profile: 'ops', ctx: CTX}))
           .toEqual({error: expect.stringContaining("binds entity 'fulfillments' to third-party table")});
     });
+});
 
-    test('validates non-action structure on unselected deployed profiles while skipping their action overrides and apply checks (b/601352639)', async () => {
-      writeModel('commerce.yaml', `version: "0.3.0.dev0/google"
+describe('unselected deployed profile checks in skills-generate', () => {
+  test('validates non-action structure on unselected deployed profiles while skipping their action overrides and apply checks (b/601352639)', async () => {
+    writeModel('commerce.yaml', `version: "0.3.0.dev0/google"
 name: commerce
 entities:
   - name: Account
@@ -1020,9 +1022,10 @@ deployments:
     target: ${SPANNER}/databases/commerce/graphs/g_other
     profile: other
 `);
-      // Unselected deployed profile with an undeclared action override and an
-      // invalid action executor still passes skills-generate when default is selected.
-      writeModel('commerce.profile.other.yaml', `name: other
+    // Unselected deployed profile with an undeclared action override and an
+    // unknown action key still passes skills-generate when default is selected
+    // (confirming loadProfileFile skips actions on unselected profiles).
+    writeModel('commerce.profile.other.yaml', `name: other
 entities:
   - name: Account
     fields:
@@ -1031,15 +1034,16 @@ entities:
           nonportable_dialects: [{dialect: ANSI_SQL, expression: AccountId}]
 actions:
   - name: undeclared_action
+    unknown_action_key: true
     executor:
       mcp: {server: "", tool: ""}
 `);
-      const outDir = path.join(dir, 'skills-unselected');
-      expect(await skillsGenerate({out: outDir})).toBe(0);
-      expect(fs.existsSync(path.join(outDir, 'commerce', 'SKILL.md'))).toBe(true);
+    const outDir = path.join(dir, 'skills-unselected');
+    expect(await skillsGenerate({out: outDir})).toBe(0);
+    expect(fs.existsSync(path.join(outDir, 'commerce', 'SKILL.md'))).toBe(true);
 
-      // An unknown non-action key on the unselected deployed profile fails skills-generate.
-      writeModel('commerce.profile.other.yaml', `name: other
+    // An unknown non-action key on the unselected deployed profile fails skills-generate.
+    writeModel('commerce.profile.other.yaml', `name: other
 bogus_key: true
 entities:
   - name: Account
@@ -1049,8 +1053,8 @@ entities:
         expression:
           nonportable_dialects: [{dialect: ANSI_SQL, expression: AccountId}]
 `);
-      expect(await createSemanticRuntimes({path: dir, ctx: CTX}))
-          .toEqual({error: expect.stringContaining('bogus_key')});
-      expect(await skillsGenerate({out: path.join(dir, 'skills-bad'), force: true})).toBe(1);
-    });
+    expect(await createSemanticRuntimes({path: dir, ctx: CTX}))
+        .toEqual({error: expect.stringContaining('bogus_key')});
+    expect(await skillsGenerate({out: path.join(dir, 'skills-bad'), force: true})).toBe(1);
+  });
 });
