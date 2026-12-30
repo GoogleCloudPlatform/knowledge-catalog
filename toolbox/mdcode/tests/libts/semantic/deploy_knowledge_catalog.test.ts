@@ -5570,4 +5570,146 @@ relationships:
       expect(createLink.mock.calls.length + updateLink.mock.calls.length).toBe(0);
     }
   });
+
+  test('reports mutatedCatalog and anchorUpdateTime across write, unchanged, partial, pre-write, and thrown-RPC outcomes', async () => {
+    const simple = models([{
+      name: 'sales.yaml',
+      text: `version: "0.3.0.dev0"
+name: sales
+datasets:
+  - name: orders
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
+    fields:
+      - {name: id, expression: {sql: id}}
+`,
+    }]);
+    const emitted = generateCatalogResources(simple[0].model, OPTS);
+
+    // 1. Successful write returns the PUSH_FINISHED anchor updateTime.
+    {
+      const {update} = stubClient({
+        create: id => ok({updateTime: id === 'sales' ? 't-writing' : 't-child'}),
+      });
+      update.mockImplementation(async () => ok({updateTime: 't-finished'} as any));
+      const res = await deployKnowledgeCatalog(simple, CTX, OPTS);
+      expect(res).toMatchObject({
+        success: true,
+        mutatedCatalog: true,
+        anchorUpdateTime: 't-finished',
+      });
+    }
+
+    // 2. Unchanged push returns mutatedCatalog: false and storedAnchor.updateTime.
+    mock.restore();
+    {
+      const storedEntries = emitted.entries.map(e => entryIdOf(e.name) === 'sales' ?
+          {
+            ...e,
+            updateTime: 't-stored',
+            entrySource: {...e.entrySource, labels: {'kcmd-push-state': 'finished'}},
+          } : e);
+      const byId = new Map(storedEntries.map(e => [entryIdOf(e.name), e]));
+      stubClient({
+        existing: storedEntries.map(e => ({
+          id: entryIdOf(e.name),
+          type: e.entryType,
+          labels: e.entrySource?.labels,
+        })),
+        lookup: id => byId.has(id) ? ok(byId.get(id)) : err(404, 'not found'),
+        getEntry: id => byId.has(id) ? ok(byId.get(id)) : err(404, 'not found'),
+      });
+      const res = await deployKnowledgeCatalog(simple, CTX, OPTS);
+      expect(res).toMatchObject({
+        success: true,
+        mutatedCatalog: false,
+        anchorUpdateTime: 't-stored',
+      });
+    }
+
+    // 3. PUSH_FINISHED failure preserves mutatedCatalog: true and the writing updateTime.
+    mock.restore();
+    {
+      const {update} = stubClient({
+        create: id => ok({updateTime: id === 'sales' ? 't-writing' : 't-child'}),
+      });
+      update.mockImplementation(async () => err(500, 'finish failed'));
+      const res = await deployKnowledgeCatalog(simple, CTX, OPTS);
+      expect(res).toMatchObject({
+        success: false,
+        mutatedCatalog: true,
+        anchorUpdateTime: 't-writing',
+      });
+    }
+
+    // 4. Deterministic pre-write 4xx leaves mutatedCatalog: false and no anchorUpdateTime.
+    mock.restore();
+    {
+      stubClient({create: () => err(403, 'permission denied')});
+      const res = await deployKnowledgeCatalog(simple, CTX, OPTS);
+      expect(res.success).toBe(false);
+      expect(res.mutatedCatalog).toBe(false);
+      expect(res.anchorUpdateTime).toBeUndefined();
+    }
+
+    // 5. Ambiguous 5xx on the first anchor write conservatively marks
+    //    mutatedCatalog: true because the server may have committed it.
+    mock.restore();
+    {
+      stubClient({create: () => err(503, 'deadline exceeded')});
+      const res = await deployKnowledgeCatalog(simple, CTX, OPTS);
+      expect(res.success).toBe(false);
+      expect(res.mutatedCatalog).toBe(true);
+      expect(res.anchorUpdateTime).toBeUndefined();
+    }
+
+    // 6. Retried DELETE returning 404 after a prior 5xx marks mutatedCatalog: true.
+    mock.restore();
+    {
+      const foreign = generateCatalogResources(
+          {...simple[0].model, name: 'old_model'}, OPTS);
+      stubClient({
+        existing: foreign.entries.map(e => ({
+          id: entryIdOf(e.name),
+          type: e.entryType,
+          parentEntry: e.parentEntry,
+          labels: e.entrySource?.labels,
+        })),
+        del: () => ({status: 404, message: 'not found', retriedServerError: true}),
+        create: () => err(403, 'blocked after delete'),
+      });
+      const res = await deployKnowledgeCatalog(simple, CTX, {...OPTS, forceRemove: true});
+      expect(res.success).toBe(false);
+      expect(res.mutatedCatalog).toBe(true);
+    }
+
+    // 7. Propagation retry on createEntry after a 5xx followed by 4xx marks mutatedCatalog: true.
+    mock.restore();
+    {
+      let calls = 0;
+      stubClient({
+        create: () => ++calls === 1 ?
+            err(500, 'entry group may not exist') :
+            err(403, 'permission denied'),
+      });
+      const res = await deployKnowledgeCatalog(
+          simple, CTX, {...OPTS, propagationTries: 2, propagationRetryMs: 0});
+      expect(calls).toBe(2);
+      expect(res.success).toBe(false);
+      expect(res.mutatedCatalog).toBe(true);
+    }
+
+    // 8. Transport error thrown by the first anchor write RPC conservatively
+    //    marks mutatedCatalog: true because server state is unknown.
+    mock.restore();
+    {
+      const {create} = stubClient();
+      create.mockImplementation(async () => {
+        throw new Error('socket hang up');
+      });
+      const res = await deployKnowledgeCatalog(simple, CTX, OPTS);
+      expect(res.success).toBe(false);
+      expect(res.mutatedCatalog).toBe(true);
+      expect(res.anchorUpdateTime).toBeUndefined();
+    }
+  });
 });

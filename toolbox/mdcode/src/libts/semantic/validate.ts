@@ -24,8 +24,8 @@ import {GraphElement, resolveKeyFieldColumn} from './graph_ddl';
 import {Action, ActionParameter, allMetrics, CANONICAL_DATA_TYPES, checkedJoinSides, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionDialectFor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, hasUsableKey, isFieldBound, matchesKey, Metric, ProfileSpec, referencedSide, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
 import {actionEntryId} from './kc_actions';
 import {constraintEntryId} from './kc_constraints';
-import {article, databaseOf, dialectLookupKey, entitiesWord, entityWord, flavorOf, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, uncoveredJoinMessage, undefinedEndpointProblem, writtenSource} from './loader';
-import {declaredName, lowerAscii, MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem} from './names';
+import {article, databaseOf, dialectLookupKey, entitiesWord, entityWord, FLAVOR_PLACEMENT, flavorOf, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, uncoveredJoinMessage, undefinedEndpointProblem, writtenSource} from './loader';
+import {declaredName, lowerAscii, MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem, overlongFileNameError} from './names';
 import {bindScalar, followedBy, storeCodeFor, storeDefaultError, storeMessage} from './parameters';
 import {DeclaredConcept, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance, survivingModel} from './resolve_inheritance';
 import {appliedProfileWarnings, applyProfile, AvailabilityReport, columnBinding, DeclaredProfiles, DEFAULT_PROFILE, DialectLoad, effectiveProfileJoin, effectiveProfileKeys, excludedEntitiesOf, fieldLabel, hasStatedProfileJoin, importHint, inheritanceErrorOf, isHalfBoundProfileJoin, keyAndJoinFieldRoles, loadProfileFile, LocalCheckError, MissingTextRecord, missingTextRecord, namedProfileErrors, profileDeployed, ProfileFiles, profileKeyState, profileUncoveredJoinMessage, ProfileWarning, pruneUnavailable, readProfileSpecs, reservedProfileNameError, resolvedEntities, sourcesDialect, targetKeysFor, transpileAdvice, TranspileOutcomes, undeclaredProfileError, unknownKeyOrJoinFieldErrors, unresolvedEntities} from './resolve_profiles';
@@ -171,6 +171,32 @@ function nameAndDescriptionErrors(
   for (const p of model.profiles ?? []) check('profile', p.name);
   const reserved = reservedProfileNameError(document, model.profiles ?? []);
   if (reserved) errors.push(reserved);
+  return errors;
+}
+
+/**
+ * Checks every filename component that `kcmd pull` reconstructs for `model`
+ * against the 255-byte POSIX limit: `<model>.yaml` and Google-flavor
+ * `<model>.profile.<profile>.yaml`.
+ */
+export function reconstructedFileNameErrors(
+    model: SemanticModel, document: string): string[] {
+  if (nameProblem('model', model.name, model.version)) return [];
+  const errors: string[] = [];
+  const check = (filePath: string) => {
+    const error = overlongFileNameError(model.name, filePath, document);
+    if (error) errors.push(error);
+  };
+  check(`${model.name}.yaml`);
+  if (FLAVOR_PLACEMENT[flavorOf(model.version)].model.profiles === 'file') {
+    for (const p of model.profiles ?? []) {
+      if (p.name.toLowerCase() === DEFAULT_PROFILE ||
+          nameProblem('profile', p.name)) {
+        continue;
+      }
+      check(`${model.name}.profile.${p.name}.yaml`);
+    }
+  }
   return errors;
 }
 
@@ -2697,6 +2723,7 @@ export async function localChecks(
     }
     return ofModel(
         m.document,
+        ...reconstructedFileNameErrors(m.model, m.document),
         ...validatePushRequirements(
             [{...m, model: {...m.model, deployments: inlineAlloyDb}}],
             {warnings: kcWarnings, load, graphBinding, spannerSqlActions}));

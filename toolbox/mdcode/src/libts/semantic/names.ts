@@ -96,6 +96,55 @@ export function nameProblem(
 // relationship's.
 export const MAX_ENTRY_DESCRIPTION = 2000;
 
+/** Maximum UTF-8 byte length of a single path component on POSIX filesystems. */
+export const MAX_FILENAME_BYTES = 255;
+
+function shortenName(name: string): string {
+  const chars = Array.from(name);
+  return chars.length <= 40 ? name : `${chars.slice(0, 40).join('')}...`;
+}
+
+function shortenSegment(segment: string): string {
+  const chars = Array.from(segment);
+  return chars.length <= 60 ?
+      segment :
+      `${chars.slice(0, 30).join('')}...${chars.slice(-20).join('')}`;
+}
+
+/**
+ * Returns the first path component of `filePath` whose UTF-8 byte length
+ * exceeds `MAX_FILENAME_BYTES`, with its byte length, or undefined.
+ */
+export function overlongPathComponent(
+    filePath: string): {segment: string; bytes: number}|undefined {
+  for (const segment of filePath.split(/[\\/]/)) {
+    const bytes = Buffer.byteLength(segment, 'utf8');
+    if (bytes > MAX_FILENAME_BYTES) return {segment, bytes};
+  }
+  return undefined;
+}
+
+/**
+ * Returns an error when any path component of `filePath` exceeds
+ * `MAX_FILENAME_BYTES` UTF-8 bytes, or undefined when every component fits.
+ */
+export function overlongFileNameError(
+    model: string, filePath: string, document?: string,
+    pathKind: 'reconstructed'|'output' = 'reconstructed'): string|undefined {
+  const over = overlongPathComponent(filePath);
+  if (!over) return undefined;
+  const at = document ?
+      `model '${shortenName(model)}' (${shortenName(document)})` :
+      `model '${shortenName(model)}'`;
+  const shownSegment = shortenSegment(over.segment);
+  const what = filePath === over.segment ?
+      `${pathKind} filename '${shownSegment}'` :
+      `filename component '${shownSegment}' of ${pathKind} path '${
+          filePath.split(/[\\/]/).map(shortenSegment).join('/')}'`;
+  return `${at}: ${what} is ${over.bytes} UTF-8 bytes long; ` +
+      `each filename component may be at most ${MAX_FILENAME_BYTES} bytes.`;
+}
+
 // BigQuery's limits on the OPTIONS of a graph label or property.
 export const MAX_BIGQUERY_DESCRIPTION = 1024;
 export const MAX_BIGQUERY_EXTENSION_VALUE = 1024;

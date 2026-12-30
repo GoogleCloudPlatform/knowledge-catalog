@@ -23,9 +23,10 @@ import * as pullKc from '../../src/libts/semantic/pull_kc';
 import {catalogForm} from '../../src/libts/semantic/pull_update';
 import {loadProfileFile} from '../../src/libts/semantic/resolve_profiles';
 import {loadSqlEngine} from '../../src/libts/semantic/sql_parser';
-import {catalogFileDigests, SemanticSyncState} from '../../src/libts/semantic/sync_state';
-import {readSyncStateDocument, writeSyncStateSection} from '../../src/libts/sync_state';
-import {pull, push} from '../../src/tool/commands';
+import {readSyncState} from '../../src/libts/okf/sync_state';
+import {catalogFileDigests, entryTimes, SemanticSyncState} from '../../src/libts/semantic/sync_state';
+import {readSyncStateDocument, sha256Text, syncStatePath, writeSyncStateSection} from '../../src/libts/sync_state';
+import {importModel, owl, profiles, pull, push} from '../../src/tool/commands';
 import {passCatalogPreflight, passGraphChecks, passSourceCheck} from '../libts/mocks';
 import {withOssie03KcMetadata} from '../libts/ossie03';
 
@@ -520,7 +521,7 @@ describe('semantic pull of a file the catalog deleted', () => {
     expect(fs.existsSync(sidecarFile())).toBe(false);
   });
 
-  test('a push to finish keeps a changed file the catalog deleted', async () => {
+  test('a push that fails keeps a changed file the catalog deleted as a conflict that resolves cleanly', async () => {
     writeWorkspace();
     catalogHolds(MODEL, listing('t1'));
     expect(await pull()).toBe(0);
@@ -537,8 +538,18 @@ describe('semantic pull of a file the catalog deleted', () => {
 
     baseMocks();
     catalogHolds(UNPROFILED, listing('t2'));
-    expect(await pull()).toBe(0);
+    expect(await pull()).toBe(1);
     expect(fs.readFileSync(profileFile(), 'utf8')).toBe(edited);
+    expect(fs.existsSync(noteFile())).toBe(true);
+    expect(record().pendingPush).toBeUndefined();
+
+    fs.rmSync(noteFile());
+    expect(await pull()).toBe(0);
+    baseMocks();
+    const apply = preflightLists(listing('t2'));
+    listsAfterPush(listing('t3'));
+    expect(await push({})).toBe(0);
+    expect(apply).toHaveBeenCalledTimes(1);
   });
 
   test('a file the catalog never held is left to pull as before', async () => {
@@ -711,7 +722,7 @@ describe('semantic push with a sync record', () => {
     expect(record().files[MODEL_PATH].remoteDigest).toBe(digestOf(MODEL));
   });
 
-  test('a push that fails to write keeps local edits on the next pull, and may be retried', async () => {
+  test('a push that fails mid-write keeps local edits and may be retried while the anchor says writing', async () => {
     await pulledAtT1();
     const edited = describedLocally(fs.readFileSync(modelFile(), 'utf8'));
     fs.writeFileSync(modelFile(), edited);
@@ -719,21 +730,25 @@ describe('semantic push with a sync record', () => {
     spyOn(kc, 'applyKnowledgeCatalog').mockResolvedValue({
       success: false, details: 'write failed', created: 0, updated: 0,
       unchangedEntries: 0, deleted: 0, linked: 0, unchangedLinks: 0,
-      unlinked: 0, warnings: [], plan: [],
+      unlinked: 0, warnings: [], plan: [], mutatedCatalog: true,
     });
     expect(await push({})).toBe(1);
     expect(record().pendingPush).toBe(true);
 
-    // The catalog holds part of the push; the edit survives the pull.
+    // Pull refuses the unfinished push and keeps local files untouched.
+    const unfinished = new pullKc.UnfinishedPushError(
+        'commerce', "its model entry's kcmd-push-state label still says writing");
     baseMocks();
-    catalogHolds(CHANGED, listing('t2'));
-    expect(await pull()).toBe(0);
+    spyOn(pullKc, 'pullKnowledgeCatalog').mockRejectedValue(unfinished);
+    await expect(pull()).rejects.toThrow(
+        "Retry 'kcmd push' from the workspace that started the push, then pull.");
     expect(fs.readFileSync(modelFile(), 'utf8')).toBe(edited);
+    expect(record().pendingPush).toBe(true);
 
-    // Pushing again finishes the push, without refusing on its own writes.
+    // Pushing again finishes the interrupted push and clears pendingPush.
     baseMocks();
     const apply = preflightLists(listing('t2'));
-    catalogHolds(CHANGED);
+    spyOn(pullKc, 'pullKnowledgeCatalog').mockRejectedValue(unfinished);
     listsAfterPush(listing('t3'));
     expect(await push({})).toBe(0);
     expect(apply).toHaveBeenCalledTimes(1);
@@ -748,7 +763,7 @@ describe('semantic push with a sync record', () => {
     spyOn(kc, 'applyKnowledgeCatalog').mockResolvedValue({
       success: false, details: 'write failed', created: 0, updated: 0,
       unchangedEntries: 0, deleted: 0, linked: 0, unchangedLinks: 0,
-      unlinked: 0, warnings: [], plan: [],
+      unlinked: 0, warnings: [], plan: [], mutatedCatalog: true,
     });
     expect(await push({})).toBe(1);
     expect(record().pendingPush).toBe(true);
@@ -777,14 +792,248 @@ describe('semantic push with a sync record', () => {
     spyOn(kc, 'applyKnowledgeCatalog').mockResolvedValue({
       success: false, details: 'write failed', created: 0, updated: 0,
       unchangedEntries: 0, deleted: 0, linked: 0, unchangedLinks: 0,
-      unlinked: 0, warnings: [], plan: [],
+      unlinked: 0, warnings: [], plan: [], mutatedCatalog: true,
     });
     expect(await push({})).toBe(1);
+    expect(record().model).toBe('commerce');
 
+    // Unlike a fresh workspace with no record, pull keeps the local edit as a
+    // conflict instead of overwriting it with another writer's finished model.
     baseMocks();
     catalogHolds(MODEL, listing('t2'));
-    expect(await pull()).toBe(0);
+    expect(await pull()).toBe(1);
     expect(fs.readFileSync(modelFile(), 'utf8')).toBe(edited);
+    expect(fs.existsSync(conflictCopy())).toBe(true);
+  });
+
+  test('SIGKILL mid-write leaves pendingPush on disk so retry finishes kcmd-push-state writing', async () => {
+    await withOssie03KcMetadata('0', async () => {
+      await pulledAtT1();
+      const edited = describedLocally(fs.readFileSync(modelFile(), 'utf8'));
+      fs.writeFileSync(modelFile(), edited);
+
+      // In-memory catalog entries whose anchor label flips from writing to finished.
+      const entries = structuredClone(generateCatalogResources(MODEL, SCOPE).entries);
+      const anchor = entries.find(e => e.name.endsWith('/entries/commerce'))!;
+      const byName = new Map(entries.map(e => [e.name, e]));
+      let catalogTime = 't2';
+      const setAnchorState = (state: 'writing'|'finished', time: string) => {
+        catalogTime = time;
+        anchor.entrySource = {...anchor.entrySource, labels: {'kcmd-push-state': state}};
+      };
+      const stubLiveCatalog = (corruptChildAspects = false) => {
+        spyOn(CatalogClient.prototype, 'listEntries').mockImplementation(async function*() {
+          for (const e of byName.values()) {
+            yield {name: e.name, entryType: e.entryType, updateTime: catalogTime, entrySource: e.entrySource} as Entry;
+          }
+        } as any);
+        const lookup = spyOn(CatalogClient.prototype, 'lookupEntry').mockImplementation(async (_p, _l, name) => {
+          const found = byName.get(name);
+          if (!found) return {status: 404};
+          const copy = structuredClone(found);
+          if (corruptChildAspects && name !== anchor.name) {
+            // Simulate a half-written child whose aspects are missing/incomplete.
+            copy.aspects = {};
+          }
+          return {status: 200, result: copy};
+        });
+        spyOn(CatalogClient.prototype, 'getEntry').mockImplementation(async (_p, _l, _g, id) => {
+          const found = byName.get(`${GROUP}/entries/${id}`);
+          return found ? {status: 200, result: structuredClone(found)} : {status: 404};
+        });
+        spyOn(CatalogClient.prototype, 'lookupEntryLinks').mockResolvedValue({status: 200, result: []});
+        spyOn(CatalogClient.prototype, 'createEntry').mockImplementation(async (_p, _l, _g, _id, entry) => {
+          if (byName.has(entry!.name)) return {status: 409, message: 'exists'};
+          byName.set(entry!.name, structuredClone(entry!));
+          return {status: 200, result: structuredClone(entry!)};
+        });
+        spyOn(CatalogClient.prototype, 'updateEntry').mockImplementation(async (entry, mask) => {
+          const prev = byName.get(entry.name);
+          const merged = mask?.includes('aspects') ?
+              structuredClone(entry) :
+              {...structuredClone(prev ?? entry), entrySource: structuredClone(entry.entrySource)};
+          byName.set(entry.name, merged);
+          if (entry.name === anchor.name) {
+            anchor.entrySource = structuredClone(entry.entrySource);
+            catalogTime = 't3';
+          }
+          return {status: 200, result: structuredClone(merged)};
+        });
+        return lookup;
+      };
+
+      // Simulate SIGKILL inside applyKnowledgeCatalog so post-apply code never runs.
+      preflightLists(listing('t1'));
+      spyOn(kc, 'applyKnowledgeCatalog').mockRejectedValue(new Error('SIGKILL'));
+      await expect(push({})).rejects.toThrow('SIGKILL');
+      expect(record().pendingPush).toBe(true);
+
+      // Pull against real pullKnowledgeCatalog refuses with UnfinishedPushError
+      // without hydrating any child entries.
+      baseMocks();
+      setAnchorState('writing', 't2');
+      const pullLookup = stubLiveCatalog(true);
+      await expect(pull()).rejects.toThrow(
+          "Retry 'kcmd push' from the workspace that started the push, then pull.");
+      expect(pullLookup.mock.calls.every(c => c[2] === anchor.name)).toBe(true);
+      expect(fs.readFileSync(modelFile(), 'utf8')).toBe(edited);
+
+      // Retrying push runs real preflightKnowledgeCatalog (with flag off),
+      // real pullKnowledgeCatalog, and real applyKnowledgeCatalog to finish
+      // writing and flip the anchor label back to finished.
+      baseMocks();
+      const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+      stubLiveCatalog(true);
+      const retryCode = await push({skipSourceCheck: true});
+      expect(errors(errSpy)).toBe('');
+      expect(retryCode).toBe(0);
+      expect(anchor.entrySource?.labels?.['kcmd-push-state']).toBe('finished');
+      expect(record().pendingPush).toBeUndefined();
+
+      baseMocks();
+      stubLiveCatalog(false);
+      expect(await pull()).toBe(0);
+    });
+  });
+
+  test('intervening writer after SIGKILL: retry push refuses instead of overwriting W2, then pull resolves', async () => {
+    await pulledAtT1();
+    const edited = describedLocally(fs.readFileSync(modelFile(), 'utf8'));
+    fs.writeFileSync(modelFile(), edited);
+    preflightLists(listing('t1'));
+    spyOn(kc, 'applyKnowledgeCatalog').mockRejectedValue(new Error('SIGKILL'));
+    await expect(push({})).rejects.toThrow('SIGKILL');
+    expect(record().pendingPush).toBe(true);
+
+    // W2 finished pushing CHANGED while W1 was down.
+    baseMocks();
+    const blocked = preflightLists(listing('t2'));
+    catalogHolds(CHANGED, listing('t2'));
+    const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await push({})).toBe(1);
+    expect(blocked).not.toHaveBeenCalled();
+    expect(errors(errSpy)).toContain('changed in Knowledge Catalog since the last sync');
+
+    // Pull saves the conflict copy; resolving it unblocks push.
+    expect(await pull()).toBe(1);
+    expect(fs.readFileSync(modelFile(), 'utf8')).toBe(edited);
+    expect(fs.readFileSync(conflictCopy(), 'utf8')).toContain('A buyer.');
+    expect(record().pendingPush).toBeUndefined();
+    fs.rmSync(conflictCopy());
+    expect(await pull()).toBe(0);
+    baseMocks();
+    const apply = preflightLists(listing('t2'));
+    listsAfterPush(listing('t3'));
+    expect(await push({})).toBe(0);
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+
+  test('another writer unfinished push still refuses with clean single-period message', async () => {
+    await pulledAtT1();
+    const apply = preflightLists(listing('t2'));
+    spyOn(pullKc, 'pullKnowledgeCatalog').mockRejectedValue(
+        new pullKc.UnfinishedPushError('commerce', "its model entry's kcmd-push-state label still says writing"));
+    const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await push({})).toBe(1);
+    expect(apply).not.toHaveBeenCalled();
+    expect(errors(errSpy)).toContain(
+        "Retry 'kcmd push' from the workspace that started the push, then pull. Nothing was pushed.");
+    expect(errors(errSpy)).not.toContain('..');
+    expect(record().pendingPush).toBeUndefined();
+  });
+
+  test('listedWriting with unchanged updateTime blocks fast-path without pendingPush and allows retry with pendingPush', async () => {
+    await pulledAtT1();
+    const writingAtT1 = listing('t1').map(e => e.entryType?.endsWith('/entryTypes/semantic-model') ?
+        {...e, entrySource: {labels: {'kcmd-push-state': 'writing'}}} as Entry : e);
+    const blocked = preflightLists(writingAtT1);
+    spyOn(pullKc, 'pullKnowledgeCatalog').mockRejectedValue(
+        new pullKc.UnfinishedPushError('commerce', "its model entry's kcmd-push-state label still says writing"));
+    const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await push({})).toBe(1);
+    expect(blocked).not.toHaveBeenCalled();
+    expect(errors(errSpy)).toContain(
+        "Retry 'kcmd push' from the workspace that started the push, then pull. Nothing was pushed.");
+    expect(errors(errSpy)).not.toContain('..');
+
+    // Once this workspace owns pendingPush for commerce, retry proceeds past listedWriting.
+    baseMocks();
+    preflightLists(listing('t1'));
+    spyOn(kc, 'applyKnowledgeCatalog').mockRejectedValue(new Error('SIGKILL'));
+    await expect(push({})).rejects.toThrow('SIGKILL');
+    expect(record().pendingPush).toBe(true);
+
+    baseMocks();
+    const retry = preflightLists(writingAtT1);
+    spyOn(pullKc, 'pullKnowledgeCatalog').mockRejectedValue(
+        new pullKc.UnfinishedPushError('commerce', "its model entry's kcmd-push-state label still says writing"));
+    listsAfterPush(listing('t2'));
+    expect(await push({})).toBe(0);
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(record().pendingPush).toBeUndefined();
+  });
+
+  test('pendingPush scopes recovery via pendingModel so interrupted A->B rename refuses unfinished A while recovering unfinished B', async () => {
+    await pulledAtT1();
+
+    // W1 renames locally from 'commerce' (A) to 'renamed_model' (B) and crashes mid-push.
+    fs.rmSync(modelFile());
+    fs.rmSync(profileFile());
+    fs.writeFileSync(
+        path.join(groupDir(), 'renamed_model.yaml'),
+        `version: "0.3.0.dev0/google"\nname: renamed_model\nentities:\n` +
+            `  - name: customers\n    source: bigquery.googleapis.com/projects/p/datasets/d/tables/customers\n` +
+            `    primary_key: [id]\n    fields:\n` +
+            `      - { name: id, datatype: Integer, expression: { sql: id, nonportable_dialects: [{ dialect: BIGQUERY, expression: id }] } }\n`);
+    baseMocks();
+    preflightLists(listing('t1'));
+    spyOn(kc, 'applyKnowledgeCatalog').mockRejectedValue(new Error('SIGKILL'));
+    await expect(push({forceRemove: true, skipSourceCheck: true})).rejects.toThrow('SIGKILL');
+    expect(record().pendingPush).toBe(true);
+    expect(record().model).toBe('commerce');
+    expect(record().pendingModel).toBe('renamed_model');
+
+    // W2 left 'commerce' (A) in writing; W1 retrying 'renamed_model' refuses even under --force-remove.
+    baseMocks();
+    const blockedA = preflightLists(listing('t2'));
+    spyOn(pullKc, 'pullKnowledgeCatalog').mockRejectedValue(
+        new pullKc.UnfinishedPushError('commerce', "its model entry's kcmd-push-state label still says writing"));
+    const errSpyA = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await push({forceRemove: true, skipSourceCheck: true})).toBe(1);
+    expect(blockedA).not.toHaveBeenCalled();
+    expect(errors(errSpyA)).toContain("the last push of model 'commerce' did not finish");
+
+    // W2 left a different model ('other_model') in writing; W1 refuses.
+    baseMocks();
+    const blockedOther = preflightLists(listing('t2'));
+    spyOn(pullKc, 'pullKnowledgeCatalog').mockRejectedValue(
+        new pullKc.UnfinishedPushError('other_model', "its model entry's kcmd-push-state label still says writing"));
+    const errSpyOther = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await push({forceRemove: true, skipSourceCheck: true})).toBe(1);
+    expect(blockedOther).not.toHaveBeenCalled();
+    expect(errors(errSpyOther)).toContain("the last push of model 'other_model' did not finish");
+
+    // W1's own unfinished 'renamed_model' (B) recovers and clears pendingPush/pendingModel.
+    baseMocks();
+    const retryRename = preflightLists(listing('t2'));
+    spyOn(pullKc, 'pullKnowledgeCatalog').mockRejectedValue(
+        new pullKc.UnfinishedPushError('renamed_model', "its model entry's kcmd-push-state label still says writing"));
+    listsAfterPush(listing('t3'));
+    expect(await push({forceRemove: true, skipSourceCheck: true})).toBe(0);
+    expect(retryRename).toHaveBeenCalledTimes(1);
+    expect(record().model).toBe('renamed_model');
+    expect(record().pendingPush).toBeUndefined();
+    expect(record().pendingModel).toBeUndefined();
+  });
+
+  test('dry-run and --validate-only never write pendingPush', async () => {
+    await pulledAtT1();
+    for (const opts of [{validateOnly: true}, {dryRun: true}]) {
+      baseMocks();
+      preflightLists(listing('t1'));
+      expect(await push(opts)).toBe(0);
+      expect(record().pendingPush).toBeUndefined();
+    }
   });
 });
 
@@ -1798,5 +2047,1109 @@ entities:
         });
       }
     }
+  });
+});
+
+describe('reconstructed filename component length safety', () => {
+  const shortModelYaml = (name: string) =>
+      `version: "0.3.0.dev0/google"\nname: ${name}\nentities:\n` +
+      `  - name: Item\n    primary_key: [id]\n    fields:\n      - { name: id, datatype: Integer }\n`;
+  const initScope = () =>
+      fs.writeFileSync(path.join(dir, 'catalog.yaml'), 'scope: semantic-model.test-project.us.commerce_eg\n');
+
+  test('250-byte model passes push and pull; 251-byte refuses push before catalog writes', async () => {
+    const okName = `M${'x'.repeat(249)}`;
+    initScope();
+    fs.mkdirSync(groupDir(), {recursive: true});
+    fs.writeFileSync(path.join(groupDir(), 'short.yaml'), shortModelYaml(okName));
+    const applyOk = preflightLists([]);
+    listsAfterPush([]);
+    expect(await push({deployment: false, skipSourceCheck: true})).toBe(0);
+    expect(applyOk).toHaveBeenCalledTimes(1);
+
+    fs.rmSync(path.join(groupDir(), 'short.yaml'));
+    fs.rmSync(path.join(dir, '.kcmd'), {recursive: true, force: true});
+    baseMocks();
+    catalogHolds(loadModels(shortModelYaml(okName), {bindingOptional: true}).models[0], []);
+    expect(await pull()).toBe(0);
+    expect(fs.existsSync(path.join(groupDir(), `${okName}.yaml`))).toBe(true);
+
+    const badName = `M${'x'.repeat(250)}`;
+    fs.rmSync(path.join(groupDir(), `${okName}.yaml`));
+    fs.writeFileSync(path.join(groupDir(), 'short.yaml'), shortModelYaml(badName));
+    for (const opts of [
+      {deployment: false, skipSourceCheck: true},
+      {deployment: false, skipSourceCheck: true, validateOnly: true},
+    ]) {
+      offlineMocks();
+      const preflight = spyOn(kc, 'preflightKnowledgeCatalog');
+      const apply = spyOn(kc, 'applyKnowledgeCatalog');
+      const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+      expect(await push(opts)).toBe(1);
+      expect(preflight).not.toHaveBeenCalled();
+      expect(apply).not.toHaveBeenCalled();
+      expect(errors(errSpy)).toContain('256 UTF-8 bytes long');
+      expect(errors(errSpy)).toContain('at most 255 bytes');
+    }
+  });
+
+  test('pull rejects stored 500-char model, overlong profile, and overlong overview with zero files written', async () => {
+    initScope();
+    fs.mkdirSync(groupDir(), {recursive: true});
+    const cases = [
+      {name: `M${'x'.repeat(499)}`, bytes: 505},
+      {name: `M${'x'.repeat(250)}`, bytes: 256},
+      {name: `M${'x'.repeat(199)}`, profile: `p${'y'.repeat(41)}`, bytes: 256},
+      {name: `M${'x'.repeat(243)}`, overviewId: `M${'x'.repeat(243)}`, bytes: 256},
+    ];
+    for (const c of cases) {
+      baseMocks();
+      const m = loadModels(shortModelYaml(c.name), {bindingOptional: true}).models[0];
+      if (c.profile) m.profiles = [{name: c.profile, entities: [], relationships: []}];
+      catalogHolds(m, [], c.overviewId ? new Map([[c.overviewId, {content: 'Hi'}]]) : undefined);
+      const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+      expect(await pull({forceRemove: true})).toBe(1);
+      expect(errors(errSpy)).toContain(`${c.bytes} UTF-8 bytes long`);
+      expect(errors(errSpy)).not.toContain('ENAMETOOLONG');
+      expect(fs.readdirSync(groupDir())).toEqual([]);
+    }
+  });
+
+  test('kcmd import and kcmd owl import refuse overlong output filenames without raw ENAMETOOLONG', async () => {
+    initScope();
+    const badName = `M${'x'.repeat(250)}`;
+    const firstParty = path.join(dir, 'short.yaml');
+    fs.writeFileSync(firstParty, shortModelYaml(badName));
+    const thirdPartyBare = path.join(dir, 'vanilla-bare.yaml');
+    fs.writeFileSync(
+        thirdPartyBare,
+        `version: "0.3.0.dev0"\nname: ${badName}\ndatasets:\n` +
+            `  - { name: Item, source: item, fields: [{ name: id, expression: { sql: id } }] }\n`);
+    const thirdPartyValid = path.join(dir, 'vanilla-valid.yaml');
+    fs.writeFileSync(
+        thirdPartyValid,
+        `version: "0.3.0.dev0"\nname: ${badName}\ndatasets:\n` +
+            `  - { name: Item, source: bigquery.googleapis.com/projects/p/datasets/d/tables/item, primary_key: [id], fields: [{ name: id, expression: { sql: id, nonportable_dialects: [{ dialect: BIGQUERY, expression: id }] } }] }\n`);
+    const ttlPath = path.join(dir, `${badName}.ttl`);
+    fs.writeFileSync(ttlPath, '@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<http://ex.org/Item> a owl:Class .\n');
+
+    for (const run of [
+      () => importModel(firstParty, {input: 'first-party', flavor: 'google'}),
+      () => importModel(thirdPartyBare, {flavor: 'google'}),
+      () => importModel(thirdPartyValid, {flavor: 'google'}),
+      () => owl('import', ttlPath, {}),
+    ]) {
+      offlineMocks();
+      const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+      const warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
+      const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+      expect(await run()).toBe(1);
+      expect(errors(logSpy)).not.toContain('converted ');
+      expect(errors(errSpy)).toContain('256 UTF-8 bytes long');
+      expect(errors(errSpy)).not.toContain('ENAMETOOLONG');
+      expect(errors(errSpy)).not.toContain(badName);
+      // Overlong failure is not duplicated as both a Warning and an Error.
+      expect(warnSpy.mock.calls.map(c => c.join(' ')).join('\n')).not.toContain('256 UTF-8 bytes long');
+      expect(fs.existsSync(groupDir())).toBe(false);
+    }
+
+    // Missing catalog.yaml also rejects kcmd owl import before printing the converted summary.
+    fs.rmSync(path.join(dir, 'catalog.yaml'));
+    offlineMocks();
+    const logMissing = spyOn(console, 'log').mockImplementation(() => {});
+    const errMissing = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await owl('import', ttlPath, {})).toBe(1);
+    expect(errors(logMissing)).not.toContain('converted ');
+    expect(errors(errMissing)).toContain('there is no catalog.yaml');
+    initScope();
+
+    // Explicit short --out writes the file with exit 0 and warns consistently for both bare 3P import and owl import.
+    for (const [label, run, outFile] of [
+      ['bare 3P import --out', (out: string) => importModel(thirdPartyBare, {flavor: 'google', out}), path.join(dir, 'out-bare.yaml')],
+      ['valid 3P import --out', (out: string) => importModel(thirdPartyValid, {flavor: 'google', out}), path.join(dir, 'out-valid.yaml')],
+      ['owl import --out', (out: string) => owl('import', ttlPath, {out}), path.join(dir, 'out-owl.yaml')],
+    ] as const) {
+      offlineMocks();
+      const warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
+      const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+      expect(await run(outFile), label).toBe(0);
+      expect(errors(errSpy)).toBe('');
+      expect(fs.existsSync(outFile)).toBe(true);
+      const warns = warnSpy.mock.calls.map(c => c.join(' ')).filter(w => w.includes('256 UTF-8 bytes long'));
+      expect(warns, label).toHaveLength(1);
+    }
+
+    // Explicit overlong --out path fails cleanly and names it as an output path, not reconstructed.
+    // On valid-source 3P imports, --out <dir> and --out <overlong.yaml> deduplicate the warning,
+    // while an overlong parent directory for a short file keeps the separate model-name warning.
+    const overlongOut = path.join(dir, `${badName}.yaml`);
+    const outDir = path.join(dir, 'outdir');
+    for (const [label, run] of [
+      ['bare 3P --out overlong', () => importModel(thirdPartyBare, {flavor: 'google', out: overlongOut})],
+      ['valid 3P --out overlong', () => importModel(thirdPartyValid, {flavor: 'google', out: overlongOut})],
+      ['valid 3P --out dir', () => importModel(thirdPartyValid, {flavor: 'google', out: outDir})],
+      ['owl --out overlong', () => owl('import', ttlPath, {out: overlongOut})],
+    ] as const) {
+      offlineMocks();
+      const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+      const warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
+      const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+      expect(await run(), label).toBe(1);
+      expect(errors(logSpy), label).not.toContain('converted ');
+      expect(errors(errSpy), label).toContain('of output path');
+      expect(errors(errSpy), label).not.toContain('reconstructed');
+      expect(warnSpy.mock.calls.map(c => c.join(' ')).join('\n'), label)
+          .not.toContain('256 UTF-8 bytes long');
+    }
+
+    // Overlong directory segment with a short filename keeps the model-name warning alongside the directory error.
+    offlineMocks();
+    const warnDir = spyOn(console, 'warn').mockImplementation(() => {});
+    const errDir = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await importModel(thirdPartyValid, {
+      flavor: 'google', out: path.join(dir, 'd'.repeat(260), 'short.yaml'),
+    })).toBe(1);
+    expect(errors(errDir)).toContain('260 UTF-8 bytes long');
+    expect(warnDir.mock.calls.map(c => c.join(' ')).join('\n')).toContain('256 UTF-8 bytes long');
+
+    // Without --out, overlong reconstructed filenames fail BEFORE otherModelFiles
+    // (both when the input sits in the entry group as short.yaml and when the
+    // entry group already holds another model) so advice never fails when followed.
+    fs.mkdirSync(groupDir(), {recursive: true});
+    const inGroupInput = path.join(groupDir(), 'short.yaml');
+    fs.writeFileSync(inGroupInput, fs.readFileSync(thirdPartyValid, 'utf8'));
+    offlineMocks();
+    const warnInGroup = spyOn(console, 'warn').mockImplementation(() => {});
+    const errInGroup = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await importModel(inGroupInput, {flavor: 'google'})).toBe(1);
+    expect(errors(errInGroup)).toContain('256 UTF-8 bytes long');
+    expect(errors(errInGroup)).not.toContain('Move the input');
+    expect(errors(errInGroup)).not.toContain(badName);
+    expect(warnInGroup.mock.calls.map(c => c.join(' ')).join('\n')).not.toContain('256 UTF-8 bytes long');
+    fs.rmSync(inGroupInput);
+
+    const existing = path.join(groupDir(), 'existing.yaml');
+    fs.writeFileSync(existing, shortModelYaml('existing'));
+    offlineMocks();
+    const warnExisting = spyOn(console, 'warn').mockImplementation(() => {});
+    const errExisting = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await importModel(thirdPartyValid, {flavor: 'google'})).toBe(1);
+    expect(errors(errExisting)).toContain('256 UTF-8 bytes long');
+    expect(errors(errExisting)).not.toContain('already holds another model');
+    expect(warnExisting.mock.calls.map(c => c.join(' ')).join('\n')).not.toContain('256 UTF-8 bytes long');
+    fs.rmSync(existing);
+
+    // First-party vanilla-to-Google import with an overlong profile filename
+    // and --out <file>.yaml reports the 255-byte limit instead of advising --out <dir>.
+    const multiInput = path.join(dir, 'vanilla-multi.yaml');
+    const longStem = `M${'x'.repeat(244)}`; // M245.yaml = 250B, M245.profile.prod.yaml = 263B
+    fs.writeFileSync(
+        multiInput,
+        `version: "0.3.0.dev0"\nname: ${longStem}\ndatasets:\n` +
+            `  - { name: Item, source: bigquery.googleapis.com/projects/p/datasets/d/tables/item, primary_key: [id], fields: [{ name: id, expression: { sql: id, nonportable_dialects: [{ dialect: BIGQUERY, expression: id }] } }] }\n` +
+            `nonportable_extensions:\n  - vendor_name: GOOGLE\n    data:\n      profiles:\n        - name: prod\n          entities: []\n`);
+    offlineMocks();
+    const warnMulti = spyOn(console, 'warn').mockImplementation(() => {});
+    const errMulti = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await importModel(multiInput, {input: 'first-party', flavor: 'google', out: path.join(dir, 'short.yaml')})).toBe(1);
+    expect(errors(errMulti)).toContain('263 UTF-8 bytes long');
+    expect(errors(errMulti)).not.toContain('name a directory instead');
+    expect(errors(errMulti)).not.toContain(longStem);
+    expect(warnMulti.mock.calls.map(c => c.join(' ')).join('\n')).not.toContain('263 UTF-8 bytes long');
+  });
+
+  test('short-stem Google model with sibling profile reports 255-byte limit instead of impossible rename advice', async () => {
+    initScope();
+    fs.mkdirSync(groupDir(), {recursive: true});
+    const profYaml = 'name: prod\nentities: []\n';
+    for (const [name, expectedBytes] of [
+      [`M${'x'.repeat(244)}`, 263], // M245.yaml = 250B, M245.profile.prod.yaml = 263B
+      [`M${'x'.repeat(250)}`, 256], // M251.yaml = 256B
+    ] as const) {
+      const mPath = path.join(groupDir(), 'short.yaml');
+      const pPath = path.join(groupDir(), 'short.profile.prod.yaml');
+      fs.writeFileSync(mPath, shortModelYaml(name));
+      fs.writeFileSync(pPath, profYaml);
+
+      for (const [label, run] of [
+        ['push --validate-only', () => push({validateOnly: true, deployment: false, skipSourceCheck: true})],
+        ['import --input first-party', () => importModel(mPath, {input: 'first-party', flavor: 'google'})],
+      ] as const) {
+        offlineMocks();
+        const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+        const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+        expect(await run(), `${name.length} ${label}`).toBe(1);
+        const out = [errors(errSpy), errors(logSpy)].join('\n');
+        expect(out, `${name.length} ${label}`).toContain(`${expectedBytes} UTF-8 bytes long`);
+        expect(out, `${name.length} ${label}`).not.toContain('name the model file and its profile files after');
+      }
+      offlineMocks();
+      await expect(profiles({})).rejects.toThrow(`${expectedBytes} UTF-8 bytes long`);
+    }
+
+    // A vanilla 0.3.0.dev0 short-stem model with a stray sibling profile reports
+    // vanillaSiblingError instead of a Google-flavor reconstructed profile filename error.
+    const m245 = `M${'x'.repeat(244)}`;
+    const mPath = path.join(groupDir(), 'short.yaml');
+    const pPath = path.join(groupDir(), 'short.profile.prod.yaml');
+    fs.writeFileSync(
+        mPath,
+        `version: "0.3.0.dev0"\nname: ${m245}\ndatasets:\n` +
+            `  - { name: Item, source: bigquery.googleapis.com/projects/p/datasets/d/tables/item, primary_key: [id], fields: [{ name: id, expression: { sql: id } }] }\n`);
+    fs.writeFileSync(pPath, profYaml);
+    offlineMocks();
+    const errPush = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await push({validateOnly: true, deployment: false, skipSourceCheck: true})).toBe(1);
+    expect(errors(errPush)).toContain('sibling profile files are Google-flavor only');
+    expect(errors(errPush)).not.toContain('263 UTF-8 bytes long');
+    offlineMocks();
+    await expect(profiles({})).rejects.toThrow('sibling profile files are Google-flavor only');
+    offlineMocks();
+    const errImp = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await importModel(mPath, {input: 'first-party', flavor: 'google'})).toBe(1);
+    expect(errors(errImp)).toContain('sibling profile files are Google-flavor only');
+  });
+
+  test('pull staleLocal refusal does not advise an overlong >255-byte profile rename and following advice succeeds', async () => {
+    initScope();
+    fs.mkdirSync(groupDir(), {recursive: true});
+    const m245 = `M${'x'.repeat(244)}`;
+    const shortM = path.join(groupDir(), 'short.yaml');
+    const shortP = path.join(groupDir(), 'short.profile.prod.yaml');
+    fs.writeFileSync(shortM, shortModelYaml(m245));
+    fs.writeFileSync(shortP, 'name: prod\nentities: []\n');
+    const remote = loadModels(shortModelYaml(m245), {bindingOptional: true}).models[0];
+
+    baseMocks();
+    catalogHolds(remote, []);
+    const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await pull()).toBe(1);
+    const msg = errors(errSpy);
+    expect(msg).toContain("delete 'short.profile.prod.yaml'");
+    expect(msg).toContain(`rename 'short.yaml' to '${m245}.yaml'`);
+    expect(msg).not.toContain(`${m245}.profile.prod.yaml`);
+    expect(msg).not.toContain('to keep');
+
+    // Follow the advised choice on disk and confirm pull succeeds cleanly.
+    fs.rmSync(shortP);
+    fs.renameSync(shortM, path.join(groupDir(), `${m245}.yaml`));
+    baseMocks();
+    catalogHolds(remote, []);
+    expect(await pull()).toBe(0);
+  });
+
+  test('pull conflict copies and deletion notes cap filenames to 255 UTF-8 bytes and resolve cleanly', async () => {
+    initScope();
+    // 255-byte model file (250 + 5), 255-byte profile file (200 + 9 + 41 + 5), and 255-byte overview (243 + 12).
+    const model250 = `M${'x'.repeat(249)}`;
+    const base250 = loadModels(shortModelYaml(model250), {bindingOptional: true}).models[0];
+    baseMocks();
+    catalogHolds(base250, listing('t1'));
+    expect(await pull()).toBe(0);
+
+    const local250 = path.join(groupDir(), `${model250}.yaml`);
+    fs.writeFileSync(local250, fs.readFileSync(local250, 'utf8') + '\ndescription: local edit\n');
+    const remote250 = {...base250, description: 'remote edit'};
+    baseMocks();
+    catalogHolds(remote250, listing('t2'));
+    const err250 = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await pull()).toBe(1);
+    const msg250 = errors(err250);
+    expect(msg250).not.toContain('ENAMETOOLONG');
+    const copyMatch = msg250.match(/\.kcmd\/conflicts\/semantic-model\/\S+\.remote\.yaml/);
+    expect(copyMatch).not.toBeNull();
+    const copyPath = path.join(dir, copyMatch![0]);
+    expect(Buffer.byteLength(path.basename(copyPath), 'utf8')).toBeLessThanOrEqual(255);
+    expect(fs.existsSync(copyPath)).toBe(true);
+    expect(fs.readFileSync(copyPath, 'utf8')).toContain('remote edit');
+
+    // Follow-the-advice resolution: delete the conflict copy and re-run kcmd pull.
+    fs.rmSync(copyPath);
+    baseMocks();
+    catalogHolds(remote250, listing('t2'));
+    expect(await pull()).toBe(0);
+    expect(record().files[Object.keys(record().files)[0]].conflict).toBeUndefined();
+
+    // 255-byte profile remote-deletion note + 255-byte overview conflict copy.
+    fs.rmSync(groupDir(), {recursive: true, force: true});
+    fs.rmSync(path.join(dir, '.kcmd'), {recursive: true, force: true});
+    const model200 = `M${'x'.repeat(199)}`;
+    const prof41 = `p${'y'.repeat(40)}`;
+    const baseProf = loadModels(shortModelYaml(model200), {bindingOptional: true}).models[0];
+    baseProf.profiles = [{name: prof41, entities: [], relationships: []}];
+    baseMocks();
+    catalogHolds(baseProf, listing('t1'));
+    expect(await pull()).toBe(0);
+
+    const localProf = path.join(groupDir(), `${model200}.profile.${prof41}.yaml`);
+    fs.writeFileSync(localProf, fs.readFileSync(localProf, 'utf8') + '\n# local profile edit\n');
+    const remoteNoProf = loadModels(shortModelYaml(model200), {bindingOptional: true}).models[0];
+    baseMocks();
+    catalogHolds(remoteNoProf, listing('t2'));
+    const errProf = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await pull()).toBe(1);
+    const noteMatch = errors(errProf).match(/\.kcmd\/conflicts\/semantic-model\/\S+\.remote\.yaml/);
+    expect(noteMatch).not.toBeNull();
+    const notePath = path.join(dir, noteMatch![0]);
+    expect(Buffer.byteLength(path.basename(notePath), 'utf8')).toBeLessThanOrEqual(255);
+    expect(fs.readFileSync(notePath, 'utf8')).toContain('was deleted in Knowledge Catalog');
+    fs.rmSync(notePath);
+    baseMocks();
+    catalogHolds(remoteNoProf, listing('t2'));
+    expect(await pull()).toBe(0);
+
+    // 255-byte overview sidecar conflict.
+    fs.rmSync(groupDir(), {recursive: true, force: true});
+    fs.rmSync(path.join(dir, '.kcmd'), {recursive: true, force: true});
+    const model243 = `M${'x'.repeat(242)}`;
+    const base243 = loadModels(shortModelYaml(model243), {bindingOptional: true}).models[0];
+    baseMocks();
+    catalogHolds(base243, listing('t1'), new Map([[model243, {content: 'Base overview'}]]));
+    expect(await pull()).toBe(0);
+
+    const localOv = path.join(groupDir(), `${model243}.overview.md`);
+    fs.writeFileSync(localOv, 'Local overview edit\n');
+    baseMocks();
+    catalogHolds(base243, listing('t2'), new Map([[model243, {content: 'Remote overview edit'}]]));
+    const errOv = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await pull()).toBe(1);
+    const ovMatch = errors(errOv).match(/\.kcmd\/conflicts\/semantic-model\/\S+\.remote\.md/);
+    expect(ovMatch).not.toBeNull();
+    const ovCopy = path.join(dir, ovMatch![0]);
+    expect(Buffer.byteLength(path.basename(ovCopy), 'utf8')).toBeLessThanOrEqual(255);
+    expect(fs.readFileSync(ovCopy, 'utf8')).toContain('Remote overview edit');
+    fs.rmSync(ovCopy);
+    baseMocks();
+    catalogHolds(base243, listing('t2'), new Map([[model243, {content: 'Remote overview edit'}]]));
+    expect(await pull()).toBe(0);
+  });
+});
+
+describe('sync recovery and staleLocal safety (b/601548256..b/601549598)', () => {
+  const writeCorruptSyncState = (content: string) => {
+    const file = syncStatePath(dir);
+    fs.mkdirSync(path.dirname(file), {recursive: true});
+    fs.writeFileSync(file, content, 'utf8');
+  };
+
+  test('b/601548256: corrupt sync-state recovery wording distinguishes OKF, semantic, and split workspaces under flag off and on', async () => {
+    // OKF keeps its existing preservation wording.
+    writeCorruptSyncState('{bad json');
+    expect(() => readSyncState(dir, GROUP))
+        .toThrow(/locally edited files that differ from Knowledge Catalog will be preserved and reported as conflicts/);
+    expect(() => writeSyncStateSection(
+        dir, GROUP, 'semanticModel', {model: 'commerce', files: {}}, 'semantic'))
+        .toThrow(/Back up any locally edited model, profile, and overview files first/);
+    expect(() => writeSyncStateSection(dir, GROUP, 'entries', {}, 'split'))
+        .toThrow(/OKF bundle files are preserved as conflicts, whereas semantic model files are overwritten/);
+
+    for (const flag of ['0', '1'] as const) {
+      await withOssie03KcMetadata(flag, async () => {
+        // Pure semantic workspace: push and pull both advise backing up first and warn pull overwrites.
+        writeWorkspace();
+        writeCorruptSyncState('{bad json');
+        baseMocks();
+        preflightLists(listing('t1'));
+        const preflightSpy = spyOn(kc, 'preflightKnowledgeCatalog');
+        const errPush = spyOn(console, 'error').mockImplementation(() => {});
+        expect(await push({})).toBe(1);
+        expect(preflightSpy).not.toHaveBeenCalled();
+        const pushMsg = errors(errPush);
+        expect(pushMsg).toContain('Back up any locally edited model, profile, and overview files first');
+        expect(pushMsg).toContain("Without sync state, semantic 'kcmd pull' overwrites local files with Knowledge Catalog's version.");
+        expect(pushMsg).not.toContain('will be preserved and reported as conflicts');
+
+        baseMocks();
+        catalogHolds(MODEL, listing('t1'));
+        await expect(pull()).rejects.toThrow(
+            /Back up any locally edited model, profile, and overview files first[\s\S]*overwrites local files/);
+
+        // Corrupt sync state must fail before --force-remove deletes stale local files
+        // under both KCMD_OSSIE_0_3_KC_METADATA=0 and =1.
+        const stalePath = path.join(groupDir(), 'mysales.yaml');
+        fs.writeFileSync(stalePath, MODEL_YAML);
+        baseMocks();
+        catalogHolds(MODEL, listing('t1'));
+        await expect(pull({forceRemove: true})).rejects.toThrow(
+            /Back up any locally edited model, profile, and overview files first/);
+        expect(fs.existsSync(stalePath)).toBe(true);
+        fs.rmSync(stalePath, {force: true});
+
+        // Split context-set workspace: both semantic-leg corruption and OKF-leg corruption use split wording.
+        fs.writeFileSync(
+            path.join(dir, 'catalog.yaml'),
+            'scope: context-set.test-project.us.commerce_eg\n');
+        fs.mkdirSync(path.join(dir, 'bundle'), {recursive: true});
+        writeCorruptSyncState('{bad json');
+        baseMocks();
+        const errSplitPush = spyOn(console, 'error').mockImplementation(() => {});
+        expect(await push({})).toBe(1);
+        const splitPushMsg = errors(errSplitPush);
+        expect(splitPushMsg).toContain('Back up any locally edited semantic model, profile, and overview files first');
+        expect(splitPushMsg).toContain('OKF bundle files are preserved as conflicts, whereas semantic model files are overwritten');
+
+        // Malformed OKF entries section with valid semanticModel hits OKF leg in split workspace,
+        // and must fail before pullSemanticModel deletes stale files or writes pulled files.
+        writeCorruptSyncState(JSON.stringify({
+          version: 1,
+          entryGroup: GROUP,
+          semanticModel: {model: 'commerce', files: {}},
+          entries: 'broken',
+        }));
+        baseMocks();
+        const errSplitOkf = spyOn(console, 'error').mockImplementation(() => {});
+        expect(await push({})).toBe(1);
+        expect(errors(errSplitOkf)).toContain(
+            'OKF bundle files are preserved as conflicts, whereas semantic model files are overwritten');
+
+        fs.rmSync(modelFile(), {force: true});
+        fs.writeFileSync(stalePath, MODEL_YAML);
+        baseMocks();
+        catalogHolds(MODEL, listing('t1'));
+        await expect(pull({forceRemove: true})).rejects.toThrow(
+            /OKF bundle files are preserved as conflicts, whereas semantic model files are overwritten/);
+        expect(fs.existsSync(stalePath)).toBe(true);
+        expect(fs.existsSync(modelFile())).toBe(false);
+        fs.rmSync(stalePath, {force: true});
+      });
+    }
+  });
+
+  test('b/601548193: deleting conflict copy does not resolve against an unseen W2 push or recreated/deleted file', async () => {
+    const CHANGED2 = pulledForm(MODEL_YAML.replace(
+        '  - name: Customer\n', '  - name: Customer\n    description: Unseen W2 push.\n'));
+
+    for (const flag of ['0', '1'] as const) {
+      await withOssie03KcMetadata(flag, async () => {
+        fs.rmSync(dir, {recursive: true, force: true});
+        fs.mkdirSync(dir, {recursive: true});
+        process.chdir(dir);
+
+        // 1. Model file conflict against CHANGED, then W2 pushes unseen CHANGED2.
+        writeWorkspace();
+        baseMocks();
+        catalogHolds(MODEL, listing('t1'));
+        expect(await pull()).toBe(0);
+
+        const edited = describedLocally(fs.readFileSync(modelFile(), 'utf8'));
+        fs.writeFileSync(modelFile(), edited);
+        baseMocks();
+        catalogHolds(CHANGED, listing('t2'));
+        expect(await pull()).toBe(1);
+        expect(record().files[MODEL_PATH].conflictRemoteDigest).toBe(digestOf(CHANGED));
+        expect(fs.readFileSync(conflictCopy(), 'utf8')).toContain('A buyer.');
+
+        // W1 resolves against CHANGED and deletes .remote.yaml, while W2 pushes CHANGED2.
+        fs.rmSync(conflictCopy());
+        baseMocks();
+        catalogHolds(CHANGED2, listing('t3'));
+        expect(await pull()).toBe(1);
+        expect(fs.readFileSync(modelFile(), 'utf8')).toBe(edited);
+        expect(fs.readFileSync(conflictCopy(), 'utf8')).toContain('Unseen W2 push.');
+        expect(record().files[MODEL_PATH].conflictRemoteDigest).toBe(digestOf(CHANGED2));
+
+        // Push still refuses because catalog holds unseen CHANGED2.
+        baseMocks();
+        const blocked = preflightLists(listing('t3'));
+        catalogHolds(CHANGED2, listing('t3'));
+        expect(await push({})).toBe(1);
+        expect(blocked).not.toHaveBeenCalled();
+
+        // Deleting the updated .remote.yaml while catalog stays at CHANGED2 resolves cleanly.
+        fs.rmSync(conflictCopy());
+        baseMocks();
+        catalogHolds(CHANGED2, listing('t3'));
+        expect(await pull()).toBe(0);
+        expect(record().files[MODEL_PATH].conflict).toBeUndefined();
+        expect(record().files[MODEL_PATH].conflictRemoteDigest).toBeUndefined();
+        baseMocks();
+        const apply = preflightLists(listing('t3'));
+        listsAfterPush(listing('t4'));
+        expect(await push({})).toBe(0);
+        expect(apply).toHaveBeenCalledTimes(1);
+
+        // 2. Deleted-then-recreated overview sidecar conflict.
+        const ovPath = path.join(groupDir(), 'commerce.overview.md');
+        const ovRel = 'catalog/EntryGroups/commerce_eg/commerce.overview.md';
+        const ovCopy = path.join(
+            dir, '.kcmd', 'conflicts', 'semantic-model', 'catalog', 'EntryGroups',
+            'commerce_eg', 'commerce.overview.remote.md');
+        baseMocks();
+        catalogHolds(MODEL, listing('t5'), new Map([['commerce', {content: 'Base ov.\n'}]]));
+        expect(await pull()).toBe(0);
+
+        fs.writeFileSync(ovPath, 'Local ov edit.\n');
+        baseMocks();
+        catalogHolds(MODEL, listing('t6'), new Map());
+        expect(await pull()).toBe(1);
+        expect(record().files[ovRel].remoteDeleted).toBe(true);
+        expect(record().files[ovRel].conflictRemoteDigest).toBeUndefined();
+        expect(fs.readFileSync(ovCopy, 'utf8')).toContain('was deleted in Knowledge Catalog');
+
+        // W1 deletes the deletion note, while W2 recreates the overview with unseen content.
+        fs.rmSync(ovCopy);
+        baseMocks();
+        catalogHolds(MODEL, listing('t7'), new Map([['commerce', {content: 'Recreated by W2.\n'}]]));
+        expect(await pull()).toBe(1);
+        expect(fs.readFileSync(ovPath, 'utf8')).toBe('Local ov edit.\n');
+        expect(fs.readFileSync(ovCopy, 'utf8')).toContain('Recreated by W2.');
+        expect(record().files[ovRel].remoteDeleted).toBeUndefined();
+        expect(record().files[ovRel].conflictRemoteDigest).toBeDefined();
+
+        // Push still refuses against recreated overview.
+        baseMocks();
+        const blockedOv = preflightLists(listing('t7'));
+        catalogHolds(MODEL, listing('t7'), new Map([['commerce', {content: 'Recreated by W2.\n'}]]));
+        expect(await push({})).toBe(1);
+        expect(blockedOv).not.toHaveBeenCalled();
+
+        // 3. Reverse symmetry: profile content conflict then W2 deletes profile.
+        //    Clean up the unresolved overview conflict from step 2 first.
+        fs.rmSync(ovPath);
+        fs.rmSync(ovCopy);
+        const profCopy = conflictCopy('commerce.profile.prod');
+        baseMocks();
+        catalogHolds(MODEL, listing('t8'));
+        expect(await pull()).toBe(0);
+        fs.writeFileSync(profileFile(), fs.readFileSync(profileFile(), 'utf8') + '\n# local prof\n');
+        baseMocks();
+        catalogHolds(REBOUND, listing('t9'));
+        expect(await pull()).toBe(1);
+        expect(record().files[PROFILE_PATH].conflictRemoteDigest).toBe(
+            digestOf(REBOUND, 'commerce.profile.prod.yaml'));
+        fs.rmSync(profCopy);
+        baseMocks();
+        catalogHolds(UNPROFILED, listing('t10'));
+        expect(await pull()).toBe(1);
+        expect(record().files[PROFILE_PATH].remoteDeleted).toBe(true);
+        expect(record().files[PROFILE_PATH].conflictRemoteDigest).toBeUndefined();
+        expect(fs.readFileSync(profCopy, 'utf8')).toContain('was deleted in Knowledge Catalog');
+        // 4. Active conflict bypasses planPull's `unmoved` fast-path even when
+        //    listed timestamps match base.entries, and reverting the catalog to
+        //    rec.remoteDigest clears conflict flags and `.remote.*` while
+        //    preserving local edits.
+        fs.rmSync(dir, {recursive: true, force: true});
+        fs.mkdirSync(dir, {recursive: true});
+        process.chdir(dir);
+        writeWorkspace();
+        baseMocks();
+        catalogHolds(MODEL, listing('t1'));
+        expect(await pull()).toBe(0);
+        const edited4 = describedLocally(fs.readFileSync(modelFile(), 'utf8'));
+        fs.writeFileSync(modelFile(), edited4);
+        baseMocks();
+        catalogHolds(CHANGED, listing('t2'));
+        expect(await pull()).toBe(1);
+        expect(record().entries).toEqual(entryTimes(listing('t1')));
+        // Delete .remote.yaml and pull unseen CHANGED2 with t1 timestamps
+        // (matching base.entries): !hasConflict forces live digest check.
+        fs.rmSync(conflictCopy());
+        baseMocks();
+        catalogHolds(CHANGED2, listing('t1'));
+        expect(await pull()).toBe(1);
+        expect(fs.readFileSync(conflictCopy(), 'utf8')).toContain('Unseen W2 push.');
+        expect(record().files[MODEL_PATH].conflictRemoteDigest).toBe(digestOf(CHANGED2));
+        // pushRefusal must also bypass nothingMoved while a conflict is active,
+        // even when listed timestamps still match base.entries (t1).
+        baseMocks();
+        const blockedAtT1 = preflightLists(listing('t1'));
+        catalogHolds(CHANGED2, listing('t1'));
+        expect(await push({})).toBe(1);
+        expect(blockedAtT1).not.toHaveBeenCalled();
+        // Catalog reverts to MODEL (matching rec.remoteDigest): clears conflict
+        // flag, conflictRemoteDigest, and .remote.yaml while keeping edited4.
+        baseMocks();
+        catalogHolds(MODEL, listing('t1'));
+        expect(await pull()).toBe(0);
+        expect(record().files[MODEL_PATH].conflict).toBeUndefined();
+        expect(record().files[MODEL_PATH].conflictRemoteDigest).toBeUndefined();
+        expect(fs.existsSync(conflictCopy())).toBe(false);
+        expect(fs.readFileSync(modelFile(), 'utf8')).toBe(edited4);
+
+        // 5. Orphan conflict-revert cleanup: both sides add a profile (conflict
+        //    with no base remoteDigest), then catalog drops it back to base.
+        fs.rmSync(dir, {recursive: true, force: true});
+        fs.mkdirSync(dir, {recursive: true});
+        process.chdir(dir);
+        writeWorkspace(UNPROFILED);
+        baseMocks();
+        catalogHolds(UNPROFILED, listing('t1'));
+        expect(await pull()).toBe(0);
+        const localProf = PROD_PROFILE.replaceAll('cust_key', 'cust_local');
+        fs.writeFileSync(profileFile(), localProf);
+        baseMocks();
+        catalogHolds(MODEL, listing('t2'));
+        expect(await pull()).toBe(1);
+        expect(record().files[PROFILE_PATH].conflict).toBe(true);
+        expect(record().files[PROFILE_PATH].remoteDigest).toBeUndefined();
+        expect(fs.existsSync(conflictCopy('commerce.profile.prod'))).toBe(true);
+        // Catalog reverts to UNPROFILED: clears conflict and .remote.yaml while
+        // preserving the local profile file.
+        baseMocks();
+        catalogHolds(UNPROFILED, listing('t3'));
+        expect(await pull()).toBe(0);
+        expect(record().files[PROFILE_PATH].conflict).toBeUndefined();
+        expect(record().files[PROFILE_PATH].conflictRemoteDigest).toBeUndefined();
+        expect(fs.existsSync(conflictCopy('commerce.profile.prod'))).toBe(false);
+        expect(fs.readFileSync(profileFile(), 'utf8')).toBe(localProf);
+      });
+    }
+
+    // Schema validation rejects non-string conflictRemoteDigest.
+    writeSyncStateSection(dir, GROUP, 'semanticModel', {
+      model: 'commerce',
+      files: {[MODEL_PATH]: {conflict: true, conflictRemoteDigest: 123}},
+    });
+    expect(() => new SemanticSyncState(dir, SCOPE).record)
+        .toThrow('Malformed semantic model sync state');
+  });
+
+  test('b/601549183: local edits saved during an in-flight push are preserved on the next pull', async () => {
+    for (const flag of ['0', '1'] as const) {
+      await withOssie03KcMetadata(flag, async () => {
+        fs.rmSync(dir, {recursive: true, force: true});
+        fs.mkdirSync(dir, {recursive: true});
+        process.chdir(dir);
+
+        const ovPath = path.join(groupDir(), 'commerce.overview.md');
+        const ovRel = 'catalog/EntryGroups/commerce_eg/commerce.overview.md';
+        const extraOv = path.join(groupDir(), 'commerce', 'entities', 'Customer.overview.md');
+        writeWorkspace();
+        fs.writeFileSync(ovPath, 'Initial overview.\n');
+        baseMocks();
+        catalogHolds(MODEL, listing('t1'), new Map([['commerce', {content: 'Initial overview.\n'}]]));
+        expect(await pull()).toBe(0);
+
+        const pushedModel = fs.readFileSync(modelFile(), 'utf8') + '\n# pushed\n';
+        const pushedProfile = fs.readFileSync(profileFile(), 'utf8') + '\n# pushed prof\n';
+        const pushedOv = 'Pushed overview.\n';
+        fs.writeFileSync(modelFile(), pushedModel);
+        fs.writeFileSync(profileFile(), pushedProfile);
+        fs.writeFileSync(ovPath, pushedOv);
+
+        const unsentModel = pushedModel + '# unsent edit during push\n';
+        const unsentProfile = pushedProfile + '# unsent prof edit during push\n';
+        const unsentOv = 'Unsent overview edit during push.\n';
+
+        baseMocks();
+        preflightLists(listing('t1'));
+        spyOn(kc, 'applyKnowledgeCatalog').mockImplementation(async () => {
+          // Mutate all three files and create a new unsent overview while RPCs are in flight.
+          fs.writeFileSync(modelFile(), unsentModel);
+          fs.writeFileSync(profileFile(), unsentProfile);
+          fs.writeFileSync(ovPath, unsentOv);
+          fs.mkdirSync(path.dirname(extraOv), {recursive: true});
+          fs.writeFileSync(extraOv, 'Unsent new entity overview.\n');
+          return {
+            success: true, created: 0, updated: 1, unchangedEntries: 0,
+            deleted: 0, linked: 0, unchangedLinks: 0, unlinked: 0,
+            warnings: [], plan: [], mutatedCatalog: true, anchorUpdateTime: 't2',
+          };
+        });
+        listsAfterPush(listing('t2'));
+        expect(await push({})).toBe(0);
+
+        expect(record().files[MODEL_PATH].localDigest).toBe(sha256Text(pushedModel));
+        expect(record().files[PROFILE_PATH].localDigest).toBe(sha256Text(pushedProfile));
+        expect(record().files[ovRel].localDigest).toBe(sha256Text(pushedOv));
+        expect(record().files['catalog/EntryGroups/commerce_eg/commerce/entities/Customer.overview.md'])
+            .toBeUndefined();
+
+        // Next pull against the pushed catalog state keeps every unsent local edit.
+        baseMocks();
+        catalogHolds(MODEL, listing('t2'), new Map([['commerce', {content: pushedOv}]]));
+        expect(await pull()).toBe(0);
+        expect(fs.readFileSync(modelFile(), 'utf8')).toBe(unsentModel);
+        expect(fs.readFileSync(profileFile(), 'utf8')).toBe(unsentProfile);
+        expect(fs.readFileSync(ovPath, 'utf8')).toBe(unsentOv);
+        expect(fs.readFileSync(extraOv, 'utf8')).toBe('Unsent new entity overview.\n');
+      });
+    }
+  });
+
+  test('b/601549439: pre-write 403 clears pendingPush, while 500 keeps pendingPush and mid-write pins pendingAnchorUpdateTime against W2', async () => {
+    for (const flag of ['0', '1'] as const) {
+      await withOssie03KcMetadata(flag, async () => {
+        fs.rmSync(dir, {recursive: true, force: true});
+        fs.mkdirSync(dir, {recursive: true});
+        process.chdir(dir);
+
+        // 1. Deterministic pre-write 403 on first push ever (no prior record) leaves no record.
+        writeWorkspace();
+        baseMocks();
+        spyOn(CatalogClient.prototype, 'getEntryGroup').mockResolvedValue({status: 200, result: {}} as any);
+        spyOn(CatalogClient.prototype, 'listEntries').mockImplementation(async function*() {} as any);
+        spyOn(CatalogClient.prototype, 'createEntry').mockResolvedValue({status: 403, message: 'permission denied'});
+        expect(await push({skipSourceCheck: true})).toBe(1);
+        expect(record()).toBeUndefined();
+
+        // 2. Deterministic pre-write 403 on synced workspace restores prevRecord (no stale pendingPush),
+        //    so W1 refuses W2's later interrupted push.
+        baseMocks();
+        catalogHolds(MODEL, listing('t1'));
+        expect(await pull()).toBe(0);
+        const before = structuredClone(record());
+        fs.writeFileSync(modelFile(), describedLocally(fs.readFileSync(modelFile(), 'utf8')));
+
+        const entries = structuredClone(generateCatalogResources(MODEL, SCOPE).entries);
+        const anchor = entries.find(e => e.name.endsWith('/entries/commerce'))!;
+        const byName = new Map(entries.map(e => [e.name, e]));
+        const stubKcForWrite = (failOn: 'anchor403' | 'anchor500' | 'child', anchorTime: string) => {
+          spyOn(CatalogClient.prototype, 'getEntryGroup').mockResolvedValue({status: 200, result: {}} as any);
+          spyOn(CatalogClient.prototype, 'listEntries').mockImplementation(async function*() {
+            for (const e of byName.values()) {
+              yield {name: e.name, entryType: e.entryType, updateTime: 't1', entrySource: e.entrySource} as Entry;
+            }
+          } as any);
+          spyOn(CatalogClient.prototype, 'lookupEntry').mockImplementation(async (_p, _l, name) => {
+            const found = byName.get(name);
+            return found ? {status: 200, result: structuredClone(found)} : {status: 404};
+          });
+          spyOn(CatalogClient.prototype, 'lookupEntryLinks').mockResolvedValue({status: 200, result: []});
+          spyOn(CatalogClient.prototype, 'createEntry').mockResolvedValue({status: 409, message: 'exists'});
+          spyOn(CatalogClient.prototype, 'updateEntry').mockImplementation(async (entry) => {
+            if (entry.name === anchor.name) {
+              if (failOn === 'anchor403') return {status: 403, message: 'pre-write 403'};
+              if (failOn === 'anchor500') return {status: 500, message: 'ambiguous 500'};
+              return {status: 200, result: {...structuredClone(entry), updateTime: anchorTime}};
+            }
+            if (failOn === 'child') return {status: 500, message: 'mid-write 500'};
+            return {status: 200, result: {...structuredClone(entry), updateTime: anchorTime}};
+          });
+        };
+
+        baseMocks();
+        stubKcForWrite('anchor403', 't2');
+        expect(await push({skipSourceCheck: true})).toBe(1);
+        expect(record()).toEqual(before);
+        expect(record().pendingPush).toBeUndefined();
+
+        // Ambiguous 500 on anchor write keeps pendingPush rather than restoring prevRecord.
+        baseMocks();
+        stubKcForWrite('anchor500', 't2');
+        expect(await push({skipSourceCheck: true})).toBe(1);
+        expect(record().pendingPush).toBe(true);
+        expect(record().pendingModel).toBe('commerce');
+
+        // Restore clean baseline before testing W2 refusal after deterministic 403.
+        writeSyncStateSection(dir, GROUP, 'semanticModel', before);
+        baseMocks();
+        stubKcForWrite('anchor403', 't2');
+        expect(await push({skipSourceCheck: true})).toBe(1);
+        expect(record()).toEqual(before);
+
+        // W2 starts a push and crashes leaving anchor writing -> W1 refuses.
+        baseMocks();
+        const blocked = preflightLists(listing('t2'));
+        spyOn(pullKc, 'pullKnowledgeCatalog').mockRejectedValue(
+            new pullKc.UnfinishedPushError(
+                'commerce', "its model entry's kcmd-push-state label still says writing", 't2'));
+        expect(await push({})).toBe(1);
+        expect(blocked).not.toHaveBeenCalled();
+
+        // 3. Mid-write 500 (anchor written at t2, child fails 500) records pendingAnchorUpdateTime='t2'.
+        baseMocks();
+        stubKcForWrite('child', 't2');
+        expect(await push({skipSourceCheck: true})).toBe(1);
+        expect(record().pendingPush).toBe(true);
+        expect(record().pendingAnchorUpdateTime).toBe('t2');
+
+        // A retry that fails deterministically before mutating the catalog restores
+        // the prior {pendingPush, pendingAnchorUpdateTime} record intact.
+        baseMocks();
+        stubKcForWrite('anchor403', 't2');
+        spyOn(pullKc, 'pullKnowledgeCatalog').mockRejectedValue(
+            new pullKc.UnfinishedPushError(
+                'commerce', "its model entry's kcmd-push-state label still says writing", 't2'));
+        expect(await push({skipSourceCheck: true})).toBe(1);
+        expect(record().pendingPush).toBe(true);
+        expect(record().pendingAnchorUpdateTime).toBe('t2');
+
+        // W2 later crashes leaving anchor writing at t3 (!== t2) -> W1 refuses!
+        baseMocks();
+        const blockedW2 = preflightLists(listing('t3'));
+        spyOn(pullKc, 'pullKnowledgeCatalog').mockRejectedValue(
+            new pullKc.UnfinishedPushError(
+                'commerce', "its model entry's kcmd-push-state label still says writing", 't3'));
+        expect(await push({})).toBe(1);
+        expect(blockedW2).not.toHaveBeenCalled();
+
+        // When anchor is still W1's own t2 -> W1 retries and finishes cleanly.
+        baseMocks();
+        const retryOwn = preflightLists(listing('t2'));
+        spyOn(pullKc, 'pullKnowledgeCatalog').mockRejectedValue(
+            new pullKc.UnfinishedPushError(
+                'commerce', "its model entry's kcmd-push-state label still says writing", 't2'));
+        listsAfterPush(listing('t4'));
+        expect(await push({})).toBe(0);
+        expect(retryOwn).toHaveBeenCalledTimes(1);
+        expect(record().pendingPush).toBeUndefined();
+        expect(record().pendingAnchorUpdateTime).toBeUndefined();
+      });
+    }
+
+    // Schema validation rejects non-string pendingAnchorUpdateTime and pendingModel.
+    writeSyncStateSection(dir, GROUP, 'semanticModel', {
+      model: 'commerce',
+      files: {},
+      pendingPush: true,
+      pendingAnchorUpdateTime: 42,
+    });
+    expect(() => new SemanticSyncState(dir, SCOPE).record)
+        .toThrow('Malformed semantic model sync state');
+    writeSyncStateSection(dir, GROUP, 'semanticModel', {
+      model: 'commerce',
+      files: {},
+      pendingPush: true,
+      pendingModel: 42,
+    });
+    expect(() => new SemanticSyncState(dir, SCOPE).record)
+        .toThrow('Malformed semantic model sync state');
+  });
+
+  test('legacy conflict record without conflictRemoteDigest fails closed across CLI upgrade', async () => {
+    writeWorkspace();
+    baseMocks();
+    catalogHolds(MODEL, listing('t1'));
+    expect(await pull()).toBe(0);
+    fs.writeFileSync(modelFile(), describedLocally(fs.readFileSync(modelFile(), 'utf8')));
+    baseMocks();
+    catalogHolds({...MODEL, description: 'Remote R2.'}, listing('t2'));
+    expect(await pull()).toBe(1);
+    // Simulate a legacy sync-state record where conflictRemoteDigest was omitted.
+    const rel = path.relative(dir, modelFile());
+    const rec = structuredClone(record());
+    delete rec.files[rel].conflictRemoteDigest;
+    writeSyncStateSection(dir, GROUP, 'semanticModel', rec);
+    // Author merges R2 locally and deletes the .remote conflict copy while catalog advances to R3.
+    fs.rmSync(conflictCopy());
+    baseMocks();
+    catalogHolds({...MODEL, description: 'Remote R3.'}, listing('t3'));
+    expect(await pull()).toBe(1);
+    // Must fail closed: surface R3 as a conflict copy and record its conflictRemoteDigest.
+    expect(fs.existsSync(conflictCopy())).toBe(true);
+    expect(fs.readFileSync(conflictCopy(), 'utf8')).toContain('Remote R3.');
+    expect(record().files[rel].conflict).toBe(true);
+    expect(record().files[rel].conflictRemoteDigest).toBeDefined();
+    // Push refuses until R3 conflict copy is resolved.
+    baseMocks();
+    const blocked = preflightLists(listing('t3'));
+    catalogHolds({...MODEL, description: 'Remote R3.'}, listing('t3'));
+    expect(await push({})).toBe(1);
+    expect(blocked).not.toHaveBeenCalled();
+  });
+
+  test('recordPushInProgress failure aborts synced push before catalog writes, and fresh workspace still records failed push', async () => {
+    // 1. Synced workspace: recordPushInProgress throwing aborts before applyKnowledgeCatalog.
+    writeWorkspace();
+    baseMocks();
+    catalogHolds(MODEL, listing('t1'));
+    expect(await pull()).toBe(0);
+    fs.writeFileSync(modelFile(), describedLocally(fs.readFileSync(modelFile(), 'utf8')));
+    baseMocks();
+    const apply = preflightLists(listing('t1'));
+    spyOn(SemanticSyncState.prototype, 'recordPushInProgress').mockImplementation(() => {
+      throw new Error('ENOSPC');
+    });
+    const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await push({})).toBe(1);
+    expect(apply).not.toHaveBeenCalled();
+    expect(errors(errSpy)).toContain('ENOSPC');
+
+    // 2. Fresh workspace (no prior sync record): warns, attempts applyKnowledgeCatalog,
+    //    and records failed push when catalog mutated and disk writes recover.
+    fs.rmSync(dir, {recursive: true, force: true});
+    fs.mkdirSync(dir, {recursive: true});
+    process.chdir(dir);
+    writeWorkspace();
+    baseMocks();
+    spyOn(kc, 'preflightKnowledgeCatalog').mockResolvedValue({
+      prepared: {
+        existing: [],
+        emitted: [{model: 'commerce', resources: {entries: [], entryLinks: [], warnings: [], ownedPrefixes: []}}],
+        warnings: [],
+        plan: [],
+      },
+    });
+    spyOn(SemanticSyncState.prototype, 'recordPushInProgress').mockImplementation(() => {
+      throw new Error('transient lock');
+    });
+    spyOn(kc, 'applyKnowledgeCatalog').mockResolvedValue({
+      success: false,
+      details: 'mid-write failure',
+      mutatedCatalog: true,
+      anchorUpdateTime: 't2',
+      warnings: [],
+      plan: [],
+      created: 1,
+      updated: 0,
+      unchangedEntries: 0,
+      deleted: 0,
+      linked: 0,
+      unchangedLinks: 0,
+      unlinked: 0,
+    });
+    expect(await push({skipSourceCheck: true})).toBe(1);
+    expect(record().pendingPush).toBe(true);
+    expect(record().pendingModel).toBe('commerce');
+    expect(record().pendingAnchorUpdateTime).toBe('t2');
+  });
+
+  test('b/601549282: post-push listEntries race omits entries timestamps on newer, writing, missing, or multi-anchor listings', async () => {
+    const anchorEntry = listing('t2').find(e => e.entryType?.endsWith('/entryTypes/semantic-model'))!;
+    const cases: ReadonlyArray<{
+      label: string;
+      postListing: Entry[];
+      anchorUpdateTime: string | undefined;
+      emptyNextCatalog?: boolean;
+    }> = [
+      {label: 'newer W2 anchor updateTime', postListing: listing('t3'), anchorUpdateTime: 't2'},
+      {
+        label: 'W2 anchor labeled writing',
+        postListing: listing('t2').map(e => e.entryType?.endsWith('/entryTypes/semantic-model') ?
+          {...e, entrySource: {labels: {'kcmd-push-state': 'writing'}}} as Entry : e),
+        anchorUpdateTime: 't2',
+      },
+      {label: 'missing anchor with anchorUpdateTime', postListing: [], anchorUpdateTime: 't2', emptyNextCatalog: true},
+      {label: 'missing anchor without anchorUpdateTime', postListing: [], anchorUpdateTime: undefined, emptyNextCatalog: true},
+      {
+        label: 'multiple anchors',
+        postListing: [...listing('t2'), {...anchorEntry, name: `${anchorEntry.name}_other`} as Entry],
+        anchorUpdateTime: 't2',
+      },
+      {
+        label: 'sole anchor belongs to another model',
+        postListing: [{
+          ...anchorEntry,
+          name: anchorEntry.name.replace(/\/entries\/[^/]+$/, '/entries/other_model'),
+          entrySource: {displayName: 'other_model'},
+        } as Entry],
+        anchorUpdateTime: 't2',
+      },
+    ];
+    for (const flag of ['0', '1'] as const) {
+      await withOssie03KcMetadata(flag, async () => {
+        for (const {label, postListing, anchorUpdateTime, emptyNextCatalog} of cases) {
+          fs.rmSync(dir, {recursive: true, force: true});
+          fs.mkdirSync(dir, {recursive: true});
+          process.chdir(dir);
+
+          writeWorkspace();
+          baseMocks();
+          preflightLists(listing('t1')).mockResolvedValue({
+            success: true, created: 0, updated: 1, unchangedEntries: 0,
+            deleted: 0, linked: 0, unchangedLinks: 0, unlinked: 0,
+            warnings: [], plan: [], mutatedCatalog: true,
+            ...(anchorUpdateTime !== undefined ? {anchorUpdateTime} : {}),
+          });
+          listsAfterPush(postListing);
+          expect(await push({}), label).toBe(0);
+          expect(record().entries, label).toBeUndefined();
+
+          // Next push reads the catalog instead of trusting an untrusted listing
+          // (including an empty catalog where the model was deleted) and refuses.
+          baseMocks();
+          const blocked = preflightLists(postListing);
+          if (emptyNextCatalog) {
+            spyOn(pullKc, 'pullKnowledgeCatalog').mockResolvedValue({models: [], warnings: []});
+          } else {
+            catalogHolds(CHANGED, postListing);
+          }
+          expect(await push({}), label).toBe(1);
+          expect(blocked, label).not.toHaveBeenCalled();
+        }
+      });
+    }
+  });
+
+  test('b/601548533: staleLocal without sync record warns instead of promising to keep files; with sync record keeps local edits', async () => {
+    // 1. Fresh workspace (no sync record): does NOT promise "to keep them".
+    writeWorkspace();
+    fs.renameSync(modelFile(), path.join(groupDir(), 'mysales.yaml'));
+    fs.renameSync(profileFile(), path.join(groupDir(), 'mysales.profile.prod.yaml'));
+    baseMocks();
+    catalogHolds(MODEL, listing('t1'));
+    const errFresh = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await pull()).toBe(1);
+    const freshMsg = errors(errFresh);
+    expect(freshMsg).toContain("Without sync state, pull overwrites local edits with Knowledge Catalog's version.");
+    expect(freshMsg).toContain('Back up any local edits, then rename');
+    expect(freshMsg).not.toContain('to keep');
+
+    // 2. Synced workspace (with sync record): still advises "to keep it" and renaming preserves local edit.
+    fs.renameSync(path.join(groupDir(), 'mysales.yaml'), modelFile());
+    fs.renameSync(path.join(groupDir(), 'mysales.profile.prod.yaml'), profileFile());
+    baseMocks();
+    catalogHolds(MODEL, listing('t1'));
+    expect(await pull()).toBe(0);
+
+    const edited = describedLocally(fs.readFileSync(modelFile(), 'utf8'));
+    fs.writeFileSync(modelFile(), edited);
+    fs.renameSync(modelFile(), path.join(groupDir(), 'mysales.yaml'));
+    baseMocks();
+    catalogHolds(MODEL, listing('t1'));
+    const errSynced = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await pull()).toBe(1);
+    const syncedMsg = errors(errSynced);
+    expect(syncedMsg).toContain("Rename the file to 'commerce.yaml' to keep it");
+    expect(syncedMsg).not.toContain('Without sync state');
+
+    // Follow advice: rename back and pull preserves the local edit.
+    fs.renameSync(path.join(groupDir(), 'mysales.yaml'), modelFile());
+    baseMocks();
+    catalogHolds(MODEL, listing('t1'));
+    expect(await pull()).toBe(0);
+    expect(fs.readFileSync(modelFile(), 'utf8')).toBe(edited);
+  });
+
+  test('b/601548814: staleLocal beside incoming vanilla 0.3.0.dev0 catalog model does not advise renaming Google profile files', async () => {
+    const vanillaModel = loadModels(
+        `version: "0.3.0.dev0"\nname: commerce\ndatasets:\n` +
+        `  - name: Customer\n    source: ${CUSTOMER_TABLE}\n    primary_key: [key]\n` +
+        `    fields:\n      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: c_key }] } }\n`,
+    ).models[0];
+
+    writeWorkspace();
+    fs.renameSync(modelFile(), path.join(groupDir(), 'mysales.yaml'));
+    fs.renameSync(profileFile(), path.join(groupDir(), 'mysales.profile.prod.yaml'));
+    baseMocks();
+    catalogHolds(vanillaModel, listing('t1'));
+    const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await pull()).toBe(1);
+    const msg = errors(errSpy);
+    expect(msg).toContain('Vanilla 0.3.0.dev0 models do not use sibling profile files and keep profiles in their GOOGLE block.');
+    expect(msg).toContain("move or remove 'mysales.profile.prod.yaml' and rename 'mysales.yaml' to 'commerce.yaml'");
+    expect(msg).not.toContain('commerce.profile.prod.yaml');
+
+    // Following the advice makes both pull and push --validate-only succeed.
+    fs.rmSync(path.join(groupDir(), 'mysales.profile.prod.yaml'));
+    fs.renameSync(path.join(groupDir(), 'mysales.yaml'), modelFile());
+    baseMocks();
+    catalogHolds(vanillaModel, listing('t1'));
+    expect(await pull()).toBe(0);
+    baseMocks();
+    preflightLists(listing('t1'));
+    expect(await push({validateOnly: true, deployment: false, skipSourceCheck: true})).toBe(0);
+
+    // Stray profile already at the target stem (`commerce.profile.prod.yaml`)
+    // beside renamed `mysales.yaml` is flagged for deletion so renaming does
+    // not leave a forbidden sibling profile next to the vanilla model.
+    fs.rmSync(path.join(dir, '.kcmd'), {recursive: true, force: true});
+    writeWorkspace();
+    fs.renameSync(modelFile(), path.join(groupDir(), 'mysales.yaml'));
+    baseMocks();
+    catalogHolds(vanillaModel, listing('t1'));
+    const errStray = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await pull()).toBe(1);
+    const strayMsg = errors(errStray);
+    expect(strayMsg).toContain("delete 'commerce.profile.prod.yaml' and rename 'mysales.yaml' to 'commerce.yaml'");
+    fs.rmSync(profileFile());
+    fs.renameSync(path.join(groupDir(), 'mysales.yaml'), modelFile());
+    baseMocks();
+    catalogHolds(vanillaModel, listing('t1'));
+    expect(await pull()).toBe(0);
+    baseMocks();
+    preflightLists(listing('t1'));
+    expect(await push({validateOnly: true, deployment: false, skipSourceCheck: true})).toBe(0);
   });
 });

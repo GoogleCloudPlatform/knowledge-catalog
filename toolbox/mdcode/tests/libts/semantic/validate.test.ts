@@ -6,7 +6,7 @@ import {describe, expect, test} from 'bun:test';
 import {Action, ActionParameter, CANONICAL_DATA_TYPES, Entity, Field, Metric, ProfileSpec, SemanticModel, SqlDialect} from '../../../src/libts/semantic/ir';
 import {listed, LoadedModel, LoadOptions, loadModels} from '../../../src/libts/semantic/loader';
 import {applyProfile, applyProfileFile, pruneUnavailable} from '../../../src/libts/semantic/resolve_profiles';
-import {bindingJoinKeyWarnings, DeploymentPlan, inlineBindingWarnings, localChecks, pruningLines, validateBigQueryActionStatements, validateBigQueryDataSources, validateDeployments, validateExpressionReferences, validateInheritance, validateInheritedColumns, validateInlineDialects, validatePushRequirements, validateSpannerActionStatements, withProfileFiles} from '../../../src/libts/semantic/validate';
+import {bindingJoinKeyWarnings, DeploymentPlan, inlineBindingWarnings, localChecks, pruningLines, reconstructedFileNameErrors, validateBigQueryActionStatements, validateBigQueryDataSources, validateDeployments, validateExpressionReferences, validateInheritance, validateInheritedColumns, validateInlineDialects, validatePushRequirements, validateSpannerActionStatements, withProfileFiles} from '../../../src/libts/semantic/validate';
 import {BigQueryClientMock, mockSchema, SpannerClientMock} from '../mocks';
 
 // A parsed BigQuery Graph deployment target the strict matcher accepts.
@@ -4795,5 +4795,32 @@ relationships:
                w => w.includes("relationship 'order_customer_uncovered'") &&
                    w.includes('cover no primary or unique key')))
         .toBe(true);
+  });
+});
+
+describe('reconstructedFileNameErrors', () => {
+  const m = (name: string, version: '0.3.0.dev0/google'|'0.3.0.dev0' = '0.3.0.dev0/google',
+             profiles?: ProfileSpec[]): SemanticModel =>
+      model({name, version, ...(profiles ? {profiles} : {})});
+  const prof = (name: string): ProfileSpec => ({name, entities: [], relationships: []});
+
+  test.each([
+    ['250-char model fits (<model>.yaml = 255 bytes)', m(`M${'x'.repeat(249)}`), []],
+    ['251-char model fails (<model>.yaml = 256 bytes)', m(`M${'x'.repeat(250)}`), ['256 UTF-8 bytes']],
+    ['Google 200-char model + 41-char profile fits (255 bytes)',
+      m(`M${'x'.repeat(199)}`, '0.3.0.dev0/google', [prof(`p${'y'.repeat(40)}`)]), []],
+    ['Google 200-char model + 42-char profile fails (256 bytes)',
+      m(`M${'x'.repeat(199)}`, '0.3.0.dev0/google', [prof(`p${'y'.repeat(41)}`)]), ['256 UTF-8 bytes']],
+    ['Vanilla 200-char model + 42-char GOOGLE-block profile fits (stored in <model>.yaml)',
+      m(`M${'x'.repeat(199)}`, '0.3.0.dev0', [prof(`p${'y'.repeat(41)}`)]), []],
+  ])('%s', (_, sem, expectedSnippets) => {
+    const errs = reconstructedFileNameErrors(sem, 'short');
+    if (!expectedSnippets.length) {
+      expect(errs).toEqual([]);
+    } else {
+      const joined = errs.join('\n');
+      for (const s of expectedSnippets) expect(joined).toContain(s);
+      expect(joined).toContain('at most 255 bytes');
+    }
   });
 });

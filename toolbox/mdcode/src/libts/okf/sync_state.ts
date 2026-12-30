@@ -21,6 +21,7 @@ import {
   sha256Text,
   SYNC_STATE_DIR,
   SYNC_STATE_VERSION,
+  SyncStateMode,
   writeSyncStateSection,
 } from '../sync_state';
 import {OVERVIEW_ASPECT_KEY, typeFacetKey} from './catalog_residue';
@@ -404,19 +405,20 @@ function isValidRecord(value: unknown): value is EntryBaseState {
 export function readSyncState(
   basePath: string,
   entryGroup: string,
+  mode: SyncStateMode = 'okf',
 ): OkfSyncState | undefined {
-  const doc = readSyncStateDocument(basePath, entryGroup);
+  const doc = readSyncStateDocument(basePath, entryGroup, mode);
   if (!doc) return undefined;
   const section = doc[OKF_SECTION];
   if (section === undefined) return undefined;
   if (!section || typeof section !== 'object' || Array.isArray(section)) {
-    throw invalidSyncStateError('Malformed sync state');
+    throw invalidSyncStateError('Malformed sync state', mode);
   }
 
   const entries: Record<string, EntryBaseState> = {};
   for (const [k, v] of Object.entries(section as Record<string, unknown>)) {
     if (!isValidRecord(v)) {
-      throw invalidSyncStateError(`Malformed entry record '${k}'`);
+      throw invalidSyncStateError(`Malformed entry record '${k}'`, mode);
     }
     entries[k] = {
       entryName: v.entryName,
@@ -439,12 +441,16 @@ export function readSyncState(
  * Atomically writes the OKF section of `<basePath>/.kcmd/sync-state.json`,
  * keeping every other half's section.
  */
-export function writeSyncState(basePath: string, state: OkfSyncState): void {
+export function writeSyncState(
+  basePath: string,
+  state: OkfSyncState,
+  mode: SyncStateMode = 'okf',
+): void {
   const sortedEntries: Record<string, EntryBaseState> = {};
   for (const key of Object.keys(state.entries).sort()) {
     sortedEntries[key] = state.entries[key];
   }
-  writeSyncStateSection(basePath, state.entryGroup, OKF_SECTION, sortedEntries);
+  writeSyncStateSection(basePath, state.entryGroup, OKF_SECTION, sortedEntries, mode);
 }
 
 /**

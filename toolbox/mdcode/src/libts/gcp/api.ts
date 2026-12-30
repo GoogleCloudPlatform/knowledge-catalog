@@ -11,6 +11,8 @@ export interface ApiResult<T> {
   message?: string;
   // For a failed response, its whole body.
   body?: string;
+  // True when an earlier retried attempt returned HTTP 5xx.
+  retriedServerError?: boolean;
 }
 
 export interface ApiClientOptions {
@@ -169,6 +171,7 @@ export class ApiClient {
     const tries = retryTransient ? TRANSIENT_TRIES : 1;
     let delayMs = transientDelayMs(this._retryDelayMs);
     let response!: Response;
+    let sawServerError = false;
     for (let attempt = 0; attempt < tries; attempt++) {
       if (attempt > 0) {
         await sleep(jitteredDelay(delayMs));
@@ -183,9 +186,11 @@ export class ApiClient {
         response = await this._requestCore(url, { method, body });
       }
       if (!isTransientStatus(response.status)) break;
+      if (response.status >= 500 && attempt + 1 < tries) sawServerError = true;
     }
 
     const result: ApiResult<T> = { status: response.status };
+    if (sawServerError) result.retriedServerError = true;
     if (!response.ok) {
       result.body = await response.text();
       result.message = errorMessage(result.body);

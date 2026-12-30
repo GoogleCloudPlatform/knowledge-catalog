@@ -415,9 +415,9 @@ Every push that changes the model sets the `kcmd-push-state` label of the
 model entry to `writing` before it writes the model's other entries, and to
 `finished` with its last write, after it deletes what the model no longer has.
 A push that finds the whole model unchanged and the label `finished` writes
-nothing to the model. Pull
-refuses a model entry still labeled `writing`: it writes and deletes nothing and
-asks you to push again. A model with no such label, such as one an older `kcmd`
+nothing to the model. Pull refuses a model entry still labeled `writing`: it
+writes and deletes nothing and asks you to retry `kcmd push` from the workspace
+that started the push. A model with no such label, such as one an older `kcmd`
 pushed, counts as finished.
 
 Pull cannot catch a push that stopped before it changed the model entry. The
@@ -453,23 +453,31 @@ or updated and the text pull builds for that file differs, so a label or a
 system aspect that changes on its own is not a change, and a change to the
 model file is not a change to a profile file. When both sides changed a file,
 pull keeps yours unless it already holds what the catalog holds, saves the
-catalog's version to `.kcmd/conflicts/semantic-model/<path>.remote.yaml` (an
-overview sidecar to `<path>.overview.remote.md`), writes the other files, and
-exits non-zero. Until the file is resolved, push refuses and pull reports the
-conflict again. To resolve it, merge the catalog copy into your file (or delete
-your file to take the catalog's version), delete the catalog copy, and run
-`kcmd pull` to record the resolution; then push. `--dry-run` reports the same
-decisions and writes nothing.
+catalog's version to `.kcmd/conflicts/semantic-model/<path>.remote.yaml` (or
+`<path>.overview.remote.md` for an overview sidecar), shortening the basename
+stem before the final extension with a hash suffix if adding `.remote` would
+exceed 255 UTF-8 bytes, writes the other
+files, and exits non-zero. Until the file is resolved, push refuses and pull
+reports the conflict again. To resolve it, merge the catalog copy into your file
+(or delete your file to take the catalog's version), delete the catalog copy,
+and run `kcmd pull` to record the resolution; then push. `--dry-run` reports the
+same decisions and writes nothing.
 
 When the model is removed from the catalog, push refuses, and pull keeps your
 files and records the removal; push then re-creates the model, or delete the
-files to accept the removal. A push that stops partway keeps your side of the
-record: the next pull keeps every file you changed, and pushing again finishes
-the push.
+files to accept the removal. Before writing to the catalog, push records an
+in-progress push on disk (`pendingPush`). If that push stops partway and the
+catalog's model entry still carries `kcmd-push-state: writing`, `kcmd pull`
+refuses (`Retry 'kcmd push' from the workspace that started the push, then
+pull.`) and pushing again from the workspace that started the push finishes it.
+If another writer finished a push in the
+meantime, your next `kcmd push` refuses and `kcmd pull` reconciles or reports
+conflicts normally instead of overwriting the catalog.
 
 Push makes its check before the first catalog write and before any graph DDL,
 under `--validate-only` too. It reads none of the model's entries when none
-moved since the last sync. The check is best effort: a change made in the
+moved since the last sync, no conflict is active, and the model entry does not
+carry `kcmd-push-state: writing`. The check is best effort: a change made in the
 catalog between the check and the write is overwritten. A workspace with no
 record, such as a fresh clone, pulls and pushes as before; its first sync
 starts the record. Run one `kcmd` at a time per workspace, and add `.kcmd/` to

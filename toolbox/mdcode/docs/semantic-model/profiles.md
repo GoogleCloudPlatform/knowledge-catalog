@@ -358,7 +358,9 @@ rules checked at load and push time:
 2. **Profile naming rule and case-insensitive uniqueness**: a profile name must
    match `^[A-Za-z][A-Za-z0-9_-]*$` (starting with an ASCII letter, followed by
    letters, digits, underscores, or hyphens, at most 500 characters) and must be
-   unique per model ignoring ASCII case.
+   unique per model ignoring ASCII case. For Google-flavor sibling files, the
+   full filename `<model>.profile.<name>.yaml` must also be at most 255 UTF-8
+   bytes.
 3. **`<model>` prefix matches the model's `name:`**: the `<model>` prefix of
    `<model>.profile.<name>.yaml` must match the model's `name:` in
    `<model>.yaml`.
