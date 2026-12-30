@@ -110,8 +110,9 @@ function stubClient(opts: {
   create?: (entryId: string) => ApiResult<any>,
   update?: ApiResult<any>,
   // Entries the destination entry group already holds (yielded by listEntries).
-  // A bare id defaults to a generic entryType; pass {id, type} to stage a
-  // specific one (e.g. a foreign semantic-model anchor). Default: none.
+  // A bare id defaults to a generic semantic entryType; pass {id, type} to
+  // stage a specific one (for example, a foreign semantic-model anchor or a
+  // non-semantic OKF document). Default: none.
   existing?: (string |
               {
                 id: string;
@@ -166,10 +167,13 @@ function stubClient(opts: {
                              (opts.create ?? (() => ok({})))(entryId));
   const update = spyOn(CatalogClient.prototype, 'updateEntry')
                      .mockImplementation(async () => opts.update ?? ok({}));
+  const DEFAULT_SEMANTIC_TYPE =
+      'projects/dest/locations/global/entryTypes/semantic-action';
   const listed = (opts.existing ?? []).map(e => {
     const id = typeof e === 'string' ? e : e.id;
-    const entryType =
-        typeof e === 'string' ? 'semantic' : (e.type ?? 'semantic');
+    const entryType = typeof e === 'string' ?
+        DEFAULT_SEMANTIC_TYPE :
+        (e.type ?? DEFAULT_SEMANTIC_TYPE);
     const parentEntry = typeof e === 'string' ? undefined : e.parentEntry;
     const labels = typeof e === 'string' ? undefined : e.labels;
     const source = typeof e === 'string' ? undefined : e.source;
@@ -1969,6 +1973,86 @@ describe('deployKnowledgeCatalog: delete reconciliation', () => {
          expect(result.toRemove).toEqual({entries: 2, links: 0});
          expect(del).not.toHaveBeenCalled();
        });
+
+  test('never deletes non-semantic OKF entries whose IDs match model ' +
+           'prefixes on push, dry run, or unchanged re-push',
+       async () => {
+         const DOC_TYPE =
+             'projects/dataplex-types/locations/global/entryTypes/document';
+         const QUERY_TEMPLATE_TYPE =
+             'projects/dataplex-types/locations/global/entryTypes/query-template';
+         const okfEntries = [
+           {id: 'sales/entities/Help', type: DOC_TYPE},
+           {id: 'sales.entities.Help', type: QUERY_TEMPLATE_TYPE},
+           {id: 'sales/metrics/KPI', type: DOC_TYPE},
+           {id: 'sales/relationships/Notes', type: DOC_TYPE},
+           {id: 'sales/entities/Untyped', type: ''},
+         ];
+         const emitted = generateCatalogResources(models(DOCS)[0].model, OPTS);
+         const held = new Map(emitted.entries.map((e, i) => {
+           const copy = structuredClone(e);
+           if (!i) copy.entrySource = {...copy.entrySource, labels: FINISHED};
+           return [entryIdOf(copy.name), copy];
+         }));
+         const listedHeld = [...held.values()].map(e => {
+           const {labels, ...source} = e.entrySource ?? {};
+           return {id: entryIdOf(e.name), type: e.entryType, labels, source};
+         });
+
+         // Dry run sees zero entries to remove.
+         const dryStub = stubClient({
+           existing: [...listedHeld, ...okfEntries],
+           lookup: id => held.has(id) ? ok(held.get(id)) : err(404, 'not found'),
+         });
+         const dry = await deployKnowledgeCatalog(
+             models(DOCS), CTX, {...OPTS, validateOnly: true});
+         expect(dry.success).toBe(true);
+         expect(dry.toRemove).toBeUndefined();
+         expect(dry.plan.join('\n')).not.toContain('Help');
+         expect(dryStub.del).not.toHaveBeenCalled();
+         mock.restore();
+
+         // Unchanged re-push sends zero writes and zero deletes.
+         const repushStub = stubClient({
+           create: EXISTS,
+           existing: [...listedHeld, ...okfEntries],
+           lookup: id => held.has(id) ? ok(held.get(id)) : err(404, 'not found'),
+         });
+         const repush = await deployKnowledgeCatalog(models(DOCS), CTX, OPTS);
+         expect(repush).toMatchObject({
+           success: true,
+           created: 0,
+           updated: 0,
+           unchangedEntries: 3,
+           deleted: 0,
+         });
+         expect(repushStub.create).not.toHaveBeenCalled();
+         expect(repushStub.update).not.toHaveBeenCalled();
+         expect(repushStub.del).not.toHaveBeenCalled();
+         mock.restore();
+
+         // Real semantic orphan is deleted while OKF entries stay untouched.
+         const orphan = {
+           name: entryName('sales/metrics/removed'),
+           entryType: METRIC_TYPE,
+           aspects: {},
+         };
+         const mixedStub = stubClient({
+           existing: [
+             ...listedHeld,
+             ...okfEntries,
+             {id: 'sales/metrics/removed', type: METRIC_TYPE},
+           ],
+           lookup: id => id === 'sales/metrics/removed' ?
+               ok(orphan) :
+               held.has(id) ? ok(held.get(id)) : err(404, 'not found'),
+         });
+         const mixed = await deployKnowledgeCatalog(models(DOCS), CTX, OPTS);
+         expect(mixed.success).toBe(true);
+         expect(mixed.deleted).toBe(1);
+         expect(mixedStub.del.mock.calls.map(c => c[3]))
+             .toEqual(['sales/metrics/removed']);
+       });
 });
 
 // Built-in system entry types, as the catalog reports them on existing entries.
@@ -3039,6 +3123,33 @@ describe('deployKnowledgeCatalog: whole-model removal (--force-remove)', () => {
          'old/metrics/customers/count',
        ]);
      });
+
+  test('--force-remove deletes a foreign model without touching OKF ' +
+           'documents under the old model prefix',
+       async () => {
+         const DOC_TYPE =
+             'projects/dataplex-types/locations/global/entryTypes/document';
+         const {del} = stubClient({
+           existing: [
+             {id: 'old', type: MODEL_TYPE},
+             {id: 'old/entities/customers', type: ENTITY_TYPE},
+             {id: 'old/entities/Help', type: DOC_TYPE},
+             {id: 'old.guide', type: DOC_TYPE},
+             {id: 'sales/entities/Help', type: DOC_TYPE},
+           ],
+           links: () => ok([]),
+         });
+
+         const result = await deployKnowledgeCatalog(
+             models(DOCS), CTX, {...OPTS, forceRemove: true});
+
+         expect(result.success).toBe(true);
+         expect(result.deleted).toBe(2);
+         expect(del.mock.calls.map(c => c[3]).sort()).toEqual([
+           'old',
+           'old/entities/customers',
+         ]);
+       });
 
   test('an existing anchor this push re-emits is not treated as foreign',
      async () => {

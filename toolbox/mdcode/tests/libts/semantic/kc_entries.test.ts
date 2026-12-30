@@ -326,6 +326,81 @@ describe(
                   'sales/entities/customer',
             ]);
           });
+
+      test(
+          'excludes non-semantic entries whose IDs match ownedPrefixes or ' +
+              'anchorId while keeping semantic types and EntryReferences',
+          () => {
+            const shopResources: KcResources = {
+              entries: [],
+              entryLinks: [],
+              ownedPrefixes: [
+                'shop.entities.',
+                'shop/entities/',
+                'shop/metrics/',
+                'shop/relationships/',
+              ],
+              warnings: [],
+            };
+            const shopAnchor: KcAnchor = {
+              anchorId: 'shop',
+              ownedPrefixes: ['shop.', 'shop/'],
+            };
+            const docType =
+                'projects/dataplex-types/locations/global/entryTypes/document';
+            const conceptType =
+                'projects/dataplex-types/locations/global/entryTypes/concept';
+            const nonSemanticEntries: Entry[] = [
+              makeEntry('shop', docType),
+              makeEntry('shop/entities/Help', docType),
+              makeEntry('shop.entities.Help', conceptType),
+              makeEntry('shop/metrics/KPI', 'generic'),
+              makeEntry('shop/relationships/Notes', 'semantic'),
+              makeEntry('shop/entities/S', 'semantics'),
+              makeEntry('shop/entities/Empty', ''),
+            ];
+            for (const entry of nonSemanticEntries) {
+              expect(isEntryOwner(shopResources, entry)).toBe(false);
+              expect(isEntryOwner(shopAnchor, entry)).toBe(false);
+            }
+            const missingTypeEntry = {
+              name:
+                  'projects/dest/locations/us/entryGroups/eg/entries/' +
+                  'shop/entities/MissingType',
+            } as Entry;
+            expect(isEntryOwner(shopResources, missingTypeEntry)).toBe(false);
+            expect(isEntryOwner(shopAnchor, missingTypeEntry)).toBe(false);
+            expect(
+                collectOwnedEntries(
+                    shopResources, [...nonSemanticEntries, missingTypeEntry]))
+                .toEqual([]);
+            expect(
+                collectOwnedEntries(
+                    shopAnchor, [...nonSemanticEntries, missingTypeEntry]))
+                .toEqual([]);
+
+            const semanticEntries: Entry[] = [
+              makeEntry('shop/entities/Orders', ENTITY_TYPE),
+              makeEntry('shop/metrics/Rev', METRIC_TYPE),
+              makeEntry('shop.entities.Action', ACTION_TYPE),
+              makeEntry('shop.entities.Rule', CONSTRAINT_TYPE),
+              makeEntry('shop/relationships/R', RELATIONSHIP_TYPE),
+              makeEntry('shop/entities/Future',
+                        'projects/p/locations/global/entryTypes/semantic-new'),
+            ];
+            for (const entry of semanticEntries) {
+              expect(isEntryOwner(shopResources, entry)).toBe(true);
+              expect(isEntryOwner(shopAnchor, entry)).toBe(true);
+            }
+            expect(isEntryOwner(shopAnchor, makeEntry('shop', MODEL_TYPE)))
+                .toBe(true);
+
+            const link = makeLink(
+                'shop-link', SEMANTIC_RELATIONSHIP_LINK_TYPE,
+                ['shop/entities/Orders', 'shop/entities/Customers']);
+            expect(isLinkOwner(shopResources, link)).toBe(true);
+            expect(isLinkOwner(shopAnchor, link)).toBe(true);
+          });
     });
 
 describe('entryAspectKeys', () => {

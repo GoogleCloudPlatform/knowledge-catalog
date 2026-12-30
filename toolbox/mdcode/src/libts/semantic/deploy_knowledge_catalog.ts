@@ -72,7 +72,7 @@ import type {OverviewSidecar} from '../layouts/semantic-model';
 
 import {modelNameOf, needsStoredMetadataCheck, unsupportedSpecVersion, unsupportedStoredMetadataError, unsupportedVersionMessage} from './kc_converter';
 import {collectCustomTypes, customTypeHome, PUSH_FINISHED, PUSH_STATE_LABEL, PUSH_WRITING} from './kc_custom_types';
-import {anchorId, collectEntityNames, collectOwnedEntries, entryAspectKeys, entryId, entryTypeId, isAnchorEntry, isDependentEntry, isEntryOwner, isLinkOwner, isModelLink, KcAnchor, linkId, linkTypeId, sameLinkReferences,} from './kc_entries';
+import {anchorId, collectEntityNames, collectOwnedEntries, entryAspectKeys, entryId, entryTypeId, isAnchorEntry, isDependentEntry, isLinkOwner, isModelLink, KcAnchor, linkId, linkTypeId, sameLinkReferences,} from './kc_entries';
 import {entryIdOf} from './kc_ids';
 import {mapConcurrent, READ_CONCURRENCY, readEveryAspect, semanticAspectTypes} from './kc_read';
 import * as kcEmit from './knowledge_catalog';
@@ -1428,8 +1428,8 @@ function findOrphanedEntries(
   // An emitter that produced no entries has no anchor and owns nothing.
   if (!resources.entries.length) return [];
   const emittedIds = new Set(resources.entries.map(entryId));
-  return existing.filter(
-      e => isEntryOwner(resources, e) && !emittedIds.has(entryId(e)));
+  return collectOwnedEntries(resources, existing)
+      .filter(e => !emittedIds.has(entryId(e)));
 }
 
 /**

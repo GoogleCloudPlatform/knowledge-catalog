@@ -211,3 +211,293 @@ describe('kcmd push refuses a retired flag', () => {
     }, 30000);  // Spawning a command takes longer than the default timeout.
   }
 });
+
+describe('kcmd preserves numeric string CLI flags and positionals', () => {
+  const IMPORT_FIXTURE = path.join(
+      process.cwd(), 'tests', 'libts', 'semantic', 'fixtures', 'ossie03',
+      'sales_bq_graph_target.yaml');
+  const OWL_FIXTURE = path.join(
+      process.cwd(), 'tests', 'libts', 'semantic', 'fixtures', 'owl',
+      'sales.owl.ttl');
+  const WORKSPACE_SENTINEL = '# workspace sentinel: must stay untouched\n' +
+      fs.readFileSync(IMPORT_FIXTURE, 'utf8');
+
+  function makeWorkspace(): {
+    dir: string;
+    modelPath: string;
+    env: Record<string, string>;
+  } {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kcmd-num-cli-'));
+    fs.writeFileSync(
+        path.join(dir, 'catalog.yaml'),
+        'scope: semantic-model.test-project.us.eg\n', 'utf8');
+    const egDir = path.join(dir, 'catalog', 'EntryGroups', 'eg');
+    fs.mkdirSync(egDir, {recursive: true});
+    const modelPath = path.join(egDir, 'sales.yaml');
+    fs.writeFileSync(modelPath, WORKSPACE_SENTINEL, 'utf8');
+
+    // Hermetic gcloud stub so offline commands calling ApiContext.default()
+    // (such as skills-generate on a BigQuery model) need no real credentials.
+    const binDir = path.join(dir, 'fake-bin');
+    fs.mkdirSync(binDir, {recursive: true});
+    const gcloud = path.join(binDir, 'gcloud');
+    fs.writeFileSync(
+        gcloud,
+        '#!/bin/sh\n' +
+            'case "$*" in\n' +
+            '  *project*) echo test-project ;;\n' +
+            '  *region*) echo us ;;\n' +
+            '  *) echo test-token ;;\n' +
+            'esac\n',
+        {mode: 0o755});
+    return {
+      dir,
+      modelPath,
+      env: {
+        CLOUDSDK_CONFIG: dir,
+        PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ''}`,
+      },
+    };
+  }
+
+  function runIn(
+      dir: string, env: Record<string, string>,
+      ...args: string[]): {code: number; out: string} {
+    const p = Bun.spawnSync({
+      cmd: ['bun', MAIN, ...args],
+      cwd: dir,
+      env: {...process.env, ...env},
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    return {
+      code: p.exitCode ?? -1,
+      out: p.stdout.toString() + p.stderr.toString(),
+    };
+  }
+
+  test('import --out 0, 007, 123 and boolean-adjacent positional 008 write ' +
+           'to exact paths without touching the workspace model',
+       () => {
+         const {dir, modelPath, env} = makeWorkspace();
+         try {
+           const inFile = path.join(dir, 'in.yaml');
+           fs.copyFileSync(IMPORT_FIXTURE, inFile);
+
+           for (const outDir of ['0', '007', '123']) {
+             const res = runIn(
+                 dir, env, 'import', inFile, '--input', 'first-party',
+                 '--flavor', 'google', '--out', outDir);
+             expect(res.code).toBe(0);
+             expect(fs.existsSync(path.join(dir, outDir, 'sales.yaml')))
+                 .toBe(true);
+             expect(fs.readFileSync(modelPath, 'utf8'))
+                 .toBe(WORKSPACE_SENTINEL);
+           }
+           // Leading zeros must not collapse 007 into 7.
+           expect(fs.existsSync(path.join(dir, '7'))).toBe(false);
+
+           // Positional immediately following boolean --transpile stays '008'.
+           fs.copyFileSync(IMPORT_FIXTURE, path.join(dir, '008'));
+           const afterBool = runIn(
+               dir, env, 'import', '--transpile', '008', '--input',
+               'first-party', '--flavor', 'google', '--out', '009');
+           expect(afterBool.code).toBe(0);
+           expect(fs.existsSync(path.join(dir, '009', 'sales.yaml')))
+               .toBe(true);
+           expect(fs.readFileSync(modelPath, 'utf8')).toBe(WORKSPACE_SENTINEL);
+         } finally {
+           fs.rmSync(dir, {recursive: true, force: true});
+         }
+       }, 60000);
+
+  test('owl import --out 0 and --out 007 write exact files without touching ' +
+           'the workspace model',
+       () => {
+         const {dir, modelPath, env} = makeWorkspace();
+         try {
+           const ttl = path.join(dir, 'sales.ttl');
+           fs.copyFileSync(OWL_FIXTURE, ttl);
+
+           const r0 = runIn(dir, env, 'owl', 'import', ttl, '--out', '0');
+           expect(r0.code).toBe(0);
+           expect(fs.existsSync(path.join(dir, '0'))).toBe(true);
+           expect(fs.readFileSync(modelPath, 'utf8')).toBe(WORKSPACE_SENTINEL);
+
+           const r007 = runIn(
+               dir, env, 'owl', 'import', '--compact', ttl, '--out', '007');
+           expect(r007.code).toBe(0);
+           expect(fs.existsSync(path.join(dir, '007'))).toBe(true);
+           expect(fs.existsSync(path.join(dir, '7'))).toBe(false);
+
+           // Boolean-adjacent numeric positional file and action arguments.
+           // `008` is opened by its exact filename (not coerced to `8` and not
+           // swallowed by `--compact`), then rejected only because `008` is not
+           // a valid model identifier.
+           fs.copyFileSync(OWL_FIXTURE, path.join(dir, '008'));
+           const rNumFile = runIn(
+               dir, env, 'owl', 'import', '--compact', '008', '--out', '009');
+           expect(rNumFile.code).toBe(1);
+           expect(rNumFile.out).toContain("Model name '008'");
+           const rNumAct = runIn(dir, env, 'owl', '--compact', '007', '008');
+           expect(rNumAct.code).toBe(1);
+           expect(rNumAct.out).toContain("unknown owl action '007'");
+         } finally {
+           fs.rmSync(dir, {recursive: true, force: true});
+         }
+       }, 60000);
+
+  test('skills-generate accepts numeric --name and --out without TypeError',
+       () => {
+         const {dir, env} = makeWorkspace();
+         try {
+           const r1 = runIn(
+               dir, env, 'skills-generate', '--name', '123', '--out', '0');
+           expect(r1.code).toBe(0);
+           expect(fs.existsSync(path.join(dir, '0', '123', 'SKILL.md')))
+               .toBe(true);
+
+           const r2 = runIn(dir, env, 'skills-generate', '--name', '0');
+           expect(r2.code).toBe(0);
+           expect(fs.existsSync(path.join(dir, 'skills', '0', 'SKILL.md')))
+               .toBe(true);
+
+           const r3 = runIn(dir, env, 'skills-generate', '--name', '007');
+           expect(r3.code).toBe(0);
+           expect(fs.existsSync(path.join(dir, 'skills', '007', 'SKILL.md')))
+               .toBe(true);
+           expect(fs.existsSync(path.join(dir, 'skills', '7'))).toBe(false);
+         } finally {
+           fs.rmSync(dir, {recursive: true, force: true});
+         }
+       }, 60000);
+
+  test('push --profile 007, init --format 007, and mcp --path 007 preserve ' +
+           'raw strings',
+       () => {
+         const {dir, env} = makeWorkspace();
+         try {
+           const p = runIn(dir, env, 'push', '--profile', '007');
+           expect(p.code).toBe(1);
+           expect(p.out).toContain(msg.retiredProfile('007'));
+
+           const i = runIn(
+               dir, env, 'init', '--entry-group', '007', '--format', '007');
+           expect(i.code).toBe(1);
+           expect(i.out).toContain("unknown --format '007'");
+
+           const m = runIn(dir, env, 'mcp', '--path', '007');
+           expect(m.code).toBe(1);
+           expect(m.out).not.toContain('TypeError');
+           expect(m.out).toContain('007');
+
+           const pr = runIn(dir, env, 'profiles', '--profile', '007');
+           expect(pr.code).toBe(1);
+           expect(pr.out).toContain("no profile '007'");
+         } finally {
+           fs.rmSync(dir, {recursive: true, force: true});
+         }
+       }, 60000);
+
+  test('empty string flags (--profile "", --out "", --path "") fail cleanly ' +
+           'without overwriting workspace models or duplicating errors',
+       () => {
+         const {dir, modelPath, env} = makeWorkspace();
+         try {
+           const inFile = path.join(dir, 'in.yaml');
+           fs.copyFileSync(IMPORT_FIXTURE, inFile);
+           const ttl = path.join(dir, 'sales.ttl');
+           fs.copyFileSync(OWL_FIXTURE, ttl);
+
+           const impEmpty = runIn(
+               dir, env, 'import', inFile, '--input', 'first-party',
+               '--flavor', 'google', '--out', '');
+           expect(impEmpty.code).toBe(1);
+           expect(impEmpty.out).toContain('--out requires a non-empty path');
+           expect(fs.readFileSync(modelPath, 'utf8')).toBe(WORKSPACE_SENTINEL);
+
+           const owlEmpty = runIn(dir, env, 'owl', 'import', ttl, '--out', '');
+           expect(owlEmpty.code).toBe(1);
+           expect(owlEmpty.out).toContain('--out requires a non-empty path');
+           expect(fs.readFileSync(modelPath, 'utf8')).toBe(WORKSPACE_SENTINEL);
+
+           const skEmpty = runIn(dir, env, 'skills-generate', '--out', '');
+           expect(skEmpty.code).toBe(1);
+           expect(skEmpty.out).toContain('--out requires a non-empty');
+           expect(fs.existsSync(path.join(dir, 'sales', 'SKILL.md')))
+               .toBe(false);
+
+           const mcpEmpty = runIn(dir, env, 'mcp', '--path', '');
+           expect(mcpEmpty.code).toBe(1);
+           expect(mcpEmpty.out).toContain('--path requires a non-empty path');
+
+           const timeoutEmpty =
+               runIn(dir, env, 'push', '--propagation-timeout', '');
+           expect(timeoutEmpty.code).toBe(1);
+           expect(timeoutEmpty.out).toContain(
+               "'--propagation-timeout' must be a non-negative number of seconds.");
+
+           // profiles --profile "" rejects empty profile name cleanly even on a
+           // valid workspace or one with a broken profile (no duplicate rejects).
+           const prValid = runIn(dir, env, 'profiles', '--profile', '');
+           expect(prValid.code).toBe(1);
+           expect(prValid.out).toContain("no profile ''");
+
+           fs.writeFileSync(
+               path.join(path.dirname(modelPath), 'sales.profile.broken.yaml'),
+               'name: broken\nentities:\n  - name: missing_entity\n    source: bigquery.googleapis.com/projects/p/datasets/d/tables/t\n',
+               'utf8');
+           const prBroken = runIn(dir, env, 'profiles', '--profile', '');
+           expect(prBroken.code).toBe(1);
+           expect(prBroken.out).toContain("no profile ''");
+           expect(prBroken.out.match(/push rejects:/g)?.length ?? 0).toBe(1);
+         } finally {
+           fs.rmSync(dir, {recursive: true, force: true});
+         }
+       }, 60000);
+
+  test('repeated required flags missing a value and unknown commands after ' +
+           'global flags fail without TypeError or number coercion',
+       () => {
+         const {dir, env} = makeWorkspace();
+         try {
+           const inFile = path.join(dir, 'in.yaml');
+           fs.copyFileSync(IMPORT_FIXTURE, inFile);
+
+           for (const argv of [
+             ['skills-generate', '--name', '007', '--name'],
+             [
+               'import', inFile, '--input', 'first-party', '--flavor', 'google',
+               '--out', '007', '--out',
+             ],
+             [
+               'import', inFile, '--input', 'first-party', '--flavor', 'google',
+               '--out', '007', '--out=',
+             ],
+             [
+               'import', inFile, '--input', 'first-party', '--flavor', 'google',
+               '--out', '--out', '007',
+             ],
+             ['mcp', '--path', '007', '--path'],
+           ]) {
+             const res = runIn(dir, env, ...argv);
+             expect(res.code).toBe(1);
+             expect(res.out).not.toContain('TypeError');
+             expect(res.out).toContain('value is missing');
+           }
+
+           for (const [argv, expected] of [
+             [['--help', '007'], "Unknown command '007'"],
+             [['-h', '007'], "Unknown command '007'"],
+             [['-v', '007'], "Unknown command '007'"],
+             [['--help', ''], "Unknown command ''"],
+           ] as const) {
+             const res = runIn(dir, env, ...argv);
+             expect(res.code).toBe(1);
+             expect(res.out).toContain(expected);
+           }
+         } finally {
+           fs.rmSync(dir, {recursive: true, force: true});
+         }
+       }, 60000);
+});

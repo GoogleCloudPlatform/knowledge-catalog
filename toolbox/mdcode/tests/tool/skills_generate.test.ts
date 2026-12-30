@@ -110,6 +110,15 @@ describe('kcmd skills-generate: what lands on disk', () => {
     expect(fs.existsSync(path.join('skills', 'commerce'))).toBe(false);
   });
 
+  test('--name "" on a multi-model scope reports the single-skill limit',
+       async () => {
+         writeModel('a.yaml', modelText('commerce', 'IssueCredit'));
+         writeModel('b.yaml', modelText('billing', 'RefundOrder'));
+         expect(await skillsGenerate({out: 'skills', name: ''})).toBe(1);
+         expect(logs.join('\n'))
+             .toContain('--name applies to one skill, and this scope has 2 models');
+       });
+
   test('an existing skill is not overwritten without --force', async () => {
     writeModel('commerce.yaml', modelText('commerce', 'IssueCredit'));
     expect(await skillsGenerate({out: 'skills'})).toBe(0);
