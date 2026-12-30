@@ -602,7 +602,10 @@ export function parseOwl(turtle: string): OwlModel {
           comment: descriptionOf(a),
           synonyms: a.synonyms,
           examples: a.examples,
-          keys: a.keyListHeads.flatMap(resolveList),
+          // One resolved IRI list per owl:hasKey axiom. OWL 2 treats each axiom
+          // as an independent key on the class. Empty or broken lists are
+          // omitted.
+          keyLists: a.keyListHeads.map(resolveList).filter(k => k.length > 0),
           // The class itself is dropped, as owl:Thing is.
           subClassOf: a.subClassOf.filter(s => s !== iri).map(classRef),
           equivalentClass: a.equivalentClass,
