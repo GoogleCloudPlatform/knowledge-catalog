@@ -181,3 +181,18 @@ export function entryIdOf(resourceName: string): string {
 export function slug(s: string): string {
   return s.replace(/[^A-Za-z0-9_.-]/g, '_');
 }
+
+/**
+ * Builds the entry-ID suffix for an action or constraint name.
+ *
+ * Returns `name` unchanged when every character is valid in a Knowledge
+ * Catalog entry ID. Otherwise appends an 8-character lowercase UTF-8 SHA-256
+ * hex digest to `slug(name)` so distinct names with the same slug get distinct
+ * entry IDs.
+ */
+export function scopedEntrySlug(name: string): string {
+  const safe = slug(name);
+  if (safe === name) return name;
+  const digest = createHash('sha256').update(name, 'utf8').digest('hex');
+  return `${safe}-${digest.slice(0, 8)}`;
+}

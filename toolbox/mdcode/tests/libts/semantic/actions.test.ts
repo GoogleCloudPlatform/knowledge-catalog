@@ -12,8 +12,10 @@ import * as path from 'node:path';
 
 import {SemanticModel} from '../../../src/libts/semantic/ir';
 import {modelsFromCatalogResources} from '../../../src/libts/semantic/kc_converter';
+import {scopedEntrySlug} from '../../../src/libts/semantic/kc_ids';
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {fromDocument, LoadedModel, loadModels} from '../../../src/libts/semantic/loader';
+import {serializeModel} from '../../../src/libts/semantic/osi_converter';
 import {applyProfileFile, loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
 
@@ -944,23 +946,120 @@ describe('Knowledge Catalog publish/pull round trip', () => {
     expect(ownedPrefixes).toContain('sales.actions.');
   });
 
-  test('an action whose name gives the entry id of an earlier action is ' +
-           'skipped with a warning',
+  test('actions with distinct names that share a slug publish distinct IDs ' +
+           'and round-trip losslessly',
        () => {
-         // The id keeps letters, digits, '_', '.' and '-' and turns any other
-         // character into '_'.
          const {models} = withActions([
            {name: 'Place_Order', executor: MCP},
            {name: 'Place Order', executor: MCP},
          ]);
-         const {entries, warnings} = generateCatalogResources(models[0], OPTS);
-         expect(entries.filter(e => e.entryType.endsWith(ACTION_ENTRY_TYPE))
-                    .map(e => e.entrySource?.displayName))
-             .toEqual(['Place_Order']);
-         expect(warnings).toContain(
-             'action \'Place Order\': generated entry id ' +
-             '\'m.actions.Place_Order\' duplicates an earlier one; skipped ' +
-             '(rename to avoid overwriting it on publish)');
+         expect(validatePushRequirements([{document: 'm.yaml', model: models[0]}]))
+             .toEqual([]);
+         const first = generateCatalogResources(models[0], OPTS);
+         const published = first.entries.filter(
+             e => e.entryType.endsWith(ACTION_ENTRY_TYPE));
+         expect(published.map(e => e.entrySource?.displayName))
+             .toEqual(['Place_Order', 'Place Order']);
+         expect(published.map(e => e.name.split('/entries/')[1])).toEqual([
+           'm.actions.Place_Order',
+           `m.actions.${scopedEntrySlug('Place Order')}`,
+         ]);
+         expect(first.warnings.some(w => w.includes('duplicates an earlier')))
+             .toBe(false);
+
+         const pulled = modelsFromCatalogResources(first.entries);
+         expect(pulled.models[0].actions!.map(a => a.name))
+             .toEqual(['Place Order', 'Place_Order']);
+         const second = generateCatalogResources(pulled.models[0], OPTS);
+         const byName = (entries: typeof first.entries) =>
+             entries.filter(e => e.entryType.endsWith(ACTION_ENTRY_TYPE))
+                 .sort((a, b) => a.name.localeCompare(b.name));
+         expect(byName(second.entries)).toEqual(byName(first.entries));
+       });
+
+  test('validatePushRequirements rejects actions that still map to one entry ID',
+       () => {
+         const colliding = scopedEntrySlug('Place Order');
+         const {models} = withActions([
+           {name: 'Place Order', executor: MCP},
+           {name: colliding, executor: MCP},
+         ]);
+         expect(validatePushRequirements([{document: 'm.yaml', model: models[0]}]))
+             .toEqual([
+               `action '${colliding}' in model 'm' (m.yaml) maps to the same ` +
+               `Knowledge Catalog entry ID 'm.actions.${colliding}' as action ` +
+               `'Place Order'. Rename one.`,
+             ]);
+       });
+
+  test('standalone and projected parameter label and ai_context round-trip ' +
+           'through Knowledge Catalog and YAML',
+       () => {
+         const fieldAi = {
+           instructions: 'Use the numeric account identifier.',
+           synonyms: ['acct_id', 'account_no'],
+           examples: ['Account 42'],
+         };
+         const {models} = fromDocument({
+           version: '0.3.0.dev0/google',
+           name: 'sales',
+           entities: [{
+             name: 'account',
+             source: 'bigquery.googleapis.com/projects/p/datasets/d/tables/a',
+             primary_key: ['account_id'],
+             fields: [{
+               name: 'account_id',
+               datatype: 'Integer',
+               label: 'Account ID',
+               description: 'Customer account identifier.',
+               ai_context: fieldAi,
+               expression: {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'account_id'}]},
+             }],
+           }],
+           actions: [{
+             name: 'Transfer',
+             executor: MCP,
+             parameters: [
+               {name: 'from_account', concept: 'account', field: 'account_id', description: 'Source account identifier.'},
+               {
+                 name: 'to_account', concept: 'account', field: 'account_id',
+                 label: 'Destination Account', description: 'Target account identifier.',
+                 ai_context: {instructions: 'Must differ from source.', synonyms: ['payee'], examples: ['Transfer to account 99']},
+               },
+               {name: 'blank_label_proj', concept: 'account', field: 'account_id', label: '', description: 'Fallback account identifier.'},
+               {
+                 name: 'amount', type: 'Decimal', label: 'Transfer Amount', description: 'Amount in USD.',
+                 ai_context: {instructions: 'Positive dollar value.', synonyms: ['sum', 'total'], examples: ['Transfer 50.00'], custom: {currency: 'USD'}},
+               },
+               {name: 'memo', type: 'String', label: '', description: 'Optional note.'},
+             ],
+           }],
+         });
+         const first = generateCatalogResources(models[0], OPTS);
+         const actionEntry = first.entries.find(
+             e => e.entryType.endsWith(ACTION_ENTRY_TYPE))!;
+         expect(actionEntry.aspects!['dest.global.semantic-action'].data!.parameters).toEqual([
+           {name: 'from_account', type: 'Integer', concept: 'account', field: 'account_id', label: 'Account ID', description: 'Source account identifier.', aiContext: fieldAi},
+           {
+             name: 'to_account', type: 'Integer', concept: 'account', field: 'account_id',
+             label: 'Destination Account', description: 'Target account identifier.',
+             aiContext: {instructions: 'Must differ from source.', synonyms: ['payee'], examples: ['Transfer to account 99']},
+           },
+           {name: 'blank_label_proj', type: 'Integer', concept: 'account', field: 'account_id', label: 'Account ID', description: 'Fallback account identifier.', aiContext: fieldAi},
+           {
+             name: 'amount', type: 'Decimal', label: 'Transfer Amount', description: 'Amount in USD.',
+             aiContext: {instructions: 'Positive dollar value.', synonyms: ['sum', 'total'], examples: ['Transfer 50.00']},
+           },
+           {name: 'memo', type: 'String', description: 'Optional note.'},
+         ]);
+
+         const pulled = modelsFromCatalogResources(first.entries);
+         expect(pulled.warnings).toEqual([]);
+         const {yaml, warnings: serWarnings} = serializeModel(pulled.models[0]);
+         expect(serWarnings).toEqual([]);
+         const reloaded = loadModels(yaml).models[0];
+         expect(generateCatalogResources(reloaded, OPTS).entries)
+             .toEqual(first.entries);
        });
 
   test('a pull recovers the actions', () => {

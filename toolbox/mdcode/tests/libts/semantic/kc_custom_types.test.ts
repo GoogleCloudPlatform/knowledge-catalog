@@ -48,10 +48,8 @@ describe('the semantic-action aspect template', () => {
   test('keeps every parameter index it has ever published', () => {
     const parameters =
         root.recordFields.find((f: any) => f.name === 'parameters');
-    // `concept` and `field` are the newest pair and were APPENDED at 7 and 8.
-    // They are not 3 and 4: index 3 belongs to `isEntityRef`, retired in place
-    // when entity-reference parameters were removed, and taking its number
-    // would have silently broken every project that ever ran `kcmd init`.
+    // Append-only parameter indexes: index 3 belongs to retired `isEntityRef`,
+    // `concept`/`field` were appended at 7/8, and `label`/`aiContext` at 9/10.
     expect(indices(parameters.arrayItems.recordFields)).toEqual({
       name: 1,
       type: 2,
@@ -61,6 +59,15 @@ describe('the semantic-action aspect template', () => {
       default: 6,
       concept: 7,
       field: 8,
+      label: 9,
+      aiContext: 10,
+    });
+    const aiContext = parameters.arrayItems.recordFields.find(
+        (f: any) => f.name === 'aiContext');
+    expect(indices(aiContext.recordFields)).toEqual({
+      instructions: 1,
+      synonyms: 2,
+      examples: 3,
     });
   });
 

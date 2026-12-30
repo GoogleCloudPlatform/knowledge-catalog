@@ -12,6 +12,7 @@ import * as path from 'node:path';
 import {generatePropertyGraph} from '../../../src/libts/semantic/bigquery';
 import {SemanticModel} from '../../../src/libts/semantic/ir';
 import {modelsFromCatalogResources} from '../../../src/libts/semantic/kc_converter';
+import {scopedEntrySlug} from '../../../src/libts/semantic/kc_ids';
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {fromDocument, LoadedModel, loadModels} from '../../../src/libts/semantic/loader';
 import {serializeModel} from '../../../src/libts/semantic/osi_converter';
@@ -1058,6 +1059,59 @@ describe('judged constraints', () => {
     expect(validatePushRequirements([{document: 'sales.yaml', model: reloaded}]))
         .toEqual([]);
   });
+
+  test('constraints with punctuation and Unicode names keep distinct entry ' +
+           'IDs, resolve guards on pull, and reject literal-hash collisions',
+       () => {
+         const {models} = withConstraints(
+             [
+               {name: 'a/b', judgment: 'customer.id > 0', on_violation: 'reject'},
+               {name: 'a:b', judgment: 'customer.id < 100', on_violation: 'warn'},
+               {name: '価格', judgment: 'customer.id > 1', on_violation: 'reject'},
+               {name: '会員', judgment: 'customer.id > 2', on_violation: 'escalate'},
+             ],
+             {
+               actions: [{
+                 name: 'Check',
+                 executor: {mcp: {server: 's', tool: 't'}},
+                 guards: ['a:b'],
+               }],
+             });
+         expect(validatePushRequirements([{document: 'm.yaml', model: models[0]}]))
+             .toEqual([]);
+         const first = generateCatalogResources(models[0], OPTS);
+         expect(first.warnings.some(w => w.includes('duplicates an earlier')))
+             .toBe(false);
+         const cEntries = first.entries.filter(
+             e => e.entryType.endsWith('/entryTypes/semantic-constraint'));
+         expect(cEntries).toHaveLength(4);
+         expect(new Set(cEntries.map(e => e.name)).size).toBe(4);
+
+         const pulled = modelsFromCatalogResources(first.entries);
+         expect(pulled.warnings).toEqual([]);
+         expect(pulled.models[0].constraints!.map(c => c.name))
+             .toEqual(['a/b', 'a:b', '会員', '価格']);
+         expect(pulled.models[0].actions![0].guards).toEqual(['a:b']);
+
+         const reloaded = loadModels(serializeModel(pulled.models[0]).yaml).models[0];
+         const second = generateCatalogResources(reloaded, OPTS);
+         const sortEntries = (entries: typeof first.entries) =>
+             [...entries].sort((a, b) => a.name.localeCompare(b.name));
+         expect(sortEntries(second.entries)).toEqual(sortEntries(first.entries));
+
+         const colliding = scopedEntrySlug('a/b');
+         const clash = withConstraints([
+           {name: 'a/b', judgment: 'customer.id > 0', on_violation: 'reject'},
+           {name: colliding, judgment: 'customer.id < 100', on_violation: 'warn'},
+         ]);
+         expect(validatePushRequirements(
+                    [{document: 'm.yaml', model: clash.models[0]}]))
+             .toEqual([
+               `constraint '${colliding}' in model 'm' (m.yaml) maps to the ` +
+               `same Knowledge Catalog entry ID 'm.constraints.${colliding}' ` +
+               `as constraint 'a/b'. Rename one.`,
+             ]);
+       });
 });
 
 // Knowledge Catalog is the only system an action or a constraint reaches, so a

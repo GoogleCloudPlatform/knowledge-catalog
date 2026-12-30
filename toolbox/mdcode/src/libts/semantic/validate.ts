@@ -22,6 +22,8 @@ import {alloyDbTargets, graphDeploymentProfiles, isGraphEngine, ResolvedDeployme
 import {expressionProblems, ifResolvable, inlineDialectProblems, placementProblems, resolvableFieldNames} from './expression_checks';
 import {GraphElement, resolveKeyFieldColumn} from './graph_ddl';
 import {Action, ActionParameter, allMetrics, CANONICAL_DATA_TYPES, checkedJoinSides, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionDialectFor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, hasUsableKey, isFieldBound, matchesKey, Metric, ProfileSpec, referencedSide, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
+import {actionEntryId} from './kc_actions';
+import {constraintEntryId} from './kc_constraints';
 import {article, databaseOf, dialectLookupKey, entitiesWord, entityWord, flavorOf, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, uncoveredJoinMessage, undefinedEndpointProblem, writtenSource} from './loader';
 import {declaredName, lowerAscii, MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem} from './names';
 import {bindScalar, followedBy, storeCodeFor, storeMessage} from './parameters';
@@ -1056,6 +1058,9 @@ export function validateActions(
   const errors: string[] = [];
   const actions = model.actions ?? [];
   if (!actions.length) return errors;
+  errors.push(...duplicateEntryIdErrors(
+      'action', actions.map(a => a.name),
+      name => actionEntryId(model.name, name), model.name, document));
   const constraintNames = new Set((model.constraints ?? []).map(c => c.name));
   // Built when an `affects` entry or a projected parameter will actually read
   // it, and through `ifResolvable` because declaredConcepts resolves
@@ -1846,6 +1851,9 @@ function validateConstraints(
   const errors: string[] = [];
   const constraints = model.constraints ?? [];
   if (!constraints.length) return errors;
+  errors.push(...duplicateEntryIdErrors(
+      'constraint', constraints.map(c => c.name),
+      name => constraintEntryId(model.name, name), model.name, document));
   const fieldsByEntity = fieldsPruned ? undefined : resolvableFieldNames(model);
   // Names the model declares that are not fields of any one entity, which a
   // token's tail may legitimately carry, plus each entity-scoped metric as
@@ -1867,6 +1875,29 @@ function validateConstraints(
     }
     errors.push(
         ...judgedConstraintErrors(c, where, fieldsByEntity, nonFieldNames));
+  }
+  return errors;
+}
+
+// Rejects two actions or two constraints in one model that map to the same
+// Knowledge Catalog entry ID so push never drops an entry silently.
+function duplicateEntryIdErrors(
+    kind: 'action'|'constraint', names: readonly string[],
+    idOfName: (name: string) => string, modelName: string,
+    document: string): string[] {
+  const errors: string[] = [];
+  const seen = new Map<string, string>();
+  for (const name of names) {
+    const id = idOfName(name);
+    const first = seen.get(id);
+    if (first !== undefined) {
+      errors.push(
+          `${kind} '${name}' in model '${modelName}' (${document}) maps to ` +
+          `the same Knowledge Catalog entry ID '${id}' as ${kind} '${first}'. ` +
+          `Rename one.`);
+      continue;
+    }
+    seen.set(id, name);
   }
   return errors;
 }

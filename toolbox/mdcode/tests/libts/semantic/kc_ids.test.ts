@@ -3,7 +3,7 @@
 import {describe, expect, test} from 'bun:test';
 
 import {Entity, Metric, Relationship, SemanticModel} from '../../../src/libts/semantic/ir';
-import {entryIdOf, Namer, NamerOptions, ownedEntryIdPrefixes, semanticLinkId, slug} from '../../../src/libts/semantic/kc_ids';
+import {entryIdOf, Namer, NamerOptions, ownedEntryIdPrefixes, scopedEntrySlug, semanticLinkId, slug} from '../../../src/libts/semantic/kc_ids';
 
 const BASE_OPTS: NamerOptions = {
   project: 'p',
@@ -180,4 +180,27 @@ describe('slug', () => {
         expect(slug('retail_sales.v1-test/name with spaces'))
             .toBe('retail_sales.v1-test_name_with_spaces');
       });
+});
+
+describe('scopedEntrySlug', () => {
+  test('keeps valid entry-ID names unchanged and hashes sanitized names', () => {
+    expect(scopedEntrySlug('PlaceOrder')).toBe('PlaceOrder');
+    expect(scopedEntrySlug('Place_Order')).toBe('Place_Order');
+    expect(scopedEntrySlug('v1.0-check')).toBe('v1.0-check');
+
+    const space = scopedEntrySlug('Place Order');
+    const slash = scopedEntrySlug('a/b');
+    const colon = scopedEntrySlug('a:b');
+    const price = scopedEntrySlug('価格');
+    const member = scopedEntrySlug('会員');
+
+    expect(space).toMatch(/^Place_Order-[0-9a-f]{8}$/);
+    expect(slash).toMatch(/^a_b-[0-9a-f]{8}$/);
+    expect(colon).toMatch(/^a_b-[0-9a-f]{8}$/);
+    expect(price).toMatch(/^__-[0-9a-f]{8}$/);
+    expect(member).toMatch(/^__-[0-9a-f]{8}$/);
+    expect(new Set(['Place_Order', space, slash, colon, price, member]).size)
+        .toBe(6);
+    expect(scopedEntrySlug('a/b')).toBe(slash);
+  });
 });

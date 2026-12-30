@@ -2933,10 +2933,12 @@ function keptSidecar(
 // profile's actions, so a profile file keeps the actions it binds locally. A
 // vanilla model declares no action. A profile that excludes every metric
 // names them all, in name order, when its local `metrics_exclude` is a list,
-// and is "*" otherwise.
+// and is "*" otherwise. When `pulled` declares no metrics, the catalog cannot
+// store `metrics_exclude: "*"`, so a profile keeps local `metrics_exclude: "*"`.
 function pulledModelFiles(layout: SemanticModelLayout, pulled: SemanticModel) {
   const vanilla = flavorOf(pulled.version) === 'ossie';
   const locals = localProfiles(layout, pulled.name, vanilla);
+  const metrics = allMetrics(pulled);
   const model = {
     ...pulled,
     profiles: pulled.profiles?.map(p => {
@@ -2944,13 +2946,18 @@ function pulledModelFiles(layout: SemanticModelLayout, pulled: SemanticModel) {
       const actions = vanilla ? undefined : local?.actions;
       const named = p.metricsExclude === '*' &&
           Array.isArray(local?.metricsExclude);
+      const keepStar = !metrics.length &&
+          p.metricsExclude === undefined &&
+          local?.metricsExclude === '*';
       return {
         ...p,
         ...(actions ? {actions} : {}),
         ...(named ? {
-          metricsExclude: allMetrics(pulled)
+          metricsExclude: metrics
               .map(m => m.qualifiedName)
               .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+        } : keepStar ? {
+          metricsExclude: '*' as const,
         } : {}),
       };
     }),
