@@ -10,7 +10,7 @@
 //   owl:DatatypeProperty          -> field on each domain class's dataset
 //   owl:ObjectProperty            -> relationship (edge), domain -> range
 //   rdfs:range xsd:*              -> field datatype (see XSD_DATATYPES)
-//   owl:hasKey                    -> dataset primary_key
+//   owl:hasKey                    -> dataset primary_key / unique_keys
 //   owl:InverseFunctionalProperty -> dataset unique_keys (or primary_key)
 //   rdfs:subClassOf               -> dataset extends (entity inheritance)
 //   rdfs:label                    -> field label / synonym (no label slot)
@@ -41,6 +41,7 @@
 
 import {AiContext, Entity, Field, Relationship, SemanticModel,} from '../../ir';
 import {listed, plural} from '../../loader';
+import {lowerAscii} from '../../names';
 
 import {AnonymousClass, OwlModel, OwlOntology} from './model';
 
@@ -120,14 +121,20 @@ const TEMPORAL_TYPES: ReadonlySet<Field['type']> =
 
 // --- Label / synonym policy. ------------------------------------------------
 
-// True when an rdfs:label carries nothing over the term's own name -- e.g. a
-// class named `Customer` labeled "Customer", or an object property `placedBy`
-// labeled "placed by". Compared case-insensitively with non-alphanumerics
-// stripped, so a spaced/cased human rendering of the same name is treated as
-// redundant and dropped rather than duplicated as a label or synonym.
+// True when an rdfs:label only respaces or recases the term's own name. For
+// example, `Customer` labeled "Customer", `placedBy` labeled "placed by", or
+// `orderId` labeled "order_id". Normalizes Unicode to NFC, lowercases, and
+// strips only word separators (whitespace, underscores, hyphens) so non-ASCII
+// scripts and unit or currency qualifiers (such as "Price 円" or "Rate %") stay
+// distinct.
 function isRedundantLabel(label: string, name: string): boolean {
-  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
-  return norm(label) === norm(name);
+  const fold = (s: string) => s.normalize('NFC').toLowerCase();
+  const a = fold(label);
+  const b = fold(name);
+  if (a === b) return true;
+  const strip = (s: string) => s.replace(/[\s_-]+/g, '');
+  const sa = strip(a);
+  return sa.length > 0 && sa === strip(b);
 }
 
 // Drops synonyms that merely respace/recase the term's own name -- the same
@@ -206,8 +213,10 @@ function dedupe(items: string[]): string[] {
   return [...new Set(items)];
 }
 
-function arraysEqual(a: string[], b: string[]): boolean {
-  return a.length === b.length && a.every((v, i) => v === b[i]);
+// Canonical set key for comparing primary_key and unique_keys entries
+// case-insensitively and order-independently (Ossie spec.md:200-206).
+function keySignature(cols: string[]): string {
+  return JSON.stringify([...new Set(cols.map(lowerAscii))].sort());
 }
 
 // How a warning names each kind of anonymous class.
@@ -251,10 +260,12 @@ export function owlToIr(owl: OwlModel, modelName: string): ToIrResult {
   // silently emitting a duplicate the loader would reject.
   const entitiesByName = new Map<string, Entity>();
   const entities: Entity[] = [];
-  // The owl:hasKey property IRIs of each entity, and the field name written for
-  // each property IRI on it, so a key resolves by full IRI.
-  const keyIris = new Map<Entity, string[]>();
+  // Each entity's owl:hasKey IRI lists (one per axiom, in document order), the
+  // field name written for each property IRI on it, and its inverse-functional
+  // field names (in declaration order) for key reconciliation below.
+  const keyLists = new Map<Entity, string[][]>();
   const fieldOfIri = new Map<Entity, Map<string, string>>();
+  const ifpFields = new Map<Entity, string[]>();
   for (const c of owl.classes) {
     if (entitiesByName.has(c.localName)) {
       warnings.push(
@@ -309,8 +320,9 @@ export function owlToIr(owl: OwlModel, modelName: string): ToIrResult {
     }
     entitiesByName.set(c.localName, entity);
     entities.push(entity);
-    keyIris.set(entity, dedupe(c.keys));
+    keyLists.set(entity, c.keyLists.map(dedupe));
     fieldOfIri.set(entity, new Map());
+    ifpFields.set(entity, []);
   }
 
   // Datatype properties -> fields on each domain's entity. A property with more
@@ -371,44 +383,62 @@ export function owlToIr(owl: OwlModel, modelName: string): ToIrResult {
       entity.fields.push(field);
       fieldOfIri.get(entity)!.set(p.iri, p.localName);
       produced = true;
-      // An inverse-functional property uniquely identifies its subject -> a
-      // unique_keys constraint, unless it is already the primary key.
-      if (p.inverseFunctional && !arraysEqual(keyIris.get(entity)!, [p.iri])) {
-        (entity.uniqueKeys ??= []).push([p.localName]);
-      }
+      if (p.inverseFunctional) ifpFields.get(entity)!.push(p.localName);
     }
     if (produced) datatypePropertiesConverted++;
   }
 
-  // Reconcile each entity's keys with the fields that actually exist. Both
+  // Reconcile each entity's keys with the fields that actually exist. All
   // corrections are fail-soft (warn, never throw), matching the converter's
   // per-element policy:
-  //   1. owl:hasKey may name a property that is not a datatype property on the
-  //      class (undeclared, or declared only on a different domain). A key
-  //      resolves to a field only when its full IRI is the property written as
-  //      that field, so foaf:id never selects the field written for ex:id. An
-  //      unresolved key has no field, so it would name a phantom column that
-  //      only errors later at graph generation. Drop the ENTIRE primary_key,
-  //      not just the phantom member -- keeping the survivors would silently
-  //      narrow a composite key to a possibly non-unique one, changing the
-  //      grain. The warning names an unresolved key by its full IRI.
-  //   2. A class with no usable owl:hasKey but exactly one single-column
-  //      inverse-functional property still has a natural identifier; promote
-  //      that unique key to the primary_key so the entity has a grain.
-  //      (Ambiguous cases -- several unique keys, or a composite one -- are
-  //      left alone.)
+  //   1. Each owl:hasKey axiom is resolved independently against the entity's
+  //      fields by full IRI, so foaf:id never selects the field written for
+  //      ex:id. If any IRI in a key list has no datatype property on the class,
+  //      that entire key is dropped with a warning naming the missing full
+  //      IRIs: keeping only the remaining columns would silently narrow a
+  //      composite key to a possibly non-unique one, changing the grain. Other
+  //      valid owl:hasKey axioms on the same class are unaffected.
+  //   2. The first valid owl:hasKey becomes primary_key; additional valid
+  //      owl:hasKey axioms become unique_keys, deduplicated against
+  //      primary_key and earlier unique_keys by canonical field set
+  //      (case-insensitive, order-independent).
+  //   3. Each inverse-functional datatype property becomes a single-column
+  //      unique_keys entry unless its field set is already covered by
+  //      primary_key or an earlier unique key.
+  //   4. A class with no usable owl:hasKey and exactly one single-column
+  //      inverse-functional property promotes that unique key to primary_key
+  //      so the entity has a grain. Ambiguous cases (multiple
+  //      inverse-functional properties) are left without a primary_key.
   for (const entity of entities) {
     const fields = fieldOfIri.get(entity)!;
-    const missing = keyIris.get(entity)!.filter(k => !fields.has(k));
-    if (!missing.length) {
-      entity.keys = keyIris.get(entity)!.map(k => fields.get(k)!);
-    } else {
-      warnings.push(
-          `class '${entity.name}' owl:hasKey names ${
-              missing.map(m => `'${m}'`).join(', ')} which ${
-              missing.length > 1 ? 'are' : 'is'} not a datatype property on ` +
-          `the class; dropping the entire primary_key (keeping only the ` +
-          `remaining columns would change the entity's grain).`);
+    const seenKeys = new Set<string>();
+    const addUniqueKey = (cols: string[]) => {
+      const sig = keySignature(cols);
+      if (seenKeys.has(sig)) return;
+      seenKeys.add(sig);
+      (entity.uniqueKeys ??= []).push(cols);
+    };
+    for (const iris of keyLists.get(entity)!) {
+      const missing = iris.filter(k => !fields.has(k));
+      if (missing.length) {
+        warnings.push(
+            `class '${entity.name}' owl:hasKey names ${
+                missing.map(m => `'${m}'`).join(', ')} which ${
+                missing.length > 1 ? 'are' : 'is'} not a datatype property ` +
+            `on the class; dropping that entire key (keeping only the ` +
+            `remaining columns would change the entity's grain).`);
+        continue;
+      }
+      const cols = iris.map(k => fields.get(k)!);
+      if (!entity.keys.length) {
+        entity.keys = cols;
+        seenKeys.add(keySignature(cols));
+      } else {
+        addUniqueKey(cols);
+      }
+    }
+    for (const fieldName of ifpFields.get(entity)!) {
+      addUniqueKey([fieldName]);
     }
     if (!entity.keys.length && entity.uniqueKeys?.length === 1 &&
         entity.uniqueKeys[0].length === 1) {

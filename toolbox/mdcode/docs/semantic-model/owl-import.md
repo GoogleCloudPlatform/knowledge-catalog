@@ -225,8 +225,8 @@ appears nowhere above.
 | `rdfs:subClassOf` (named superclass) | entity `extends[]` | **entity-level inheritance only**: records the parent(s) in document order; not read on object properties (see [Class hierarchies](#class-hierarchies-rdfssubclassof)) |
 | `rdfs:subPropertyOf`, `owl:inverseOf`, `owl:equivalentClass`, `owl:disjointWith`, `owl:oneOf`, `owl:equivalentProperty`, `owl:propertyDisjointWith`, `owl:propertyChainAxiom`, `owl:AllDisjointClasses`, `owl:AllDisjointProperties`, `owl:AllDifferent`, the property characteristics, `rdfs:seeAlso`, `rdfs:isDefinedBy`, `owl:deprecated`, `owl:versionInfo` | *(dropped)* | **no native home**; not imported (see [Limitations](#limitations)) |
 | `rdfs:range xsd:*` | field `datatype` | see [Datatypes](#datatypes-rdfsrange) |
-| `owl:hasKey ( ... )` | entity `primary_key` | single or composite, in list order |
-| `owl:InverseFunctionalProperty` | entity `unique_keys` | a uniquely-identifying property; omitted when it is already the `primary_key`; a lone one on a keyless class is promoted to `primary_key` instead |
+| `owl:hasKey ( ... )` | entity `primary_key`, `unique_keys` | single or composite, in list order; first valid `owl:hasKey` becomes `primary_key`, additional valid `owl:hasKey` axioms become `unique_keys` |
+| `owl:InverseFunctionalProperty` | entity `unique_keys` | a uniquely-identifying property; omitted when that exact key is already `primary_key` or in `unique_keys`; a lone one on a class with no usable `owl:hasKey` is promoted to `primary_key` instead |
 | `rdfs:label` on a datatype property | field `label` | the field's display name (a `label` slot exists only on fields); dropped when it only respaces/recases the name |
 | `rdfs:label` on a class / object property | `ai_context.synonyms` | no `label` slot there, so a distinct label becomes an alternate name; dropped when redundant with the name |
 | extra `rdfs:label` / `skos:altLabel` / `prefLabel` / `hiddenLabel` | `ai_context.synonyms` | genuinely alternate names; feed NL search |
@@ -278,22 +278,25 @@ BigQuery Graph / BI treats it as one.
 
 ### Keys (`owl:hasKey`, `owl:InverseFunctionalProperty`)
 
-- **`owl:hasKey ( ... )`** on a class becomes the entity's `primary_key` (its
-  grain), in list order (single or composite). If any key entry names no
-  datatype property on the class (undeclared, or declared only on another class)
-  it has no field to back it; because keeping only the fields that do exist
-  would silently narrow a composite key to a possibly non-unique one, the
-  **entire `primary_key` is dropped** with a warning rather than left to fail
-  later at graph generation. Import matches a key property to a field by its
-  full IRI, as it does a domain or range. A key of `foaf:id` does not select the
-  field `id` written for `ex:id`, and the warning names the full IRI.
+- **`owl:hasKey ( ... )`** axioms on a class are evaluated independently in
+  document order. Each key may be single or composite and keeps its list order.
+  The first valid `owl:hasKey` becomes the entity's `primary_key`, and each
+  additional valid `owl:hasKey` becomes a `unique_keys` entry. Duplicate keys
+  that name the same set of fields (in any order) are omitted.
+  Import matches each key property to a field by its full IRI, as it does a
+  domain or range. A key of `foaf:id` does not select the field `id` written
+  for `ex:id`. If any entry in an `owl:hasKey` list names no datatype property
+  on the class (undeclared, or declared only on another class), that entire key
+  is dropped with a warning naming the missing full IRI so a composite key is
+  not silently narrowed to a non-unique subset. Other valid `owl:hasKey` axioms
+  on the same class are unaffected.
 - An **`owl:InverseFunctionalProperty`** (a datatype property that uniquely
-  identifies its subject) becomes a `unique_keys` constraint, unless it is
-  already the `primary_key`, in which case it is not repeated. If a class
-  declares **no `owl:hasKey`** but has exactly **one** single-column
-  inverse-functional property, that property is promoted to the `primary_key`
-  (with a warning) so the entity has a grain; ambiguous cases (several unique
-  keys, or a composite one) are left without a `primary_key`.
+  identifies its subject) becomes a single-column `unique_keys` constraint,
+  unless that exact key is already `primary_key` or in `unique_keys`. If a
+  class has no usable `owl:hasKey` and exactly one single-column
+  inverse-functional property, that property is promoted to `primary_key` with
+  a warning so the entity has a grain. Ambiguous cases (multiple
+  inverse-functional properties) are left without a `primary_key`.
 
 Keys are **logical grain**, not a binding: they name fields of the entity, so
 they come across ready to use even though the model has no physical binding.
