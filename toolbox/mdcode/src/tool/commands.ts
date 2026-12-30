@@ -3884,6 +3884,13 @@ export async function skillsGenerate(options: SkillsGenerateOptions = {}):
   }
 
   const root = options.out ?? 'skills';
+  const rootBlocked = nonDirectoryPath(root);
+  if (rootBlocked !== undefined) {
+    console.error(
+        `Error: ${rootBlocked} already exists and is not a directory. ` +
+        `Remove it or pass --out <dir> to write elsewhere.`);
+    return 1;
+  }
 
   // Everything knowable before a byte is written is settled first, and one
   // fault stops the whole scope. Interleaving the checks with the writes means
@@ -3917,8 +3924,9 @@ export async function skillsGenerate(options: SkillsGenerateOptions = {}):
     if (clash !== undefined) {
       console.error(
           `Error: models '${clash}' and '${runtime.model.name}' both name ` +
-          `their skill '${generated.name}'. Generate them separately with ` +
-          `--name, or rename one model.`);
+          `their skill '${generated.name}'. Rename one model so each ` +
+          `produces a distinct skill name, or move one into its own ` +
+          `workspace and pass --name there.`);
       failed = true;
       continue;
     }
@@ -3928,11 +3936,29 @@ export async function skillsGenerate(options: SkillsGenerateOptions = {}):
     // different skips the skill -- so it is taken from what was generated
     // rather than from anything the caller typed.
     const dir = path.join(root, generated.name);
-    if (fs.existsSync(dir) && !options.force) {
+    const dirBlocked = nonDirectoryPath(dir);
+    if (dirBlocked !== undefined) {
       console.error(
-          `Error: ${dir} already exists. Pass --force to rewrite it.`);
+          `Error: ${dirBlocked} already exists and is not a directory. ` +
+          `Remove it or pass --out <dir> to write elsewhere.`);
       failed = true;
       continue;
+    }
+    if (fs.existsSync(dir)) {
+      if (!options.force) {
+        console.error(
+            `Error: ${dir} already exists. Pass --force to rewrite it.`);
+        failed = true;
+        continue;
+      }
+      const refsBlocked = nonDirectoryPath(path.join(dir, 'references'));
+      if (refsBlocked !== undefined) {
+        console.error(
+            `Error: ${refsBlocked} already exists and is not a directory. ` +
+            `Remove it or pass --out <dir> to write elsewhere.`);
+        failed = true;
+        continue;
+      }
     }
     planned.push({model: runtime.model.name, dir, generated});
   }
@@ -3966,6 +3992,45 @@ export async function skillsGenerate(options: SkillsGenerateOptions = {}):
     }
   }
   return failed ? 1 : 0;
+}
+
+// Returns `target` or its first existing ancestor that exists on disk and is
+// not a directory (regular file, symlink to a non-directory, or broken
+// symlink). Returns undefined when `target` is an existing directory (or a
+// symlink to one) or does not exist under existing directories.
+function nonDirectoryPath(target: string): string|undefined {
+  const normalized = path.normalize(target);
+  let cur = normalized.length > 1 ?
+      normalized.replace(/[\\/]+$/, '') || path.sep :
+      normalized;
+  const chain: string[] = [];
+  while (true) {
+    chain.push(cur);
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  chain.reverse();
+  for (const segment of chain) {
+    let lstat: fs.Stats;
+    try {
+      lstat = fs.lstatSync(segment);
+    } catch (e: any) {
+      if (e?.code === 'ENOENT') return undefined;
+      if (e?.code === 'ENOTDIR' || e?.code === 'ELOOP') return segment;
+      return undefined;
+    }
+    if (lstat.isDirectory()) continue;
+    if (lstat.isSymbolicLink()) {
+      try {
+        if (fs.statSync(segment).isDirectory()) continue;
+      } catch {
+        // Broken symlink or symlink loop: cannot serve as a directory.
+      }
+    }
+    return segment;
+  }
+  return undefined;
 }
 
 // Reference pages left over from an action the model no longer declares.

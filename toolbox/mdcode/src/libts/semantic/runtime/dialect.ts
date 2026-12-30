@@ -9,7 +9,7 @@
 //   rules (backticks only when needed in GoogleSQL; double quotes in
 //   PostgreSQL so mixed-case physical names survive folding).
 
-import {quoteIdentifier} from '../sql_identifiers';
+import {backtick, NILADIC_DATETIME, quoteIdentifier} from '../sql_identifiers';
 
 import {Store} from './store';
 
@@ -25,12 +25,12 @@ export interface SqlDialect {
 /** Spanner and BigQuery. */
 export const GOOGLE_SQL: SqlDialect = {
   name: 'GoogleSQL',
-  // Quote only what would otherwise be misread -- a reserved word, or a name
-  // that is not a bare identifier. GoogleSQL is case-preserving and
-  // case-insensitive, so an ordinary name reaches the column it names without
-  // help, and backticking every one of them would churn the table map for no
-  // gain.
-  quote: quoteIdentifier,
+  // Quote only what would otherwise be misread: a reserved keyword, a niladic
+  // datetime function name, or a name that is not a bare identifier. GoogleSQL
+  // is case-preserving and case-insensitive, so ordinary column names work
+  // unquoted.
+  quote: id => NILADIC_DATETIME.has(id.toUpperCase()) ? backtick(id) :
+                                                        quoteIdentifier(id),
 };
 
 
