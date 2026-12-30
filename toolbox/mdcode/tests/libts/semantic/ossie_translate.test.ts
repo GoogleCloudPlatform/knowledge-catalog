@@ -1220,6 +1220,8 @@ describe('exact literals, LIKE, SUBSTRING, casts, reminders, and DATEDIFF', () =
      'kcmd does not translate CUME_DIST over a window without ORDER BY, since BigQuery requires ORDER BY there'],
     ['LAG(x, 1, SUM(1)) OVER (ORDER BY x)',
      'kcmd does not translate LAG with non-constant default SUM(1), since BigQuery takes only a constant there'],
+    ['APPROX_PERCENTILE(x, 1 + 0.00000000000000001)',
+     'kcmd does not translate APPROX_PERCENTILE with the fraction 1 + 0.00000000000000001, since a fraction is at most 1'],
   ];
 
   test.each(bqOnly)('BQ only: %s', (text, expected, ...rems) => {

@@ -749,6 +749,8 @@ test.each<[string, string, Record<string, unknown>]>([
      expect(yaml.parse(output)).toEqual(next);
    });
 
+// Unit invariant for yaml_update's renamed-key path (current CLI callers only
+// rename between `datasets` and `entities`).
 test('renaming a block mapping key to a multiline string stays single-line (b/601549340)', () => {
   const {document, text} = parseForUpdate('old: 1\n');
   const root = document.toJS();
