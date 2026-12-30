@@ -166,8 +166,10 @@ export interface KcDeployResult {
   // after the push. Set only by a dry run that finds something to remove.
   toRemove?: {entries: number; links: number};
   // True once any create, update, or delete RPC to Knowledge Catalog succeeds
-  // (2xx) or throws a transport error during `applyKnowledgeCatalog` (leaving
-  // server state unknown), and false when no write RPC succeeded or threw.
+  // (HTTP 200), returns an ambiguous HTTP 5xx (or retried past one), or throws
+  // a transport error during `applyKnowledgeCatalog` (leaving server state
+  // unknown), and false when only deterministic 4xx or pre-write read errors
+  // occurred.
   mutatedCatalog?: boolean;
   // The model anchor's `updateTime` from the last successful anchor write
   // (or from the stored unchanged anchor when no write was needed).
@@ -175,15 +177,17 @@ export interface KcDeployResult {
 }
 
 interface WriteProgress {
-  // True once any catalog write or delete RPC succeeded (2xx) or threw a
-  // transport error (leaving server state unknown so callers keep
-  // `pendingPush` rather than restoring the pre-push sync record).
+  // True once any catalog write or delete RPC succeeded (HTTP 200), returned an
+  // ambiguous HTTP 5xx (or retried past one), or threw a transport error
+  // (leaving server state unknown so callers keep `pendingPush` rather than
+  // restoring the pre-push sync record).
   mutatedCatalog: boolean;
   anchorUpdateTime?: string;
 }
 
 // Runs one catalog write or delete RPC and marks `progress.mutatedCatalog`
-// when it succeeds (2xx) or throws a transport error.
+// when it succeeds (HTTP 200), returns HTTP 5xx (or retried past one), or
+// throws a transport error.
 async function runCatalogWrite<T>(
     progress: WriteProgress,
     rpc: () => Promise<ApiResult<T>>): Promise<ApiResult<T>> {
@@ -194,7 +198,9 @@ async function runCatalogWrite<T>(
     progress.mutatedCatalog = true;
     throw err;
   }
-  if (isOkStatus(res)) progress.mutatedCatalog = true;
+  if (isOkStatus(res) || res.status >= 500 || res.retriedServerError) {
+    progress.mutatedCatalog = true;
+  }
   return res;
 }
 
@@ -2401,8 +2407,7 @@ async function writeEntry(
     sources: ReadonlyMap<string, Entry['entrySource']>,
     progress: WriteProgress): Promise<WriteOutcome> {
   const id = entryId(entry);
-  const res =
-      await runCatalogWrite(progress, () => createEntry(cat, opts, id, entry));
+  const res = await createEntry(cat, opts, id, entry, progress);
   if (isExistsStatus(res)) {
     if (sources.has(id)) {
       return updateEntry(cat, opts, entry, sources.get(id), progress);
@@ -2549,11 +2554,13 @@ function sendsNamedAspects(
  */
 async function createEntry(
     cat: CatalogClient, opts: KcDeployOptions, id: string,
-    entry: Entry): Promise<ApiResult<Entry>> {
+    entry: Entry, progress: WriteProgress): Promise<ApiResult<Entry>> {
   return withPropagationRetry(
       opts,
-      () => cat.createEntry(
-          opts.project, opts.location, opts.entryGroup, id, entry),
+      () => runCatalogWrite(
+          progress,
+          () => cat.createEntry(
+              opts.project, opts.location, opts.entryGroup, id, entry)),
       res => !isOkStatus(res) && !isExistsStatus(res) &&
           isPropagationError(res));
 }

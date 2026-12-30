@@ -5641,17 +5641,64 @@ datasets:
       });
     }
 
-    // 4. Pre-write HTTP error leaves mutatedCatalog: false and no anchorUpdateTime.
+    // 4. Deterministic pre-write 4xx leaves mutatedCatalog: false and no anchorUpdateTime.
     mock.restore();
     {
-      stubClient({create: () => err(500, 'pre-write boom')});
+      stubClient({create: () => err(403, 'permission denied')});
       const res = await deployKnowledgeCatalog(simple, CTX, OPTS);
       expect(res.success).toBe(false);
       expect(res.mutatedCatalog).toBe(false);
       expect(res.anchorUpdateTime).toBeUndefined();
     }
 
-    // 5. Transport error thrown by the first anchor write RPC conservatively
+    // 5. Ambiguous 5xx on the first anchor write conservatively marks
+    //    mutatedCatalog: true because the server may have committed it.
+    mock.restore();
+    {
+      stubClient({create: () => err(503, 'deadline exceeded')});
+      const res = await deployKnowledgeCatalog(simple, CTX, OPTS);
+      expect(res.success).toBe(false);
+      expect(res.mutatedCatalog).toBe(true);
+      expect(res.anchorUpdateTime).toBeUndefined();
+    }
+
+    // 6. Retried DELETE returning 404 after a prior 5xx marks mutatedCatalog: true.
+    mock.restore();
+    {
+      const foreign = generateCatalogResources(
+          {...simple[0].model, name: 'old_model'}, OPTS);
+      stubClient({
+        existing: foreign.entries.map(e => ({
+          id: entryIdOf(e.name),
+          type: e.entryType,
+          parentEntry: e.parentEntry,
+          labels: e.entrySource?.labels,
+        })),
+        del: () => ({status: 404, message: 'not found', retriedServerError: true}),
+        create: () => err(403, 'blocked after delete'),
+      });
+      const res = await deployKnowledgeCatalog(simple, CTX, {...OPTS, forceRemove: true});
+      expect(res.success).toBe(false);
+      expect(res.mutatedCatalog).toBe(true);
+    }
+
+    // 7. Propagation retry on createEntry after a 5xx followed by 4xx marks mutatedCatalog: true.
+    mock.restore();
+    {
+      let calls = 0;
+      stubClient({
+        create: () => ++calls === 1 ?
+            err(500, 'entry group may not exist') :
+            err(403, 'permission denied'),
+      });
+      const res = await deployKnowledgeCatalog(
+          simple, CTX, {...OPTS, propagationTries: 2, propagationRetryMs: 0});
+      expect(calls).toBe(2);
+      expect(res.success).toBe(false);
+      expect(res.mutatedCatalog).toBe(true);
+    }
+
+    // 8. Transport error thrown by the first anchor write RPC conservatively
     //    marks mutatedCatalog: true because server state is unknown.
     mock.restore();
     {

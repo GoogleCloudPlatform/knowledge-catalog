@@ -973,24 +973,10 @@ describe('semantic push with a sync record', () => {
     expect(record().pendingPush).toBeUndefined();
   });
 
-  test('pendingPush for one model refuses another writer unfinished push of a different model under --force-remove, while allowing own rename recovery', async () => {
+  test('pendingPush scopes recovery via pendingModel so interrupted A->B rename refuses unfinished A while recovering unfinished B', async () => {
     await pulledAtT1();
-    preflightLists(listing('t1'));
-    spyOn(kc, 'applyKnowledgeCatalog').mockRejectedValue(new Error('SIGKILL'));
-    await expect(push({})).rejects.toThrow('SIGKILL');
-    expect(record().pendingPush).toBe(true);
 
-    // W2 left a different model ('other_model') in writing; W1 pushing 'commerce' refuses even under --force-remove.
-    baseMocks();
-    const blocked = preflightLists(listing('t2'));
-    spyOn(pullKc, 'pullKnowledgeCatalog').mockRejectedValue(
-        new pullKc.UnfinishedPushError('other_model', "its model entry's kcmd-push-state label still says writing"));
-    const errSpy = spyOn(console, 'error').mockImplementation(() => {});
-    expect(await push({forceRemove: true})).toBe(1);
-    expect(blocked).not.toHaveBeenCalled();
-    expect(errors(errSpy)).toContain("the last push of model 'other_model' did not finish");
-
-    // W1's own rename from 'commerce' to 'renamed_model' interrupted with 'renamed_model' in writing recovers.
+    // W1 renames locally from 'commerce' (A) to 'renamed_model' (B) and crashes mid-push.
     fs.rmSync(modelFile());
     fs.rmSync(profileFile());
     fs.writeFileSync(
@@ -1000,6 +986,35 @@ describe('semantic push with a sync record', () => {
             `    primary_key: [id]\n    fields:\n` +
             `      - { name: id, datatype: Integer, expression: { sql: id, nonportable_dialects: [{ dialect: BIGQUERY, expression: id }] } }\n`);
     baseMocks();
+    preflightLists(listing('t1'));
+    spyOn(kc, 'applyKnowledgeCatalog').mockRejectedValue(new Error('SIGKILL'));
+    await expect(push({forceRemove: true, skipSourceCheck: true})).rejects.toThrow('SIGKILL');
+    expect(record().pendingPush).toBe(true);
+    expect(record().model).toBe('commerce');
+    expect(record().pendingModel).toBe('renamed_model');
+
+    // W2 left 'commerce' (A) in writing; W1 retrying 'renamed_model' refuses even under --force-remove.
+    baseMocks();
+    const blockedA = preflightLists(listing('t2'));
+    spyOn(pullKc, 'pullKnowledgeCatalog').mockRejectedValue(
+        new pullKc.UnfinishedPushError('commerce', "its model entry's kcmd-push-state label still says writing"));
+    const errSpyA = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await push({forceRemove: true, skipSourceCheck: true})).toBe(1);
+    expect(blockedA).not.toHaveBeenCalled();
+    expect(errors(errSpyA)).toContain("the last push of model 'commerce' did not finish");
+
+    // W2 left a different model ('other_model') in writing; W1 refuses.
+    baseMocks();
+    const blockedOther = preflightLists(listing('t2'));
+    spyOn(pullKc, 'pullKnowledgeCatalog').mockRejectedValue(
+        new pullKc.UnfinishedPushError('other_model', "its model entry's kcmd-push-state label still says writing"));
+    const errSpyOther = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await push({forceRemove: true, skipSourceCheck: true})).toBe(1);
+    expect(blockedOther).not.toHaveBeenCalled();
+    expect(errors(errSpyOther)).toContain("the last push of model 'other_model' did not finish");
+
+    // W1's own unfinished 'renamed_model' (B) recovers and clears pendingPush/pendingModel.
+    baseMocks();
     const retryRename = preflightLists(listing('t2'));
     spyOn(pullKc, 'pullKnowledgeCatalog').mockRejectedValue(
         new pullKc.UnfinishedPushError('renamed_model', "its model entry's kcmd-push-state label still says writing"));
@@ -1008,6 +1023,7 @@ describe('semantic push with a sync record', () => {
     expect(retryRename).toHaveBeenCalledTimes(1);
     expect(record().model).toBe('renamed_model');
     expect(record().pendingPush).toBeUndefined();
+    expect(record().pendingModel).toBeUndefined();
   });
 
   test('dry-run and --validate-only never write pendingPush', async () => {
@@ -2434,8 +2450,10 @@ describe('sync recovery and staleLocal safety (b/601548256..b/601549598)', () =>
         writeCorruptSyncState('{bad json');
         baseMocks();
         preflightLists(listing('t1'));
+        const preflightSpy = spyOn(kc, 'preflightKnowledgeCatalog');
         const errPush = spyOn(console, 'error').mockImplementation(() => {});
         expect(await push({})).toBe(1);
+        expect(preflightSpy).not.toHaveBeenCalled();
         const pushMsg = errors(errPush);
         expect(pushMsg).toContain('Back up any locally edited model, profile, and overview files first');
         expect(pushMsg).toContain("Without sync state, semantic 'kcmd pull' overwrites local files with Knowledge Catalog's version.");
@@ -2445,6 +2463,17 @@ describe('sync recovery and staleLocal safety (b/601548256..b/601549598)', () =>
         catalogHolds(MODEL, listing('t1'));
         await expect(pull()).rejects.toThrow(
             /Back up any locally edited model, profile, and overview files first[\s\S]*overwrites local files/);
+
+        // Corrupt sync state must fail before --force-remove deletes stale local files
+        // under both KCMD_OSSIE_0_3_KC_METADATA=0 and =1.
+        const stalePath = path.join(groupDir(), 'mysales.yaml');
+        fs.writeFileSync(stalePath, MODEL_YAML);
+        baseMocks();
+        catalogHolds(MODEL, listing('t1'));
+        await expect(pull({forceRemove: true})).rejects.toThrow(
+            /Back up any locally edited model, profile, and overview files first/);
+        expect(fs.existsSync(stalePath)).toBe(true);
+        fs.rmSync(stalePath, {force: true});
 
         // Split context-set workspace: both semantic-leg corruption and OKF-leg corruption use split wording.
         fs.writeFileSync(
@@ -2459,7 +2488,8 @@ describe('sync recovery and staleLocal safety (b/601548256..b/601549598)', () =>
         expect(splitPushMsg).toContain('Back up any locally edited semantic model, profile, and overview files first');
         expect(splitPushMsg).toContain('OKF bundle files are preserved as conflicts, whereas semantic model files are overwritten');
 
-        // Malformed OKF entries section with valid semanticModel hits OKF leg in split workspace.
+        // Malformed OKF entries section with valid semanticModel hits OKF leg in split workspace,
+        // and must fail before pullSemanticModel deletes stale files or writes pulled files.
         writeCorruptSyncState(JSON.stringify({
           version: 1,
           entryGroup: GROUP,
@@ -2472,10 +2502,15 @@ describe('sync recovery and staleLocal safety (b/601548256..b/601549598)', () =>
         expect(errors(errSplitOkf)).toContain(
             'OKF bundle files are preserved as conflicts, whereas semantic model files are overwritten');
 
+        fs.rmSync(modelFile(), {force: true});
+        fs.writeFileSync(stalePath, MODEL_YAML);
         baseMocks();
         catalogHolds(MODEL, listing('t1'));
-        await expect(pull()).rejects.toThrow(
+        await expect(pull({forceRemove: true})).rejects.toThrow(
             /OKF bundle files are preserved as conflicts, whereas semantic model files are overwritten/);
+        expect(fs.existsSync(stalePath)).toBe(true);
+        expect(fs.existsSync(modelFile())).toBe(false);
+        fs.rmSync(stalePath, {force: true});
       });
     }
   });
@@ -2732,23 +2767,23 @@ describe('sync recovery and staleLocal safety (b/601548256..b/601549598)', () =>
     }
   });
 
-  test('b/601549439: pre-write 500 clears pendingPush, while mid-write 500 pins pendingAnchorUpdateTime against W2', async () => {
+  test('b/601549439: pre-write 403 clears pendingPush, while 500 keeps pendingPush and mid-write pins pendingAnchorUpdateTime against W2', async () => {
     for (const flag of ['0', '1'] as const) {
       await withOssie03KcMetadata(flag, async () => {
         fs.rmSync(dir, {recursive: true, force: true});
         fs.mkdirSync(dir, {recursive: true});
         process.chdir(dir);
 
-        // 1. Pre-write 500 on first push ever (no prior record) leaves no record.
+        // 1. Deterministic pre-write 403 on first push ever (no prior record) leaves no record.
         writeWorkspace();
         baseMocks();
         spyOn(CatalogClient.prototype, 'getEntryGroup').mockResolvedValue({status: 200, result: {}} as any);
         spyOn(CatalogClient.prototype, 'listEntries').mockImplementation(async function*() {} as any);
-        spyOn(CatalogClient.prototype, 'createEntry').mockResolvedValue({status: 500, message: 'internal error'});
+        spyOn(CatalogClient.prototype, 'createEntry').mockResolvedValue({status: 403, message: 'permission denied'});
         expect(await push({skipSourceCheck: true})).toBe(1);
         expect(record()).toBeUndefined();
 
-        // 2. Pre-write 500 on synced workspace restores prevRecord (no stale pendingPush),
+        // 2. Deterministic pre-write 403 on synced workspace restores prevRecord (no stale pendingPush),
         //    so W1 refuses W2's later interrupted push.
         baseMocks();
         catalogHolds(MODEL, listing('t1'));
@@ -2759,7 +2794,7 @@ describe('sync recovery and staleLocal safety (b/601548256..b/601549598)', () =>
         const entries = structuredClone(generateCatalogResources(MODEL, SCOPE).entries);
         const anchor = entries.find(e => e.name.endsWith('/entries/commerce'))!;
         const byName = new Map(entries.map(e => [e.name, e]));
-        const stubKcForWrite = (failOn: 'anchor' | 'child', anchorTime: string) => {
+        const stubKcForWrite = (failOn: 'anchor403' | 'anchor500' | 'child', anchorTime: string) => {
           spyOn(CatalogClient.prototype, 'getEntryGroup').mockResolvedValue({status: 200, result: {}} as any);
           spyOn(CatalogClient.prototype, 'listEntries').mockImplementation(async function*() {
             for (const e of byName.values()) {
@@ -2774,7 +2809,8 @@ describe('sync recovery and staleLocal safety (b/601548256..b/601549598)', () =>
           spyOn(CatalogClient.prototype, 'createEntry').mockResolvedValue({status: 409, message: 'exists'});
           spyOn(CatalogClient.prototype, 'updateEntry').mockImplementation(async (entry) => {
             if (entry.name === anchor.name) {
-              if (failOn === 'anchor') return {status: 500, message: 'pre-write 500'};
+              if (failOn === 'anchor403') return {status: 403, message: 'pre-write 403'};
+              if (failOn === 'anchor500') return {status: 500, message: 'ambiguous 500'};
               return {status: 200, result: {...structuredClone(entry), updateTime: anchorTime}};
             }
             if (failOn === 'child') return {status: 500, message: 'mid-write 500'};
@@ -2783,10 +2819,24 @@ describe('sync recovery and staleLocal safety (b/601548256..b/601549598)', () =>
         };
 
         baseMocks();
-        stubKcForWrite('anchor', 't2');
+        stubKcForWrite('anchor403', 't2');
         expect(await push({skipSourceCheck: true})).toBe(1);
         expect(record()).toEqual(before);
         expect(record().pendingPush).toBeUndefined();
+
+        // Ambiguous 500 on anchor write keeps pendingPush rather than restoring prevRecord.
+        baseMocks();
+        stubKcForWrite('anchor500', 't2');
+        expect(await push({skipSourceCheck: true})).toBe(1);
+        expect(record().pendingPush).toBe(true);
+        expect(record().pendingModel).toBe('commerce');
+
+        // Restore clean baseline before testing W2 refusal after deterministic 403.
+        writeSyncStateSection(dir, GROUP, 'semanticModel', before);
+        baseMocks();
+        stubKcForWrite('anchor403', 't2');
+        expect(await push({skipSourceCheck: true})).toBe(1);
+        expect(record()).toEqual(before);
 
         // W2 starts a push and crashes leaving anchor writing -> W1 refuses.
         baseMocks();
@@ -2804,10 +2854,10 @@ describe('sync recovery and staleLocal safety (b/601548256..b/601549598)', () =>
         expect(record().pendingPush).toBe(true);
         expect(record().pendingAnchorUpdateTime).toBe('t2');
 
-        // A retry that fails before mutating the catalog restores the prior
-        // {pendingPush, pendingAnchorUpdateTime} record intact.
+        // A retry that fails deterministically before mutating the catalog restores
+        // the prior {pendingPush, pendingAnchorUpdateTime} record intact.
         baseMocks();
-        stubKcForWrite('anchor', 't2');
+        stubKcForWrite('anchor403', 't2');
         spyOn(pullKc, 'pullKnowledgeCatalog').mockRejectedValue(
             new pullKc.UnfinishedPushError(
                 'commerce', "its model entry's kcmd-push-state label still says writing", 't2'));
@@ -2838,7 +2888,7 @@ describe('sync recovery and staleLocal safety (b/601548256..b/601549598)', () =>
       });
     }
 
-    // Schema validation rejects non-string pendingAnchorUpdateTime.
+    // Schema validation rejects non-string pendingAnchorUpdateTime and pendingModel.
     writeSyncStateSection(dir, GROUP, 'semanticModel', {
       model: 'commerce',
       files: {},
@@ -2847,6 +2897,102 @@ describe('sync recovery and staleLocal safety (b/601548256..b/601549598)', () =>
     });
     expect(() => new SemanticSyncState(dir, SCOPE).record)
         .toThrow('Malformed semantic model sync state');
+    writeSyncStateSection(dir, GROUP, 'semanticModel', {
+      model: 'commerce',
+      files: {},
+      pendingPush: true,
+      pendingModel: 42,
+    });
+    expect(() => new SemanticSyncState(dir, SCOPE).record)
+        .toThrow('Malformed semantic model sync state');
+  });
+
+  test('legacy conflict record without conflictRemoteDigest fails closed across CLI upgrade', async () => {
+    writeWorkspace();
+    baseMocks();
+    catalogHolds(MODEL, listing('t1'));
+    expect(await pull()).toBe(0);
+    fs.writeFileSync(modelFile(), describedLocally(fs.readFileSync(modelFile(), 'utf8')));
+    baseMocks();
+    catalogHolds({...MODEL, description: 'Remote R2.'}, listing('t2'));
+    expect(await pull()).toBe(1);
+    // Simulate a legacy sync-state record where conflictRemoteDigest was omitted.
+    const rel = path.relative(dir, modelFile());
+    const rec = structuredClone(record());
+    delete rec.files[rel].conflictRemoteDigest;
+    writeSyncStateSection(dir, GROUP, 'semanticModel', rec);
+    // Author merges R2 locally and deletes the .remote conflict copy while catalog advances to R3.
+    fs.rmSync(conflictCopy());
+    baseMocks();
+    catalogHolds({...MODEL, description: 'Remote R3.'}, listing('t3'));
+    expect(await pull()).toBe(1);
+    // Must fail closed: surface R3 as a conflict copy and record its conflictRemoteDigest.
+    expect(fs.existsSync(conflictCopy())).toBe(true);
+    expect(fs.readFileSync(conflictCopy(), 'utf8')).toContain('Remote R3.');
+    expect(record().files[rel].conflict).toBe(true);
+    expect(record().files[rel].conflictRemoteDigest).toBeDefined();
+    // Push refuses until R3 conflict copy is resolved.
+    baseMocks();
+    const blocked = preflightLists(listing('t3'));
+    catalogHolds({...MODEL, description: 'Remote R3.'}, listing('t3'));
+    expect(await push({})).toBe(1);
+    expect(blocked).not.toHaveBeenCalled();
+  });
+
+  test('recordPushInProgress failure aborts synced push before catalog writes, and fresh workspace still records failed push', async () => {
+    // 1. Synced workspace: recordPushInProgress throwing aborts before applyKnowledgeCatalog.
+    writeWorkspace();
+    baseMocks();
+    catalogHolds(MODEL, listing('t1'));
+    expect(await pull()).toBe(0);
+    fs.writeFileSync(modelFile(), describedLocally(fs.readFileSync(modelFile(), 'utf8')));
+    baseMocks();
+    const apply = preflightLists(listing('t1'));
+    spyOn(SemanticSyncState.prototype, 'recordPushInProgress').mockImplementation(() => {
+      throw new Error('ENOSPC');
+    });
+    const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+    expect(await push({})).toBe(1);
+    expect(apply).not.toHaveBeenCalled();
+    expect(errors(errSpy)).toContain('ENOSPC');
+
+    // 2. Fresh workspace (no prior sync record): warns, attempts applyKnowledgeCatalog,
+    //    and records failed push when catalog mutated and disk writes recover.
+    fs.rmSync(dir, {recursive: true, force: true});
+    fs.mkdirSync(dir, {recursive: true});
+    process.chdir(dir);
+    writeWorkspace();
+    baseMocks();
+    spyOn(kc, 'preflightKnowledgeCatalog').mockResolvedValue({
+      prepared: {
+        existing: [],
+        emitted: [{model: 'commerce', resources: {entries: [], entryLinks: [], warnings: [], ownedPrefixes: []}}],
+        warnings: [],
+        plan: [],
+      },
+    });
+    spyOn(SemanticSyncState.prototype, 'recordPushInProgress').mockImplementation(() => {
+      throw new Error('transient lock');
+    });
+    spyOn(kc, 'applyKnowledgeCatalog').mockResolvedValue({
+      success: false,
+      details: 'mid-write failure',
+      mutatedCatalog: true,
+      anchorUpdateTime: 't2',
+      warnings: [],
+      plan: [],
+      created: 1,
+      updated: 0,
+      unchangedEntries: 0,
+      deleted: 0,
+      linked: 0,
+      unchangedLinks: 0,
+      unlinked: 0,
+    });
+    expect(await push({skipSourceCheck: true})).toBe(1);
+    expect(record().pendingPush).toBe(true);
+    expect(record().pendingModel).toBe('commerce');
+    expect(record().pendingAnchorUpdateTime).toBe('t2');
   });
 
   test('b/601549282: post-push listEntries race omits entries timestamps on newer, writing, missing, or multi-anchor listings', async () => {

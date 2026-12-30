@@ -476,8 +476,8 @@ conflicts normally instead of overwriting the catalog.
 
 Push makes its check before the first catalog write and before any graph DDL,
 under `--validate-only` too. It reads none of the model's entries when none
-moved since the last sync and the model entry does not carry
-`kcmd-push-state: writing`. The check is best effort: a change made in the
+moved since the last sync, no conflict is active, and the model entry does not
+carry `kcmd-push-state: writing`. The check is best effort: a change made in the
 catalog between the check and the write is overwritten. A workspace with no
 record, such as a fresh clone, pulls and pushes as before; its first sync
 starts the record. Run one `kcmd` at a time per workspace, and add `.kcmd/` to

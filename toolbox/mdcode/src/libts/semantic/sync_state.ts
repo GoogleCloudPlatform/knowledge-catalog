@@ -111,6 +111,8 @@ export interface SemanticSyncRecord {
   files: Record<string, SemanticFileRecord>;
   /** A push started writing to the catalog and has not yet recorded completion. */
   pendingPush?: boolean;
+  /** The model name targeted by the in-progress or failed push. */
+  pendingModel?: string;
   /** The model anchor's `updateTime` when this workspace marked it `writing`. */
   pendingAnchorUpdateTime?: string;
   /** KCMD_OSSIE_0_3_KC_METADATA was enabled when the record was written. */
@@ -290,16 +292,13 @@ export class SemanticSyncState {
    * entry group's listing; `readCatalog` reads the model as pull reads it, and
    * runs when an entry moved, a listed model entry carries
    * `kcmd-push-state: writing`, any recorded file has an active conflict, or
-   * `base.kcMetadata` differs from the active metadata flag; `targetOf` maps a file name to its local path; `modelName`
-   * is the local model being pushed and scopes `pendingPush` retries to an
-   * `UnfinishedPushError` for the pending or pushed model.
+   * `base.kcMetadata` differs from the active metadata flag; `targetOf` maps a file name to its local path.
    */
   async pushRefusal(
     listed: readonly Entry[],
     readCatalog: () => Promise<CatalogModel | undefined>,
     targetOf: FileTarget,
     dryRun: boolean,
-    modelName?: string,
   ): Promise<string | undefined> {
     const base = this.record;
     if (!base) return undefined;
@@ -330,8 +329,9 @@ export class SemanticSyncState {
       const anchorMatches = !base.pendingAnchorUpdateTime ||
         (liveAnchorUpdateTime !== undefined &&
           liveAnchorUpdateTime === base.pendingAnchorUpdateTime);
+      const pendingTarget = base.pendingModel ?? (base.model || undefined);
       const matchesPending = err instanceof UnfinishedPushError &&
-        (err.model === modelName || (!!base.model && err.model === base.model)) &&
+        pendingTarget !== undefined && err.model === pendingTarget &&
         anchorMatches;
       if (base.pendingPush && matchesPending) return undefined;
       const reason = String(err?.message || err).replace(/\.+$/, '');
@@ -424,11 +424,13 @@ export class SemanticSyncState {
     const kcMetadata = Boolean(base?.kcMetadata) || kcMetadataEnabled();
     const entries =
         base?.entries && Boolean(base.kcMetadata) === kcMetadata ? base.entries : undefined;
+    const pendingModel = model || base?.pendingModel || base?.model || undefined;
     this._write({
       model: base?.model || model || '',
       ...(entries ? {entries} : {}),
       files: out,
       pendingPush: true,
+      ...(pendingModel ? {pendingModel} : {}),
       ...(pendingAnchorUpdateTime ? {pendingAnchorUpdateTime} : {}),
       ...(kcMetadata ? {kcMetadata: true} : {}),
     });
@@ -505,8 +507,8 @@ export class SemanticSyncState {
     const local = fileDigest(f.path);
     const resolved = !!rec?.conflict && !this.hasConflictCopy(f.path) &&
         !rec.remoteDeleted &&
-        (rec.conflictRemoteDigest === undefined ||
-         liveDigest === rec.conflictRemoteDigest);
+        rec.conflictRemoteDigest !== undefined &&
+        liveDigest === rec.conflictRemoteDigest;
     if (local === undefined) {
       // A file the record never held is new from the catalog. Deleting a
       // conflicted file and its catalog copy takes the catalog's version.
@@ -663,7 +665,11 @@ export class SemanticSyncState {
     return true;
   }
 
-  /** Removes the record. */
+  /**
+   * Removes the semantic-model section from sync state. Leaves the header-only
+   * file when no other section remains, matching `writeSyncStateSection`; all
+   * readers treat an absent section as no record.
+   */
   clear(): void {
     writeSyncStateSection(
       this._workspaceRoot, this._entryGroup, SEMANTIC_SECTION, undefined, this._mode);
@@ -809,6 +815,7 @@ function isRecord(value: unknown): value is SemanticSyncRecord {
   return (
     typeof r['model'] === 'string' &&
     (r['pendingPush'] === undefined || typeof r['pendingPush'] === 'boolean') &&
+    optionalString(r['pendingModel']) &&
     optionalString(r['pendingAnchorUpdateTime']) &&
     (r['kcMetadata'] === undefined || typeof r['kcMetadata'] === 'boolean') &&
     (entries === undefined ||

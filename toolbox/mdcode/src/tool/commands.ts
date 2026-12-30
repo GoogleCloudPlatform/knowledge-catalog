@@ -19,6 +19,7 @@ import {SplitLayout} from '../libts/layouts/split';
 import {readWorkspaceLayout} from '../libts/manifest';
 import {fileContentToConcept} from '../libts/okf/concept';
 import {initOkfWorkspace} from '../libts/okf/init_okf_workspace';
+import {readSyncState} from '../libts/okf/sync_state';
 import {convertOwlToOsi} from '../libts/semantic/converters/owl/convert';
 import * as deploy from '../libts/semantic/deploy_bigquery';
 import * as kc from '../libts/semantic/deploy_knowledge_catalog';
@@ -26,7 +27,6 @@ import * as deploySpannerLeg from '../libts/semantic/deploy_spanner';
 import {googleDeploymentTargets, graphDeploymentProfiles, parseDeploymentSelection, ResolvedDeployment, resolveModelDeployments, unnamedDeployments} from '../libts/semantic/deployment_target';
 import {importSemanticModelYaml, MODEL_INPUT_EXTENSION} from '../libts/semantic/import_model';
 import {allMetrics, ProfileSpec, SemanticModel} from '../libts/semantic/ir';
-import {modelNameOf} from '../libts/semantic/kc_converter';
 import {provisionCustomTypes, PUSH_STATE_LABEL, PUSH_WRITING} from '../libts/semantic/kc_custom_types';
 import {entryIdOf} from '../libts/semantic/kc_ids';
 import {entityWord, flavorOf, listed, LoadedModel, loadModels, loadSemanticModels, modelUniqueKeyWarnings, plural, SemanticModelError, withoutImportAdvice, writtenSource} from '../libts/semantic/loader';
@@ -373,6 +373,15 @@ export async function pull(options: PullOptions = {}): Promise<number> {
 
   if (snapshot.manifest.source.type === Sources.CONTEXT_SET) {
     const split = snapshot.layout as SplitLayout;
+    // Validate both halves of `.kcmd/sync-state.json` before pulling either
+    // half so a malformed `entries` section stops before `pullSemanticModel`
+    // writes or deletes semantic files.
+    const workspaceRoot =
+        snapshot.basePath || path.dirname(split.okf.bundlePath);
+    const {container: entryGroup} =
+        entryGroupCoordinates(snapshot.manifest.source);
+    void semanticSyncState(snapshot).record;
+    readSyncState(workspaceRoot, entryGroup, 'split');
     // A model file kept as a conflict does not stop the bundle half, so one
     // pull reports every conflict of both halves.
     const model =
@@ -1071,6 +1080,7 @@ export async function push(options: PushOptions): Promise<number> {
       const syncState = semanticSyncState(snapshot);
       let downgrade: string|undefined;
       try {
+        void syncState.record;
         downgrade = syncState.downgradeRefusal('push', !!options.validateOnly);
       } catch (err: any) {
         return printErrors(String(err?.message || err));
@@ -1243,8 +1253,7 @@ async function pushInTwoPhases(
                             preflight.prepared.existing,
                             () => readCatalogModel(ctx, source),
                             fileTarget(scope.layout),
-                            !!options.validateOnly,
-                            modelName)
+                            !!options.validateOnly)
                         .catch((err: any) => String(err?.message || err));
     if (refusal) return fail(refusal);
   }
@@ -1321,9 +1330,22 @@ async function pushInTwoPhases(
   let recordedInProgress = false;
   try {
     prevRecord = syncState.record;
+  } catch (err: any) {
+    console.warn(
+        `Warning: could not read the semantic model's sync state: ${
+            err?.message || err}`);
+  }
+  try {
     syncState.recordPushInProgress(pushedFiles, modelName);
     recordedInProgress = true;
   } catch (err: any) {
+    if (prevRecord !== undefined) {
+      const detail = String(err?.message || err).replace(/\.+$/, '');
+      console.error(
+          `Error: could not record the semantic model's sync state before ` +
+          `pushing: ${detail}. Nothing was pushed.`);
+      return 1;
+    }
     console.warn(
         `Warning: could not record the semantic model's sync state: ${
             err?.message || err}`);
@@ -1332,19 +1354,17 @@ async function pushInTwoPhases(
       await kc.applyKnowledgeCatalog(preflight.prepared!, ctx, kcOptions);
   const publishedCode = reportCatalogResult(published, options);
   if (publishedCode !== 0) {
-    if (recordedInProgress) {
-      try {
-        if (published.mutatedCatalog === false) {
-          syncState.restore(prevRecord);
-        } else if (published.anchorUpdateTime) {
-          syncState.recordFailedPush(
-              pushedFiles, modelName, published.anchorUpdateTime);
-        }
-      } catch (err: any) {
-        console.warn(
-            `Warning: could not record the semantic model's sync state: ${
-                err?.message || err}`);
+    try {
+      if (published.mutatedCatalog === false) {
+        if (recordedInProgress) syncState.restore(prevRecord);
+      } else if (!recordedInProgress || published.anchorUpdateTime) {
+        syncState.recordFailedPush(
+            pushedFiles, modelName, published.anchorUpdateTime);
       }
+    } catch (err: any) {
+      console.warn(
+          `Warning: could not record the semantic model's sync state: ${
+              err?.message || err}`);
     }
     return publishedCode;
   }
@@ -1595,8 +1615,8 @@ async function recordSemanticPush(
     const writing = anchors.some(
         e => e.entrySource?.labels?.[PUSH_STATE_LABEL] === PUSH_WRITING);
     const wrongModel = anchor !== undefined &&
-        modelNameOf(anchor) !== form.model.name &&
-        entryIdOf(anchor.name) !== form.model.name;
+        (anchor.entrySource?.displayName || entryIdOf(anchor.name)) !==
+            form.model.name;
     const mismatch = !anchor || wrongModel ||
         (!!anchorUpdateTime && anchor.updateTime !== anchorUpdateTime);
     if (writing || mismatch) listed = undefined;
@@ -2488,6 +2508,7 @@ async function pullSemanticModel(
   const layout = modelLayout ?? (snapshot.layout as SemanticModelLayout);
   const source = snapshot.manifest.source as SemanticModelSource;
   const syncState = semanticSyncState(snapshot);
+  const hasSyncRecord = syncState.record !== undefined;
   const downgrade = syncState.downgradeRefusal('pull', !!options.dryRun);
   if (downgrade) return {code: printErrors(downgrade), keptConflicts: false};
 
@@ -2621,7 +2642,6 @@ async function pullSemanticModel(
         const text = choices.join(', or ');
         return `${text[0].toUpperCase()}${text.slice(1)}.`;
       };
-      const hasSyncRecord = syncState.record !== undefined;
       const errors: string[] = [];
       const othersFiles: string[] = [];
       const others: string[] = [];
@@ -2750,7 +2770,8 @@ async function pullSemanticModel(
                   them :
                   quoted(deletedFiles)));
           const notes = [
-            ...keeps && vanillaProfiles.length ?
+            ...keeps &&
+                (vanillaProfiles.length || strayVanillaProfiles.length) ?
                 [`Vanilla ${catalogModel!.version} models do not use sibling ` +
                  'profile files and keep profiles in their GOOGLE block.'] :
                 [],
