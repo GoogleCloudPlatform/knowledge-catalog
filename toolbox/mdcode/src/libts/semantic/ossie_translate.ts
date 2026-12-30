@@ -724,7 +724,7 @@ const NUMBER_OPERATIONS: Record<string, (...v: number[]) => number> = {
   ABS: Math.abs, FLOOR: Math.floor, CEIL: Math.ceil, CEILING: Math.ceil, GREATEST: Math.max, LEAST: Math.min,
 };
 
-// The comparisons `constant` computes, by operator.
+// The comparisons `evalConstant` computes, by operator.
 const COMPARED: Record<string, (a: number, b: number) => boolean> = {
   '=': (a, b) => a === b, '<>': (a, b) => a !== b, '<': (a, b) => a < b, '<=': (a, b) => a <= b,
   '>': (a, b) => a > b, '>=': (a, b) => a >= b,
