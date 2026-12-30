@@ -2241,7 +2241,7 @@ function hasRangeOffset(frame: OssieFrame|undefined): frame is OssieFrame {
 // against 1 using its significant digits and base-10 exponent. This avoids
 // floating-point rounding and exponent expansion. Returns -1 when less than 1,
 // 0 when equal to 1, and 1 when greater than 1.
-function compareUnsignedToOne(literal: string): -1|0|1 {
+export function compareUnsignedToOne(literal: string): -1|0|1 {
   const [mantissa, expPart] = literal.split(/[eE]/);
   const [whole, frac = ''] = mantissa.split('.');
   const digits = whole + frac;
