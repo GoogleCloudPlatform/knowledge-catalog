@@ -197,6 +197,12 @@ interface ImportDocument {
   /** Whether strict mode (`--input first-party`) is active. */
   strict: boolean;
   /**
+   * Datasets whose `source` had outer whitespace under strict mode, so import
+   * left `source` untrimmed and skipped prefix/entry-group completion and
+   * dialect lookups.
+   */
+  paddedStrictDatasets: Set<Record<string, any>>;
+  /**
    * Push's error for the first profile file import reads beside the input
    * that breaks a profile file rule, or undefined (see profileFileRuleError).
    * Set once the input is parsed.
@@ -335,7 +341,7 @@ const DIALECT_ALIASES:
 // table.
 function lookedUpEntity(ds: Record<string, any>, load: DialectLoad) {
   const source = typeof ds.source === 'string' ? ds.source : undefined;
-  const key = source && dialectLookupKey(source.trim());
+  const key = source && dialectLookupKey(source);
   return {
     abstract: Boolean(ds.abstract),
     authoredSource: source,
@@ -742,6 +748,7 @@ function parseImportDocument(
     entryGroup,
     schemaLine: schemaLine?.[0].trim(),
     strict,
+    paddedStrictDatasets: new Set(),
     modified: false,
     warnings,
     errors,
@@ -1064,8 +1071,10 @@ async function listEntryTables(doc: ImportDocument): Promise<string|undefined> {
   const group = doc.entryGroup;
   if (!group ||
       !doc.datasets.some(
-          ds => typeof ds.source === 'string' ? sourceParts(ds.source) :
-                                                mayCompleteIdentifier(ds, doc))) {
+          ds => typeof ds.source === 'string' ?
+              !(doc.strict && ds.source.trim() !== ds.source) &&
+                  sourceParts(ds.source) :
+              mayCompleteIdentifier(ds, doc))) {
     return undefined;
   }
   const tables: TableEntry[] = [];
@@ -1255,7 +1264,8 @@ function normalizeExpressionDialects(
  */
 function relabelVendorDialects(
     obj: Record<string, any>, label: string, doc: ImportDocument,
-    tables: ReadonlyArray<string|null|undefined>): void {
+    tables: ReadonlyArray<string|null|undefined>,
+    skipOwnAliases = false): void {
   if (!isRecord(obj.expression) ||
       !Array.isArray(obj.expression.nonportable_dialects)) {
     return;
@@ -1267,6 +1277,7 @@ function relabelVendorDialects(
         undefined;
     if (!alias) return;
     const [usual, own] = alias;
+    if (own && skipOwnAliases) return;
     const name =
         own && tables.length && tables.every(t => t === own) ? own : usual;
     if (entries.some((e, j) => j !== i && e.dialect === name)) {
@@ -1522,13 +1533,17 @@ function repairDataset(ds: Record<string, any>, doc: ImportDocument): void {
     const trimmed = ds.source.trim();
     const isQuery =
         hasUnquotedWhitespace(trimmed) && !looksLikeResourceOrEntry(trimmed);
+    const paddedStrict = doc.strict && trimmed !== ds.source && !isQuery;
+    if (paddedStrict) doc.paddedStrictDatasets.add(ds);
     // Push rejects whitespace around a source. A query is reported below.
     if (trimmed !== ds.source && !isQuery) {
       doc.repair(
           `${dsLabel}: removed the whitespace around source '${trimmed}'.`,
           `${dsLabel}: remove the whitespace around source '${trimmed}'.`);
-      ds.source = trimmed;
-      doc.modified = true;
+      if (!doc.strict) {
+        ds.source = trimmed;
+        doc.modified = true;
+      }
     }
     const exact = doc.sourcePrefix ?
         prefixCompletion(trimmed, doc.sourcePrefix, false) :
@@ -1538,7 +1553,7 @@ function repairDataset(ds: Record<string, any>, doc: ImportDocument): void {
     const fold = !exact && doc.sourcePrefix ?
         prefixCompletion(trimmed, doc.sourcePrefix, true) :
         undefined;
-    const parts = doc.entryTables ? sourceParts(trimmed) : undefined;
+    const parts = !paddedStrict && doc.entryTables ? sourceParts(trimmed) : undefined;
     // A 0.3.0 file reads a quoted name with a dot as one name, as it reads a
     // part of a table source (Ossie #704). No Spanner table or schema name
     // holds a dot, so under a Spanner prefix such a name in the table's place
@@ -1575,14 +1590,22 @@ function repairDataset(ds: Record<string, any>, doc: ImportDocument): void {
           `a Spanner database. 'kcmd push' rejects the file until it is ` +
           `repointed. ${THIRD_PARTY_SOURCE}`);
     } else if (qualified !== undefined) {
-      // The author asked for this rewrite with --source-prefix, so it is a
-      // warning in strict mode too.
-      doc.warnings.push(`${dsLabel}: rewrote ${
-          table?.identifier ?? `bare source '${trimmed}'`} to '${qualified}'.`);
-      ds.source = qualified;
-      doc.modified = true;
+      if (!paddedStrict) {
+        // The author asked for this rewrite with --source-prefix, so it is a
+        // warning in strict mode too.
+        doc.warnings.push(`${dsLabel}: rewrote ${
+            table?.identifier ?? `bare source '${trimmed}'`} to '${qualified}'.`);
+        ds.source = qualified;
+        doc.modified = true;
+      }
     } else if (parts) {
       completeFromEntryGroup(ds, trimmed, parts, doc, table?.identifier);
+    } else if (paddedStrict && doc.entryGroup &&
+               sourceParts(trimmed) !== undefined) {
+      // Strict mode already refused the outer whitespace above and skipped
+      // completing against the entry group; skip sourceError so a bare name
+      // that the entry group may hold does not also emit a redundant
+      // invalid-source error.
     } else if (sourceError(trimmed, dsLabel) !== undefined) {
       // Why a prefix that nearly fits the name cannot complete it.
       const p = doc.sourcePrefix;
@@ -1686,12 +1709,13 @@ function repairMetric(
   // sourcesDialect reads it. An entity with a source counts whether or not
   // the source is in an accepted form. A table of unknown dialect keeps the
   // label from naming SPANNER or ALLOYDB.
+  const metricTables = metricEntities(mt, doc)
+      .filter(
+          ds => !ds.abstract && typeof ds.source === 'string' && ds.source);
   relabelVendorDialects(
       mt, mtLabel, doc,
-      metricEntities(mt, doc)
-          .filter(
-              ds => !ds.abstract && typeof ds.source === 'string' && ds.source)
-          .map(ds => tableDialect(ds, load)));
+      metricTables.map(ds => tableDialect(ds, load)),
+      metricTables.some(ds => doc.paddedStrictDatasets.has(ds)));
   if (!keepsMetric(mt, doc, translatesLater)) return false;
   truncateDescription(mt, mtLabel, doc);
   return true;
@@ -1845,13 +1869,16 @@ async function repairDocument(
   // an error, so push's own check reports them.
   for (const d of asRecords(doc.model.deployments)) {
     if (typeof d.target !== 'string' || d.target === d.target.trim()) continue;
-    d.target = d.target.trim();
-    doc.modified = true;
+    const trimmed = d.target.trim();
+    if (!doc.strict) {
+      d.target = trimmed;
+      doc.modified = true;
+    }
     doc.repair(
         `deployment '${d.name}': removed the whitespace around target '${
-            d.target}'.`,
+            trimmed}'.`,
         `deployment '${d.name}': remove the whitespace around target '${
-            d.target}'.`);
+            trimmed}'.`);
   }
 
   // 2. Repair each dataset (its table `source`, `description`, and `fields`).
@@ -1870,12 +1897,14 @@ async function repairDocument(
   // entity's own table, once every source is complete and its dialect read.
   for (const ds of doc.datasets) {
     const dialect = [tableDialect(ds, load)];
+    const skipOwn = doc.paddedStrictDatasets.has(ds);
     for (const f of asRecords(ds.fields)) {
       relabelVendorDialects(
-          f, `field '${ds.name ?? ''}.${f.name}'`, doc, dialect);
+          f, `field '${ds.name ?? ''}.${f.name}'`, doc, dialect, skipOwn);
     }
     for (const mt of asRecords(ds.metrics)) {
-      relabelVendorDialects(mt, entityMetricLabel(ds, mt), doc, dialect);
+      relabelVendorDialects(
+          mt, entityMetricLabel(ds, mt), doc, dialect, skipOwn);
     }
   }
   doc.impliedDialect = sourcesDialect(

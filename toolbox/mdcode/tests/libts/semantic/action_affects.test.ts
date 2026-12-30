@@ -332,14 +332,28 @@ describe('validatePushRequirements checks every affected concept', () => {
     expect(errs[0]).toContain('neither an entity nor a relationship');
   });
 
-  test('fields on a delete are a hard error', () => {
-    const errs = validatePushRequirements([loaded([{
-      concept: 'orders',
-      operation: 'delete',
-      fields: ['total'],
-    }])]);
-    expect(errs).toHaveLength(1);
-    expect(errs[0]).toContain('takes the whole instance');
+  test('fields on a delete are a hard error, empty list included', () => {
+    for (const fields of [['total'], []]) {
+      const errs = validatePushRequirements([loaded([{concept: 'orders', operation: 'delete', fields}])]);
+      expect(errs).toEqual([expect.stringContaining('takes the whole instance')]);
+    }
+    const model = withAffects([{concept: 'orders', operation: 'delete', fields: []}]).models[0];
+    for (const fieldsPruned of [false, true]) {
+      expect(validatePushRequirements([{document: 'doc', model}], {fieldsPruned}))
+          .toEqual([expect.stringContaining('takes the whole instance')]);
+    }
+  });
+
+  test('empty fields list on create, modify, or omitted operation passes and normalizes away', () => {
+    for (const entry of [
+      {concept: 'orders', operation: 'create', fields: []},
+      {concept: 'orders', operation: 'modify', fields: []},
+      {concept: 'orders', fields: []},
+    ]) {
+      const {models} = withAffects([entry]);
+      expect(models[0].actions![0].affects![0].fields).toBeUndefined();
+      expect(validatePushRequirements([{document: 'doc', model: models[0]}])).toEqual([]);
+    }
   });
 
   test('a field the concept does not declare is a hard error', () => {

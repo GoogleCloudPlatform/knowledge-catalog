@@ -1861,6 +1861,10 @@ function profileStructureErrors(
     const bound = (pe.fields ?? []).map(f => f.name);
     const dupField = twice(bound);
     if (dupField) errors.push(`${where} 'fields' lists '${dupField}' twice`);
+    const dupExclude = twice(pe.fieldsExclude ?? []);
+    if (dupExclude) {
+      errors.push(`${where} 'fields_exclude' lists '${dupExclude}' twice`);
+    }
     for (const pf of pe.fields ?? []) {
       const fat = `${where}: field '${pf.name}'`;
       if (!isFieldBound(pf as Field)) {

@@ -838,6 +838,23 @@ describe('applyProfileFile reads a profile file', () => {
             /'Customer': field 'name' is in both 'fields' and 'fields_exclude'/);
   });
 
+  test('duplicate entries in fields_exclude are rejected in sibling and vanilla GOOGLE-block profiles', () => {
+    const profile = prodProfile();
+    profile.entities[0].fields = [{name: 'key', expression: ansiExpr('c_key')}];
+    profile.entities[0].fields_exclude = ['name', 'name'];
+    const msg = /profile 'prod': entity 'Customer' 'fields_exclude' lists 'name' twice/;
+    expect(() => loadProfileFile(yaml.stringify(profile), 'prod')).toThrow(msg);
+    const applied = applyProfileObj(inlineBound(), profile, 'prod');
+    expect('error' in applied && applied.error).toMatch(msg);
+    expect(() => loadModels(yaml.stringify({
+      version: '0.3.0.dev0',
+      name: 'commerce',
+      datasets: [{name: 'Customer', source: TBL('customer'), primary_key: ['key'],
+                  fields: [ansiField('key', 'c_key'), ansiField('name', 'c_name')]}],
+      nonportable_extensions: [{vendor_name: 'GOOGLE', data: {profiles: [profile]}}],
+    }))).toThrow(msg);
+  });
+
   test('an unknown name in fields_exclude, relationships or metrics_exclude is an error', () => {
     const a = prodProfile();
     a.entities[0].fields_exclude = ['ghost'];

@@ -14,6 +14,7 @@ import {SemanticModel} from '../../../src/libts/semantic/ir';
 import {modelsFromCatalogResources} from '../../../src/libts/semantic/kc_converter';
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {fromDocument, LoadedModel, loadModels} from '../../../src/libts/semantic/loader';
+import {serializeModel} from '../../../src/libts/semantic/osi_converter';
 import {applyProfileFile, loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
 
@@ -286,6 +287,42 @@ describe('loader parses actions', () => {
           parameters: [{name: 'amount', type: 'Float', datatype: 'Float'}],
         }]))
         .toThrow(/both 'type' and 'datatype'/);
+  });
+
+  test.each<[string, 'type'|'datatype', string, string]>([
+    ['lowercase string via type', 'type', 'string', 'String'],
+    ['uppercase INTEGER via datatype', 'datatype', 'INTEGER', 'Integer'],
+    ['lowercase opaque via type', 'type', 'opaque', 'Opaque'],
+    ['mixed-case oPaQuE via datatype', 'datatype', 'oPaQuE', 'Opaque'],
+    ['lowercase datetimetz via type', 'type', 'datetimetz', 'DateTimeTz'],
+  ])('normalizes %s to canonical DataType under 0.3.0.dev0/google', (_, key, raw, canonical) => {
+    const {models, warnings} = withActions([{
+      name: 'A', executor: MCP,
+      parameters: [{name: 'p', [key]: raw, description: 'Input.'}, {concept: 'customer', field: 'id'}],
+    }]);
+    expect(warnings).toEqual([]);
+    expect(models[0].actions![0].parameters.map(p => p.type)).toEqual([canonical, 'Integer']);
+    expect(validatePushRequirements([{document: 'doc', model: models[0]}])).toEqual([]);
+    expect(loadModels(serializeModel(models[0]).yaml).models[0].actions![0].parameters[0].type).toBe(canonical);
+    const {entries} = generateCatalogResources(models[0], OPTS);
+    expect(modelsFromCatalogResources(entries).models[0].actions![0].parameters[0].type).toBe(canonical);
+  });
+
+  test('case-insensitive parameter types validate duplicates, defaults, and unknown or entity names', () => {
+    const dup = withActions([{name: 'A', executor: MCP,
+      parameters: [{name: 'a', type: 'string'}, {name: 'b', datatype: 'STRING'}]}]);
+    expect(dup.warnings).toEqual([]);
+    expect(validatePushRequirements([{document: 'doc', model: dup.models[0]}]))
+        .toEqual([expect.stringContaining("multiple parameters of type 'String'")]);
+    const badDefault = withActions([{name: 'A', executor: MCP,
+      parameters: [{name: 'n', datatype: 'integer', default: 'bad'}]}]).models[0];
+    expect(validatePushRequirements([{document: 'doc', model: badDefault}]))
+        .toEqual([expect.stringContaining("whose default 'bad' is invalid")]);
+    for (const [raw, want] of [['BogusType', 'not a scalar datatype'], ['customer', 'is an entity']] as const) {
+      const res = withActions([{name: 'A', executor: MCP, parameters: [{name: 'x', type: raw}]}]);
+      expect(res.warnings.join('\n')).toContain(want);
+      expect(validatePushRequirements([{document: 'doc', model: res.models[0]}]).join('\n')).toContain(want);
+    }
   });
 
   test('an unknown concept and an unknown field read differently', () => {
@@ -1425,18 +1462,212 @@ describe('parameter description, required, and default', () => {
             .toBe(true);
       });
 
-  // BigQuery reads a DateTime as a DATETIME, which has no zone. A DateTimeTz
-  // needs one.
-  test.each([
-    ['DateTime', '2026-03-04T10:00:00', []],
-    ['DateTimeTz', '2026-03-04T10:00:00', ["default '2026-03-04T10:00:00' is invalid"]],
-  ])('checks the default of a %s', (type, value, errors) => {
+  // Temporal scalar defaults: Time has no date or zone, DateTime is strictly
+  // civil, and DateTimeTz requires RFC 3339 `Z`/`z` or `±HH:MM` syntax with
+  // offsets in -14:00..+14:00 (BigQuery, Spanner, XSD dateTimeStamp) and UTC
+  // instants in years 0001..9999.
+  test.each<[string, string, string|null]>([
+    ['Date', '0001-01-01', null],
+    ['Date', '0000-01-01', 'not one'],
+    ['Time', '00:00:00', null],
+    ['Time', '23:59:59.123456', null],
+    ['Time', 'noon', 'not a time of day'],
+    ['Time', '25:04:03', 'not a time of day'],
+    ['Time', '12:60:00', 'not a time of day'],
+    ['Time', '12:00:60', 'not a time of day'],
+    ['Time', '12:34:56Z', 'not a time of day'],
+    ['Time', '12:34:56+00:00', 'not a time of day'],
+    ['Time', '2024-01-01T12:34:56', 'not a time of day'],
+    ['Time', '12:34:56.', 'not a time of day'],
+    ['DateTime', '2024-01-01T11:12:13', null],
+    ['DateTime', '2024-01-01 23:59:59.123456', null],
+    ['DateTime', '2026-03-04T10:00:00', null],
+    ['DateTime', '0000-01-01T00:00:00', 'not a date and time'],
+    ['DateTime', '2024-01-01T25:00:00', 'not a date and time'],
+    ['DateTime', '2026-01-10T09:85:00', 'not a date and time'],
+    ['DateTime', '2024-01-01T10:00:60', 'not a date and time'],
+    ['DateTime', '2024-01-01T10:00:00Z', 'Omit the timezone or use DateTimeTz'],
+    ['DateTime', '2024-01-01T10:00:00+02:00', 'Omit the timezone or use DateTimeTz'],
+    ['DateTime', '2024-01-01T10:00:00+99:90', 'not a date and time'],
+    ['DateTimeTz', '2024-01-01T10:00:00Z', null],
+    ['DateTimeTz', '2024-01-01T10:00:00z', null],
+    ['DateTimeTz', '2024-01-01T10:00:00+14:00', null],
+    ['DateTimeTz', '2024-01-01T10:00:00-14:00', null],
+    ['DateTimeTz', '2024-01-01T10:00:00+05:30', null],
+    ['DateTimeTz', '0001-01-01T14:00:00+14:00', null],
+    ['DateTimeTz', '9999-12-31T09:59:59-14:00', null],
+    ['DateTimeTz', '2024-01-01 10:00:00+0530', 'not a timestamp'],
+    ['DateTimeTz', '0001-01-01T00:00:00+14:00', 'not a timestamp'],
+    ['DateTimeTz', '9999-12-31T23:59:59-14:00', 'not a timestamp'],
+    ['DateTimeTz', '9999-12-31T10:00:00-14:00', 'not a timestamp'],
+    ['DateTimeTz', '2026-03-04T10:00:00', 'not a timestamp'],
+    ['DateTimeTz', '0000-01-01T00:00:00Z', 'not a timestamp'],
+    ['DateTimeTz', '2024-01-01T11:12:13+99:90', 'not a timestamp'],
+    ['DateTimeTz', '2024-01-01T10:00:00+14:01', 'not a timestamp'],
+    ['DateTimeTz', '2024-01-01T10:00:00-14:01', 'not a timestamp'],
+    ['DateTimeTz', '2026-01-10T27:00:00Z', 'not a timestamp'],
+    ['DateTimeTz', '2026-01-10T09:85:00Z', 'not a timestamp'],
+  ])('checks %s default %p', (type, value, wantErr) => {
     const model = withActions([{
       name: 'Reopen', executor: MCP,
       parameters: [{name: 'when', type, default: value}],
     }]);
-    expect(validatePushRequirements([{document: 'test.yaml', model: model.models[0]}]))
-        .toEqual(errors.map(e => expect.stringContaining(e)));
+    const errs = validatePushRequirements([{document: 'test.yaml', model: model.models[0]}]);
+    if (wantErr === null) {
+      expect(errs).toEqual([]);
+    } else {
+      expect(errs).toEqual([expect.stringContaining(wantErr)]);
+      if (wantErr === 'not a date and time') {
+        expect(errs[0]).not.toContain('DateTimeTz');
+      }
+    }
+  });
+
+  // Portable Integer and Decimal defaults stay arbitrary-precision on non-SQL
+  // executors (mcp, rest, grpc) even when a BigQuery or Spanner deployment exists.
+  test.each<[string, 'bigquery'|'spanner', any]>([
+    ['mcp on BigQuery', 'bigquery', MCP],
+    ['rest on BigQuery', 'bigquery', {rest: {endpoint: 'https://x/op', method: 'POST'}}],
+    ['grpc on Spanner', 'spanner', {grpc: {service: 's.Svc', method: 'Do'}}],
+  ])('non-SQL %s executor keeps portable Integer, Decimal, and DateTime defaults', (_, store, executor) => {
+    const target = store === 'bigquery' ?
+        'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g' :
+        'spanner.googleapis.com/projects/p/instances/i/databases/db/graphs/g';
+    const {models} = fromDocument({
+      version: '0.3.0.dev0/google',
+      name: 'm',
+      entities: [{
+        name: 'customer',
+        source: store === 'bigquery' ?
+            'bigquery.googleapis.com/projects/p/datasets/d/tables/c' :
+            'spanner.googleapis.com/projects/p/instances/i/databases/db/tables/c',
+        primary_key: ['id'],
+        fields: [{name: 'id', datatype: 'Integer', expression: {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]}}],
+      }],
+      deployments: [{name: store, target}],
+      actions: [{
+        name: 'Portable', executor,
+        parameters: [
+          {name: 'bigInt', type: 'Integer', default: '9223372036854775808'},
+          {name: 'bigDec', type: 'Decimal', default: `${'1'}${'0'.repeat(29)}.${'1'.repeat(10)}`},
+          {name: 'civil', type: 'DateTime', default: '2024-01-01T10:00:00.1234567890'},
+        ],
+      }],
+    });
+    expect(validatePushRequirements([{document: 'test.yaml', model: models[0]}])).toEqual([]);
+  });
+
+  // SQL actions deploying to BigQuery or Spanner enforce store type bounds on
+  // parameter defaults (both standalone and projected).
+  test.each<[string, 'bigquery'|'spanner', any, string|null]>([
+    ['INT64 max on BigQuery', 'bigquery', {name: 'n', type: 'Integer', default: '9223372036854775807'}, null],
+    ['INT64 +max on BigQuery', 'bigquery', {name: 'n', type: 'Integer', default: '+9223372036854775807'}, null],
+    ['INT64 min on Spanner', 'spanner', {name: 'n', type: 'Integer', default: '-9223372036854775808'}, null],
+    ['INT64 max+1 on BigQuery', 'bigquery', {name: 'n', type: 'Integer', default: '9223372036854775808'}, 'overflows BigQuery INT64'],
+    ['INT64 min-1 on Spanner', 'spanner', {name: 'n', type: 'Integer', default: '-9223372036854775809'}, 'overflows Spanner INT64'],
+    ['NUMERIC max on BigQuery', 'bigquery', {name: 'd', type: 'Decimal', default: `${'9'.repeat(29)}.${'9'.repeat(9)}`}, null],
+    ['NUMERIC min with leading zeros on Spanner', 'spanner', {name: 'd', type: 'Decimal', default: `-000${'9'.repeat(29)}.${'9'.repeat(9)}`}, null],
+    ['NUMERIC 30 whole digits on BigQuery', 'bigquery', {name: 'd', type: 'Decimal', default: `1${'0'.repeat(29)}`}, 'exceeds BigQuery NUMERIC'],
+    ['NUMERIC 10 significant fractional digits on Spanner', 'spanner', {name: 'd', type: 'Decimal', default: '0.1234567891'}, 'exceeds Spanner NUMERIC'],
+    ['NUMERIC trailing fractional zeros on BigQuery', 'bigquery', {name: 'd', type: 'Decimal', default: '0.1000000000'}, null],
+    ['NUMERIC all-zero fractional digits on BigQuery', 'bigquery', {name: 'd', type: 'Decimal', default: '0.0000000000'}, null],
+    ['NUMERIC 9 significant fractional digits plus trailing zero on Spanner', 'spanner', {name: 'd', type: 'Decimal', default: '0.1234567890'}, null],
+    ['civil DateTime on BigQuery', 'bigquery', {name: 'at', type: 'DateTime', default: '2024-01-01T10:00:00.123456'}, null],
+    ['civil DateTime 7 frac digits on BigQuery', 'bigquery', {name: 'at', type: 'DateTime', default: '2024-01-01T10:00:00.1234567'}, 'BigQuery DATETIME allows at most 6'],
+    ['Time 6 frac digits on BigQuery', 'bigquery', {name: 't', type: 'Time', default: '23:59:59.123456'}, null],
+    ['Time 7 frac digits on BigQuery', 'bigquery', {name: 't', type: 'Time', default: '23:59:59.1234567'}, 'BigQuery TIME allows at most 6'],
+    ['Time 9 frac digits on Spanner (bound as STRING)', 'spanner', {name: 't', type: 'Time', default: '23:59:59.123456789'}, null],
+    ['DateTimeTz 6 frac digits on BigQuery', 'bigquery', {name: 'tz', type: 'DateTimeTz', default: '2024-01-01T10:00:00.123456Z'}, null],
+    ['DateTimeTz 7 frac digits on BigQuery', 'bigquery', {name: 'tz', type: 'DateTimeTz', default: '2024-01-01T10:00:00.1234567Z'}, 'BigQuery TIMESTAMP allows at most 6'],
+    ['DateTimeTz 9 frac digits on Spanner', 'spanner', {name: 'tz', type: 'DateTimeTz', default: '2024-01-01T10:00:00.123456789Z'}, null],
+    ['DateTimeTz 10 frac digits on Spanner', 'spanner', {name: 'tz', type: 'DateTimeTz', default: '2024-01-01T10:00:00.1234567890Z'}, 'Spanner TIMESTAMP allows at most 9'],
+    ['civil DateTime standalone on Spanner', 'spanner', {name: 'at', type: 'DateTime', default: '2024-01-01T10:00:00'}, 'Use DateTimeTz with a timezone offset'],
+    ['civil DateTime without default on Spanner', 'spanner', {name: 'at', type: 'DateTime', required: false}, null],
+    ['civil DateTime with null default on Spanner', 'spanner', {name: 'at', type: 'DateTime', default: null}, null],
+    ['civil DateTime projected on Spanner', 'spanner', {name: 'at', field: 'customer.updated_at', default: '2024-01-01T10:00:00'}, "Change 'customer.updated_at' to DateTimeTz"],
+    ['DateTime with timezone on Spanner SQL omits civil advice', 'spanner', {name: 'at', type: 'DateTime', default: '2024-01-01T10:00:00Z'}, 'Use DateTimeTz (Spanner binds DateTime as TIMESTAMP'],
+    ['malformed DateTime on Spanner SQL omits civil advice', 'spanner', {name: 'at', type: 'DateTime', default: '2024-01-01T10:00:00+0530'}, 'Use DateTimeTz with a timestamp like 2026-03-04T10:00:00Z'],
+    ['projected DateTime with timezone suffix', 'bigquery', {name: 'at', field: 'customer.updated_at', default: '2024-01-01T10:00:00Z'}, "change 'customer.updated_at' to DateTimeTz"],
+  ])('SQL action default: %s', (_, store, param, wantErr) => {
+    const target = store === 'bigquery' ?
+        'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g' :
+        'spanner.googleapis.com/projects/p/instances/i/databases/db/graphs/g';
+    const {models} = fromDocument({
+      version: '0.3.0.dev0/google',
+      name: 'm',
+      entities: [{
+        name: 'customer',
+        source: store === 'bigquery' ?
+            'bigquery.googleapis.com/projects/p/datasets/d/tables/c' :
+            'spanner.googleapis.com/projects/p/instances/i/databases/db/tables/c',
+        primary_key: ['id'],
+        fields: [
+          {name: 'id', datatype: 'Integer', expression: {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]}},
+          {name: 'updated_at', datatype: 'DateTime', expression: {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'updated_at'}]}},
+        ],
+      }],
+      deployments: [{name: 'default', target}],
+      actions: [{
+        name: 'Op',
+        executor: {sql: {statements: [`UPDATE c SET x = @${param.name} WHERE id = 1`]}},
+        parameters: [param],
+      }],
+    });
+    const errs = validatePushRequirements([{document: 'test.yaml', model: models[0]}]);
+    expect(errs).toEqual(wantErr ? [expect.stringContaining(wantErr)] : []);
+    if (store === 'spanner' && models[0].actions![0].parameters[0].type === 'DateTime' && wantErr) {
+      expect(errs[0]).not.toContain('Omit the timezone');
+      expect(errs[0]).not.toContain('without a timezone');
+    }
+  });
+
+  test('projected DateTime advice names the declaring supertype when inherited', () => {
+    const baseEntities = [
+      {
+        name: 'base',
+        abstract: true,
+        fields: [
+          {name: 'id', datatype: 'Integer'},
+          {name: 'updated_at', datatype: 'DateTime'},
+        ],
+      },
+      {
+        name: 'customer',
+        extends: ['base'],
+        source: 'spanner.googleapis.com/projects/p/instances/i/databases/db/tables/c',
+        primary_key: ['id'],
+        fields: [
+          {name: 'id', expression: {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'id'}]}},
+          {name: 'updated_at', expression: {nonportable_dialects: [{dialect: 'ANSI_SQL', expression: 'updated_at'}]}},
+        ],
+      },
+    ];
+    for (const [def, want] of [
+      ['2024-01-01T10:00:00', "Change 'base.updated_at' to DateTimeTz"],
+      ['2024-01-01T10:00:00Z', "Change 'base.updated_at' to DateTimeTz (Spanner binds DateTime as TIMESTAMP"],
+      ['2024-01-01T10:00:00+0530', "Change 'base.updated_at' to DateTimeTz with a timestamp like 2026-03-04T10:00:00Z"],
+      ['not-a-date', "Change 'base.updated_at' to DateTimeTz with a timestamp like 2026-03-04T10:00:00Z"],
+    ] as const) {
+      const {models} = fromDocument({
+        version: '0.3.0.dev0/google',
+        name: 'm',
+        entities: baseEntities,
+        deployments: [{
+          name: 'sp',
+          target: 'spanner.googleapis.com/projects/p/instances/i/databases/db/graphs/g',
+        }],
+        actions: [{
+          name: 'Op',
+          executor: {sql: {statements: ['UPDATE c SET updated_at = @at WHERE id = 1']}},
+          parameters: [{name: 'at', field: 'customer.updated_at', default: def}],
+        }],
+      });
+      const errs = validatePushRequirements([{document: 'test.yaml', model: models[0]}]);
+      expect(errs).toEqual([expect.stringContaining(want)]);
+      expect(errs[0]).not.toContain('customer.updated_at');
+      expect(errs[0]).not.toContain('Omit the timezone');
+      expect(errs[0]).not.toContain('without a timezone');
+    }
   });
 });
 

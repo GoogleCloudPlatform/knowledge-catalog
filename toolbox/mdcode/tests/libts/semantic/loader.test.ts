@@ -4092,3 +4092,33 @@ test('projected action parameter on untyped or Opaque field warns with datatype 
     expect(warnings[0]).not.toContain('Opaque');
   }
 });
+
+describe('extends non-empty and unique supertype rules', () => {
+  const ds = (name: string, extra = {}) =>
+      ({name, source: bqTable(name), primary_key: ['id'], fields: [fieldEntry('id')], ...extra});
+  const docWith = (flavor: typeof GOOGLE | typeof VANILLA, parents: string[]) => ({
+    version: flavor,
+    name: 'm',
+    [flavor === GOOGLE ? 'entities' : 'datasets']: [
+      ds('BaseA'), ds('BaseB'),
+      ds('Child', flavor === GOOGLE ?
+          {extends: parents} :
+          {nonportable_extensions: [{vendor_name: 'GOOGLE', data: {extends: parents}}]}),
+    ],
+  });
+
+  test.each<[string, typeof GOOGLE | typeof VANILLA, string[], RegExp|null]>([
+    ['native empty extends', GOOGLE, [], /'extends' is an empty list/],
+    ['native duplicate extends', GOOGLE, ['BaseA', 'BaseA'], /duplicate supertype 'BaseA'/],
+    ['vanilla GOOGLE-block empty extends', VANILLA, [], /'extends' is an empty list/],
+    ['vanilla GOOGLE-block duplicate extends', VANILLA, ['BaseA', 'BaseA'], /duplicate supertype 'BaseA'/],
+    ['native single parent', GOOGLE, ['BaseA'], null],
+    ['native distinct parents', GOOGLE, ['BaseA', 'BaseB'], null],
+    ['vanilla GOOGLE-block single parent', VANILLA, ['BaseA'], null],
+    ['vanilla GOOGLE-block distinct parents', VANILLA, ['BaseA', 'BaseB'], null],
+  ])('%s', (_, flavor, parents, wantError) => {
+    const loadDoc = () => loadModels(JSON.stringify(docWith(flavor, parents)));
+    if (wantError) expect(loadDoc).toThrow(wantError);
+    else expect(loadDoc().models[0].entities[2].extends).toEqual(parents);
+  });
+});

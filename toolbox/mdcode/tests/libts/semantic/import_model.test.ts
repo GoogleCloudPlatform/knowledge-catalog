@@ -2975,7 +2975,7 @@ constraints:
       googleDoc({
         modelAiContext:
             'deployments: []\nai_context: {custom: {}}\nactions: []\nconstraints: []\n',
-        source: `${BQ_TABLE}\n    abstract: false\n    extends: []`,
+        source: `${BQ_TABLE}\n    abstract: false`,
         extra: joined('self', '    description: ""\n') + '# end\n',
       }),
       ossieDoc({extra: `${joined('self', '')}# end\n`}),
@@ -3002,6 +3002,34 @@ constraints:
     const again =
         await importSemanticModelYaml(res.files[0].content, {strict: true});
     expect(again.files[0].content).toBe(res.files[0].content);
+  });
+
+  test.each<[string, string, Array<{fileName: string; content: string}>|undefined, RegExp]>([
+    ['native empty extends', googleDoc({source: `${BQ_TABLE}\n    extends: []`}), undefined, /'extends' is an empty list/],
+    ['native duplicate extends', googleDoc({
+      source: `${BQ_TABLE}\n    extends: [base, base]`,
+      extra: `  - name: base\n    source: ${BQ_TABLE}\n    primary_key: [order_id]\n    fields: [{name: order_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}}]\n`,
+    }), undefined, /duplicate supertype 'base'/],
+    ['vanilla GOOGLE-block empty extends', ossieDoc({
+      source: `${BQ_TABLE}\n    nonportable_extensions: [{vendor_name: GOOGLE, data: {extends: []}}]`,
+    }), undefined, /'extends' is an empty list/],
+    ['vanilla GOOGLE-block duplicate extends', ossieDoc({
+      source: `${BQ_TABLE}\n    nonportable_extensions: [{vendor_name: GOOGLE, data: {extends: [base, base]}}]`,
+      extra: `  - name: base\n    source: ${BQ_TABLE}\n    primary_key: [order_id]\n    fields: [{name: order_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}}]\n`,
+    }), undefined, /duplicate supertype 'base'/],
+    ['sibling profile duplicate fields_exclude', googleDoc({}).replace(
+      '      - name: order_id\n',
+      '      - name: note\n        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: note}]}\n      - name: order_id\n'),
+    [{fileName: 'sales.profile.prod.yaml', content: `name: prod\nentities:\n  - name: orders\n    source: ${BQ_TABLE}\n    primary_key: [order_id]\n    fields: [{name: order_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}}]\n    fields_exclude: [note, note]\n`}],
+    /'fields_exclude' lists 'note' twice/],
+    ['vanilla GOOGLE-block profile duplicate fields_exclude', ossieDoc({
+      modelAiContext: `nonportable_extensions: [{vendor_name: GOOGLE, data: {profiles: [{name: prod, entities: [{name: orders, source: "${BQ_TABLE}", primary_key: [order_id], fields: [{name: order_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: order_id}]}}], fields_exclude: [note, note]}]}]}}]\n`,
+    }).replace('      - name: order_id\n', '      - name: note\n        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: note}]}\n      - name: order_id\n'),
+    undefined, /'fields_exclude' lists 'note' twice/],
+  ])('first-party import rejects %s', async (_, input, profileFiles, pattern) => {
+    const res = await importSemanticModelYaml(input, {strict: true, profileFiles});
+    expect(res.ok).toBe(false);
+    expect(res.errors.join('\n')).toMatch(pattern);
   });
 
   test.each([
@@ -3177,4 +3205,303 @@ test('empty-argument FILTER advice respects GOOGLE-block extends, leaf datasets,
   expect(badAgg.ok).toBe(false);
   expect(badAgg.errors[0]).toContain("'AGG(*)' is not valid");
   expect(badAgg.errors[0]).not.toContain('has no home dataset');
+});
+
+test('strict first-party import skips readDialects when model source has outer whitespace', async () => {
+  const input = `version: "0.3.0.dev0/google"
+name: shop
+entities:
+  - name: orders
+    source: " cloudsql.googleapis.com/projects/p/locations/us/instances/i/databases/d/tables/orders"
+    primary_key: [id]
+    fields:
+      - name: id
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}
+`;
+  let readCalls = 0;
+  const res = await importSemanticModelYaml(input, {
+    flavor: 'google',
+    strict: true,
+    readDialects: async () => {
+      readCalls++;
+      return {dialects: new Map(), databases: new Map(), failures: new Map()};
+    },
+  });
+  expect(res.ok).toBe(false);
+  expect(readCalls).toBe(0);
+  expect(res.warnings).toEqual([]);
+  expect(res.errors.some(e => e.includes('remove the whitespace around source'))).toBe(true);
+
+  const targetInput = `version: "0.3.0.dev0/google"
+name: shop
+deployments:
+  - name: prod
+    target: " cloudsql.googleapis.com/projects/p/locations/us/instances/i/databases/d/tables/orders"
+entities:
+  - name: orders
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
+    primary_key: [id]
+    fields:
+      - name: id
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}
+`;
+  let targetReadCalls = 0;
+  const targetRes = await importSemanticModelYaml(targetInput, {
+    flavor: 'google',
+    strict: true,
+    readDialects: async () => {
+      targetReadCalls++;
+      return {dialects: new Map(), databases: new Map(), failures: new Map()};
+    },
+  });
+  expect(targetRes.ok).toBe(false);
+  expect(targetReadCalls).toBe(0);
+  expect(targetRes.errors.some(e => e.includes('remove the whitespace around target'))).toBe(true);
+
+  // Strict mode with --source-prefix skips prefix rewrites, listEntryTables,
+  // completeFromEntryGroup, and redundant sourceError on padded bare names
+  // while still completing unpadded bare names.
+  const paddedBare = `version: "0.3.0.dev0/google"
+name: shop
+entities:
+  - name: orders
+    source: " orders "
+    primary_key: [id]
+    fields:
+      - name: id
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}
+`;
+  const spannerPrefix =
+      'spanner.googleapis.com/projects/acme/instances/i/databases/db';
+  let spannerReads = 0;
+  const spannerPadded = await importSemanticModelYaml(paddedBare, {
+    flavor: 'google',
+    strict: true,
+    sourcePrefix: spannerPrefix,
+    readDialects: async () => {
+      spannerReads++;
+      return {dialects: new Map(), databases: new Map(), failures: new Map()};
+    },
+  });
+  expect(spannerPadded.ok).toBe(false);
+  expect(spannerReads).toBe(0);
+  expect(spannerPadded.warnings).toEqual([]);
+  expect(spannerPadded.errors).toEqual([
+    expect.stringContaining("remove the whitespace around source 'orders'"),
+  ]);
+
+  // Non-completable padded bare names under --source-prefix still surface
+  // offline prefix errors (0 RPCs) alongside the outer-whitespace error.
+  let dottedReads = 0;
+  const spannerDotted = await importSemanticModelYaml(
+      paddedBare.replace('" orders "', `' "a.b" '`), {
+        flavor: 'google',
+        strict: true,
+        sourcePrefix: spannerPrefix,
+        readDialects: async () => {
+          dottedReads++;
+          return {dialects: new Map(), databases: new Map(), failures: new Map()};
+        },
+      });
+  expect(spannerDotted.ok).toBe(false);
+  expect(dottedReads).toBe(0);
+  expect(spannerDotted.errors).toEqual([
+    expect.stringContaining('remove the whitespace around source'),
+    expect.stringContaining('Spanner table or schema name cannot hold a dot'),
+  ]);
+
+  let bqProjReads = 0;
+  const bqProjPadded = await importSemanticModelYaml(paddedBare, {
+    flavor: 'google',
+    strict: true,
+    sourcePrefix: 'bigquery.googleapis.com/projects/acme',
+    readDialects: async () => {
+      bqProjReads++;
+      return {dialects: new Map(), databases: new Map(), failures: new Map()};
+    },
+  });
+  expect(bqProjPadded.ok).toBe(false);
+  expect(bqProjReads).toBe(0);
+  expect(bqProjPadded.errors).toEqual([
+    expect.stringContaining("remove the whitespace around source 'orders'"),
+    expect.stringContaining("names no dataset, and neither does '--source-prefix'"),
+  ]);
+
+  let spannerCleanReads = 0;
+  const spannerClean = await importSemanticModelYaml(
+      paddedBare.replace('" orders "', 'orders'), {
+        flavor: 'google',
+        strict: true,
+        sourcePrefix: spannerPrefix,
+        readDialects: async () => {
+          spannerCleanReads++;
+          return {
+            dialects: new Map([[spannerPrefix, 'SPANNER']]),
+            databases: new Map(),
+            failures: new Map(),
+          };
+        },
+      });
+  expect(spannerClean.ok).toBe(true);
+  expect(spannerCleanReads).toBe(1);
+  expect(spannerClean.files[0].content).toContain(`${spannerPrefix}/tables/orders`);
+
+  // Padded strict Spanner and AlloyDB sources skip table-dependent vendor
+  // dialect relabeling (GOOGLE_SQL, GOOGLESQL, POSTGRESQL) so import never
+  // advises BIGQUERY/POSTGRES or false duplicate-dialect collisions, while
+  // keeping TSQL -> SQLSERVER and unpadded sibling entities relabeled.
+  const alloyPrefix =
+      'alloydb.googleapis.com/projects/acme/locations/us-central1/clusters/c/databases/db/schemas/public';
+  const alloyPadded = `version: "0.3.0.dev0/google"
+name: shop
+entities:
+  - name: orders
+    source: " orders "
+    primary_key: [id]
+    fields:
+      - name: id
+        expression: {nonportable_dialects: [{dialect: POSTGRESQL, expression: id}]}
+`;
+  let alloyReads = 0;
+  const alloyRes = await importSemanticModelYaml(alloyPadded, {
+    flavor: 'google',
+    strict: true,
+    sourcePrefix: alloyPrefix,
+    readDialects: async () => {
+      alloyReads++;
+      return {dialects: new Map(), databases: new Map(), failures: new Map()};
+    },
+  });
+  expect(alloyRes.ok).toBe(false);
+  expect(alloyReads).toBe(0);
+  expect(alloyRes.errors).toEqual([
+    expect.stringContaining("remove the whitespace around source 'orders'"),
+  ]);
+
+  const spannerVendors = `version: "0.3.0.dev0/google"
+name: shop
+entities:
+  - name: orders
+    source: " ${spannerPrefix}/tables/orders "
+    primary_key: [id]
+    fields:
+      - name: id
+        expression:
+          nonportable_dialects:
+            - {dialect: BIGQUERY, expression: id}
+            - {dialect: GOOGLE_SQL, expression: id}
+            - {dialect: TSQL, expression: id}
+    metrics:
+      - name: rev
+        expression: {nonportable_dialects: [{dialect: GOOGLESQL, expression: "SUM(id)"}]}
+  - name: customers
+    source: "${spannerPrefix}/tables/customers"
+    primary_key: [id]
+    fields:
+      - name: id
+        expression: {nonportable_dialects: [{dialect: GOOGLE_SQL, expression: id}]}
+metrics:
+  - name: total_orders
+    entity: orders
+    expression: {nonportable_dialects: [{dialect: GOOGLE_SQL, expression: "COUNT(orders.id)"}]}
+  - name: joint_orders
+    expression: {nonportable_dialects: [{dialect: GOOGLE_SQL, expression: "SUM(orders.id + customers.id)"}]}
+`;
+  let mixedReads = 0;
+  const spannerVendorRes = await importSemanticModelYaml(spannerVendors, {
+    flavor: 'google',
+    strict: true,
+    readDialects: async () => {
+      mixedReads++;
+      return {
+        dialects: new Map([[spannerPrefix, 'SPANNER']]),
+        databases: new Map(),
+        failures: new Map(),
+      };
+    },
+  });
+  expect(spannerVendorRes.ok).toBe(false);
+  expect(mixedReads).toBe(1);
+  expect(spannerVendorRes.errors).toEqual([
+    expect.stringContaining('remove the whitespace around source'),
+    expect.stringContaining("field 'orders.id': write dialect 'TSQL' as 'SQLSERVER'"),
+    expect.stringContaining("field 'customers.id': write dialect 'GOOGLE_SQL' as 'SPANNER'"),
+  ]);
+
+  const egPrefix = 'projects/acme/locations/us/entryGroups/eg';
+  let egListCalls = 0;
+  let egReads = 0;
+  const egPadded = await importSemanticModelYaml(paddedBare, {
+    flavor: 'google',
+    strict: true,
+    sourcePrefix: egPrefix,
+    listEntries: async function*() {
+      egListCalls++;
+      yield {
+        name: `${egPrefix}/entries/orders`,
+        fullyQualifiedName: 'snowflake:acme.retail.public.orders',
+      };
+    },
+    readDialects: async () => {
+      egReads++;
+      return {dialects: new Map(), databases: new Map(), failures: new Map()};
+    },
+  });
+  expect(egPadded.ok).toBe(false);
+  expect(egListCalls).toBe(0);
+  expect(egReads).toBe(0);
+  expect(egPadded.warnings).toEqual([]);
+  expect(egPadded.errors).toEqual([
+    expect.stringContaining("remove the whitespace around source 'orders'"),
+  ]);
+
+  const mixedEgYaml = `version: "0.3.0.dev0/google"
+name: shop
+entities:
+  - name: orders
+    source: orders
+    primary_key: [id]
+    fields:
+      - name: id
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}
+  - name: items
+    source: " items "
+    primary_key: [id]
+    fields:
+      - name: id
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: id}]}
+`;
+  let mixedListCalls = 0;
+  const seenTexts: string[] = [];
+  const mixedEg = await importSemanticModelYaml(mixedEgYaml, {
+    flavor: 'google',
+    strict: true,
+    sourcePrefix: egPrefix,
+    listEntries: async function*() {
+      mixedListCalls++;
+      yield {
+        name: `${egPrefix}/entries/orders`,
+        fullyQualifiedName: 'snowflake:acme.retail.public.orders',
+      };
+      yield {
+        name: `${egPrefix}/entries/items`,
+        fullyQualifiedName: 'snowflake:acme.retail.public.items',
+      };
+    },
+    readDialects: async (texts) => {
+      seenTexts.push(...texts);
+      return {
+        dialects: new Map([[`${egPrefix}/entries/orders`, 'SNOWFLAKE']]),
+        databases: new Map(),
+        failures: new Map(),
+      };
+    },
+  });
+  expect(mixedEg.ok).toBe(false);
+  expect(mixedListCalls).toBe(1);
+  expect(seenTexts.join('\n')).toContain(`${egPrefix}/entries/orders`);
+  expect(seenTexts.join('\n')).not.toContain(`${egPrefix}/entries/items`);
+  expect(mixedEg.errors).toEqual([
+    expect.stringContaining("remove the whitespace around source 'items'"),
+  ]);
 });

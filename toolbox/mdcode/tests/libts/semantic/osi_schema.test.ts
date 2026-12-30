@@ -681,6 +681,10 @@ const PROFILE_CASES: Case[] = [
     p.entities[0].fields.pop();
     p.entities[0].fields_exclude = ['amount'];
   }), true],
+  ['fields_exclude naming a field twice', profile(p => {
+    p.entities[0].fields.pop();
+    p.entities[0].fields_exclude = ['amount', 'amount'];
+  }), false],
   ["fields_exclude '*'", profile(p => {
     p.entities[0].fields_exclude = ['*'];
   }), false],
@@ -939,7 +943,16 @@ const GOOGLE_0_3_AGREEMENT_MODEL_CASES: Case[] = [
       name: 'cancel_order',
       affects: [{ concept: 'orders', operation: 'delete', fields: [] }],
     }];
-  }), false, 'loader drops an empty affects.fields list before validation'],
+  }), false],
+
+  // Inheritance: extends requires at least one unique supertype name.
+  ['an empty extends list', sales03(m => {
+    salesOrders(m).extends = [];
+  }), false],
+  ['a duplicate supertype in extends', sales03(m => {
+    m.entities.push({ name: 'base_order', abstract: true, fields: [{ name: 'order_code' }] });
+    salesOrders(m).extends = ['base_order', 'base_order'];
+  }), false],
 ];
 
 describeAgreement('the 0.3.0.dev0/google schema and the loader agree on model documents',

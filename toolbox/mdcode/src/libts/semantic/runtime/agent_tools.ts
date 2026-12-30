@@ -209,6 +209,7 @@ function article(dataType: string|undefined): string {
     case 'Time':
       return 'a time, HH:MM:SS';
     case 'DateTime':
+      return 'a date and time, YYYY-MM-DDTHH:MM:SS, with no timezone';
     case 'DateTimeTz':
       return 'a timestamp in RFC 3339 form';
     default:

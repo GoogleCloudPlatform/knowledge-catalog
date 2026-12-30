@@ -14,7 +14,7 @@ import * as z from 'zod';
 
 import {blockDataProblem, described, keyText, problemText} from './block_data';
 import {deploymentTargetKey} from './deployment_target';
-import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, CANONICAL_DATA_TYPES, CARDINALITIES, checkedJoinSides, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, coversKey, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, FIELD_DEFAULT_AGGREGATIONS, FIELD_DEFAULT_TIME_GRANULARITIES, FieldExtendedMetadata, Flavor, hasUsableKey, Metric, METRIC_DESIRED_DIRECTIONS, MetricExtendedMetadata, normalizeDataType, OSSIE_0_3_VERSION, OSSIE_SQL, ProfileSpec, Relationship, SemanticModel, SqlDialect, VIOLATION_EFFECTS,} from './ir';
+import {Action, ActionParameter, AffectedConcept, AiContext, ALLOWED_DIALECTS, CANONICAL_DATA_TYPES, canonicalDataType, CARDINALITIES, checkedJoinSides, CONCEPT_OPERATIONS, Constraint, CONSTRAINT_SEVERITIES, coversKey, CustomExtension, DATA_TYPES, DataType, DialectExpression, Entity, Executor, Field, FIELD_DEFAULT_AGGREGATIONS, FIELD_DEFAULT_TIME_GRANULARITIES, FieldExtendedMetadata, Flavor, hasUsableKey, Metric, METRIC_DESIRED_DIRECTIONS, MetricExtendedMetadata, normalizeDataType, OSSIE_0_3_VERSION, OSSIE_SQL, ProfileSpec, Relationship, SemanticModel, SqlDialect, VIOLATION_EFFECTS,} from './ir';
 import {keyEntryIdentity, lowerAscii, NameKind, NameLookup, nameProblem, QuotedMatch, unquoteOssieIdentifier} from './names';
 import {DeclaredConcept, declaredConceptFields, declaredFieldNames, survivingEntities} from './resolve_inheritance';
 import {DEFAULT_PROFILE, excludedMetricReason, fieldsOnTables, importCommand, importHint, noTextFor, possibleDialects, profileSpecOf, sourcesDialect, TableDialects, tableDialects, targetKeysFor, transpileAdvice, TranspileOutcomes} from './resolve_profiles';
@@ -1078,7 +1078,7 @@ function buildDocumentSchema(bindingOptional: boolean, version: FormatVersion) {
          // refinement below can reject each with a message that names the
          // dataset and the fix, not a bare "unrecognized key".
          extends: placement.dataset.extends === 'native' ?
-             z.array(z.string()).optional() :
+             z.array(z.string()).min(1).optional() :
              unlisted(z.unknown().optional()),
          abstract: placement.dataset.abstract === 'native' ?
              z.boolean().optional() :
@@ -1690,7 +1690,7 @@ type BlockLevel = Exclude<ExtensionLevel, 'field'|'entityMetric'>;
 // as a profile file is instead (readBlockProfiles).
 const GOOGLE_BLOCK_SCHEMAS: Record<string, z.ZodTypeAny> = {
   deployments: z.array(deploymentSchema),
-  extends: z.array(z.string()),
+  extends: z.array(z.string()).min(1),
   description: z.string(),
   entity: z.string(),
 };
@@ -3168,7 +3168,7 @@ function convertModel(
                       .map(
                           a => convertAction(
                               a, concepts, entityNameSet, relationshipNameSet,
-                              warnings, inheritanceResolved));
+                              warnings, version, inheritanceResolved));
   rejectDuplicateNames(
       actions.map(a => a.name), 'action name', `model '${m.name}'`);
 
@@ -3260,7 +3260,10 @@ function convertDataset(
   if (ds.unique_keys && ds.unique_keys.length)
     entity.uniqueKeys = ds.unique_keys;
   const parents = ds.extends ?? block.values.extends;
-  if (parents && parents.length) entity.extends = parents;
+  if (parents && parents.length) {
+    rejectDuplicateNames(parents, 'supertype', `${ctxLabel} extends`);
+    entity.extends = parents;
+  }
   if (ds.abstract) entity.abstract = true;
   const description = composeDescription(ds.description);
   if (description) entity.description = description;
@@ -3606,12 +3609,14 @@ function convertConstraint(c: ConstraintDoc): Constraint {
 function convertAction(
     a: ActionDoc, concepts: Map<string, DeclaredConcept>,
     entityNames: Set<string>, relationshipNames: Set<string>,
-    warnings: string[], inheritanceResolved = true): Action {
+    warnings: string[], version: FormatVersion,
+    inheritanceResolved = true): Action {
   const parameters =
       (a.parameters ?? [])
           .map(
               p => convertParameter(
-                  p, a.name, concepts, warnings, inheritanceResolved));
+                  p, a.name, concepts, warnings, version,
+                  inheritanceResolved));
   // Parameter names address the inputs at dispatch, so a collision is as
   // ambiguous as a duplicate field or metric name -- reject it the same way.
   rejectDuplicateNames(
@@ -3676,6 +3681,10 @@ function toAffectedConcept(
           e.fields, 'affected field',
           `action '${actionName}' affects '${concept}'`);
       affected.fields = [...e.fields];
+    } else if (e.fields !== undefined && e.operation === 'delete') {
+      // Preserve an empty fields list on delete so validation rejects it like
+      // a non-empty list.
+      affected.fields = [];
     }
   }
   return affected;
@@ -3731,7 +3740,8 @@ function warnMixedAffectsPrecision(
 // exactly as it would with them.
 function convertParameter(
     p: ParameterDoc, actionName: string, concepts: Map<string, DeclaredConcept>,
-    warnings: string[], inheritanceResolved = true): ActionParameter {
+    warnings: string[], version: FormatVersion,
+    inheritanceResolved = true): ActionParameter {
   const where = `action '${actionName}'`;
   if (p.type !== undefined && p.datatype !== undefined) {
     throw new SemanticModelError(
@@ -3825,7 +3835,10 @@ function convertParameter(
   // The field's definition flows down; the parameter's own wording wins over
   // it. The type never does -- a projected parameter states none at all.
   if (field?.type !== undefined) param.type = field.type;
-  if (statedType !== undefined) param.type = statedType;
+  if (statedType !== undefined) {
+    param.type =
+        canonicalDataType(statedType, flavorOf(version)) ?? statedType;
+  }
   const description = p.description ?? field?.description;
   if (description !== undefined) param.description = description;
   const label = p.label ?? field?.label;
@@ -4262,13 +4275,19 @@ export interface CloudSqlTable {
   resourceName: string;
 }
 
+// True when `source` has surrounding whitespace, quotes, or invalid unquoted
+// whitespace.
+function hasInvalidSourceChars(source: string): boolean {
+  return source.trim() !== source || QUOTE.test(source) ||
+      hasUnquotedWhitespace(source);
+}
+
 // The Cloud SQL table `source` names, or undefined when it names none. A name
 // with quotes or invalid whitespace names none, so push reports it without
 // looking it up.
 export function cloudSqlTableOf(source: string): CloudSqlTable|undefined {
-  const trimmed = source.trim();
-  if (QUOTE.test(trimmed) || hasUnquotedWhitespace(trimmed)) return undefined;
-  const uri = asResourceUri(trimmed);
+  if (hasInvalidSourceChars(source)) return undefined;
+  const uri = asResourceUri(source);
   const mysql = uri.match(CLOUDSQL_TABLE_URI);
   const m = mysql ?? uri.match(CLOUDSQL_SCHEMA_TABLE_URI);
   if (!m) return undefined;
@@ -4290,7 +4309,10 @@ export type SourceTable = {resourceName: string; project: string}&(
 
 // The table `source` names, or undefined when it names none of these.
 export function sourceTableOf(source: string): SourceTable|undefined {
-  const uri = asResourceUri(source.trim());
+  if (hasInvalidSourceChars(source)) {
+    return undefined;
+  }
+  const uri = asResourceUri(source);
   const resourceName = uri.slice(2);
   let m = uri.match(BIGQUERY_TABLE_URI);
   if (m) {
@@ -4783,14 +4805,13 @@ export interface ThirdPartyEntry {
 // The third-party entry `source` names, or undefined when it names none, as
 // an entry name with quotes or invalid whitespace does.
 export function thirdPartyEntryOf(source: string): ThirdPartyEntry|undefined {
-  const name = source.trim();
-  const m = name.match(ENTRY_NAME);
-  if (!m || m[1].startsWith('@') || QUOTE.test(name) ||
-      hasUnquotedWhitespace(name)) {
+  if (hasInvalidSourceChars(source)) return undefined;
+  const m = source.match(ENTRY_NAME);
+  if (!m || m[1].startsWith('@')) {
     return undefined;
   }
-  const [, project, , location] = name.split('/');
-  return {project, location, name};
+  const [, project, , location] = source.split('/');
+  return {project, location, name: source};
 }
 
 // True when `entity` is written with a third-party table's entry name.
@@ -4811,9 +4832,8 @@ export function dialectLookupKey(source: string): string|undefined {
 // Undefined for any other source and for a name with quotes or invalid
 // whitespace.
 export function spannerDatabaseOf(source: string): string|undefined {
-  const trimmed = source.trim();
-  if (QUOTE.test(trimmed) || hasUnquotedWhitespace(trimmed)) return undefined;
-  const uri = asResourceUri(trimmed);
+  if (hasInvalidSourceChars(source)) return undefined;
+  const uri = asResourceUri(source);
   return SPANNER_TABLE_URI.test(uri) ?
       uri.slice(2, uri.lastIndexOf('/tables/')) :
       undefined;

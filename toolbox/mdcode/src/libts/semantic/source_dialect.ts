@@ -458,7 +458,7 @@ export function sourcesToLookUp(texts: Iterable<string>): string[] {
       if (cloudSqlTableOf(value) ||
           (key === 'source' && !opaque &&
            (thirdPartyEntryOf(value) || spannerDatabaseOf(value)))) {
-        found.add(value.trim());
+        found.add(value);
       }
     } else if (Array.isArray(value)) {
       value.forEach(v => visit(v, undefined, opaque));

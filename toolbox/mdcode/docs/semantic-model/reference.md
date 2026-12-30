@@ -211,8 +211,8 @@ written. Converting a vanilla file to `0.3.0.dev0/google` also rewrites
 uppercase double-quoted ASCII key and join field entries that match a declared
 field's uppercase name, and unquoted non-ASCII regular entries whose Unicode
 case-normal form matches a declared field, to their declared field names.
-A conversion to vanilla drops an empty `extends`, `deployments`, or
-relationship `description` instead of writing a `GOOGLE` block for it, and
+A conversion to vanilla drops an empty `deployments` or relationship
+`description` instead of writing a `GOOGLE` block for it, and
 drops an empty `custom`, with its `ai_context` when nothing else is left in it.
 An import that changes `version` removes any `# yaml-language-server: $schema=`
 line, since it names the input file's schema. A file written for kcmd converts

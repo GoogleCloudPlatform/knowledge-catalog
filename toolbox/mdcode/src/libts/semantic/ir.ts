@@ -345,6 +345,17 @@ export const CANONICAL_DATA_TYPES = DATA_TYPES.filter(
     (t): t is Exclude<DataType, 'Opaque'> => t !== 'Opaque');
 
 /**
+ * Returns the canonical `DataType` spelling, including `Opaque`, when `raw`
+ * matches `DATA_TYPES` under `flavor`, or `undefined` otherwise.
+ */
+export function canonicalDataType(
+    raw: string, flavor: Flavor): DataType|undefined {
+  const lower = flavor === 'google' ? raw.toLowerCase() : undefined;
+  return DATA_TYPES.find(
+      t => lower !== undefined ? t.toLowerCase() === lower : t === raw);
+}
+
+/**
  * Normalizes a raw `datatype` string according to the document's flavor.
  *
  * In vanilla Ossie, matching is strictly case-sensitive. In the Google flavor,
@@ -357,18 +368,11 @@ export function normalizeDataType(
   if (raw === undefined) {
     return {ok: true, type: undefined};
   }
-  const caseInsensitive = flavor === 'google';
-  const matches = (a: string, b: string) =>
-      caseInsensitive ? a.toLowerCase() === b.toLowerCase() : a === b;
-
-  if (matches(raw, 'Opaque')) {
-    return {ok: true, type: undefined};
+  const found = canonicalDataType(raw, flavor);
+  if (!found) {
+    return {ok: false};
   }
-  const found = CANONICAL_DATA_TYPES.find(t => matches(raw, t));
-  if (found) {
-    return {ok: true, type: found};
-  }
-  return {ok: false};
+  return {ok: true, type: found === 'Opaque' ? undefined : found};
 }
 
 // The temporal subset of DataType (Date / Time / DateTime / DateTimeTz); a

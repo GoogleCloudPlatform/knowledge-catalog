@@ -3,10 +3,10 @@
 
 import {describe, expect, test} from 'bun:test';
 
-import {Action, CANONICAL_DATA_TYPES, Entity, Field, Metric, ProfileSpec, SemanticModel, SqlDialect} from '../../../src/libts/semantic/ir';
+import {Action, ActionParameter, CANONICAL_DATA_TYPES, Entity, Field, Metric, ProfileSpec, SemanticModel, SqlDialect} from '../../../src/libts/semantic/ir';
 import {listed, LoadedModel, LoadOptions, loadModels} from '../../../src/libts/semantic/loader';
 import {applyProfile, applyProfileFile, pruneUnavailable} from '../../../src/libts/semantic/resolve_profiles';
-import {bindingJoinKeyWarnings, DeploymentPlan, inlineBindingWarnings, pruningLines, validateBigQueryActionStatements, validateBigQueryDataSources, validateDeployments, validateExpressionReferences, validateInheritance, validateInheritedColumns, validateInlineDialects, validatePushRequirements, validateSpannerActionStatements} from '../../../src/libts/semantic/validate';
+import {bindingJoinKeyWarnings, DeploymentPlan, inlineBindingWarnings, localChecks, pruningLines, validateBigQueryActionStatements, validateBigQueryDataSources, validateDeployments, validateExpressionReferences, validateInheritance, validateInheritedColumns, validateInlineDialects, validatePushRequirements, validateSpannerActionStatements, withProfileFiles} from '../../../src/libts/semantic/validate';
 import {BigQueryClientMock, mockSchema, SpannerClientMock} from '../mocks';
 
 // A parsed BigQuery Graph deployment target the strict matcher accepts.
@@ -330,9 +330,11 @@ describe('action parameters', () => {
 describe('action statement pre-flight', () => {
   const ACCOUNT = {account: ['account_id', 'balance', 'memo']};
 
-  // An action whose sql executor runs `statements`, with three declared
-  // parameters the statements may reference.
-  function sqlAction(statements: string[], name = 'Transfer'): Action {
+  // An action whose sql executor runs `statements`, with six declared
+  // parameters (plus any `extraParams`) the statements may reference.
+  function sqlAction(
+      statements: string[], name = 'Transfer',
+      extraParams: ActionParameter[] = []): Action {
     return {
       name,
       parameters: [
@@ -341,6 +343,8 @@ describe('action statement pre-flight', () => {
         {name: 'note', type: 'Opaque'},
         {name: 'at', type: 'DateTime'},
         {name: 'tz', type: 'DateTimeTz'},
+        {name: 'tod', type: 'Time'},
+        ...extraParams,
       ],
       executor: {kind: 'sql', sql: {statements}},
     } as Action;
@@ -439,16 +443,238 @@ describe('action statement pre-flight', () => {
           .toEqual({amount: {code: 'FLOAT64'}, id: {code: 'INT64'}});
     });
 
-    // Spanner has no DATETIME type.
-    test('sends TIMESTAMP for a DateTime parameter', async () => {
+    // Spanner has no DATETIME or TIME type.
+    test('sends TIMESTAMP for a DateTime parameter and STRING for Time', async () => {
       const spanner = new SpannerClientMock();
       spanner.schema = mockSchema(ACCOUNT);
       await validateSpannerActionStatements(
-          [spannerModel(
-              [sqlAction(['UPDATE account SET memo = @at WHERE account_id = @id'])])],
+          [spannerModel([sqlAction([
+            'UPDATE account SET memo = @at WHERE account_id = @id',
+            'UPDATE account SET memo = @tod WHERE account_id = @id',
+          ])])],
           spanner);
-      expect(spanner.planned[0].paramTypes)
-          .toEqual({at: {code: 'TIMESTAMP'}, id: {code: 'INT64'}});
+      expect(spanner.planned.map(p => p.paramTypes)).toEqual([
+        {at: {code: 'TIMESTAMP'}, id: {code: 'INT64'}},
+        {tod: {code: 'STRING'}, id: {code: 'INT64'}},
+      ]);
+    });
+
+    test.each<[string, ActionParameter, string, string]>([
+      ['civil DateTime default', {name: 'd', type: 'DateTime', default: '2024-01-01T10:00:00'},
+       'UPDATE account SET memo = @d WHERE account_id = @id OR memo = @D',
+       'Spanner has no DATETIME type'],
+      ['INT64 overflow default', {name: 'n', type: 'Integer', default: '9223372036854775808'},
+       'UPDATE account SET account_id = @n WHERE account_id = @id',
+       'overflows Spanner INT64'],
+      ['NUMERIC overflow default', {name: 'dec', type: 'Decimal', default: '0.1234567891'},
+       'UPDATE account SET balance = @dec WHERE account_id = @id',
+       'exceeds Spanner NUMERIC'],
+      ['TIMESTAMP >9 fractional digits', {name: 'ts', type: 'DateTimeTz', default: '2024-01-01T10:00:00.1234567890Z'},
+       'UPDATE account SET memo = @ts WHERE account_id = @id',
+       'Spanner TIMESTAMP allows at most 9'],
+    ])('rejects %s before opening a session or calling planDml', async (_, param, sql, want) => {
+      const spanner = new SpannerClientMock();
+      spanner.schema = mockSchema(ACCOUNT);
+      const errs = await validateSpannerActionStatements(
+          [spannerModel([sqlAction([sql], 'Transfer', [param])])], spanner);
+      expect(errs).toEqual([expect.stringContaining(want)]);
+      expect(spanner.createdSessions).toEqual([]);
+      expect(spanner.planned).toEqual([]);
+    });
+
+    test('names the declaring supertype for inherited projected DateTime defaults in validateSpannerActionStatements', async () => {
+      const spanner = new SpannerClientMock();
+      spanner.schema = mockSchema(ACCOUNT);
+      const {models} = loadModels([
+        'version: "0.3.0.dev0/google"',
+        'name: m',
+        'entities:',
+        '  - name: base',
+        '    abstract: true',
+        '    fields:',
+        '      - {name: account_id, datatype: Integer}',
+        '      - {name: at, datatype: DateTime}',
+        '  - name: account',
+        '    extends: [base]',
+        '    source: spanner.googleapis.com/projects/p/instances/i/databases/db/tables/account',
+        '    primary_key: [account_id]',
+        '    fields:',
+        '      - {name: account_id, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: account_id}]}}',
+        '      - {name: at, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: memo}]}}',
+        `deployments: [{name: sp, target: ${SPANNER_TARGET}}]`,
+        'actions:',
+        '  - name: Touch',
+        '    executor: {sql: {statements: ["UPDATE account SET memo = @d WHERE account_id = @id"]}}',
+        '    parameters:',
+        '      - {name: id, field: account.account_id}',
+        '      - {name: d, field: account.at, default: "2024-01-01T10:00:00"}',
+      ].join('\n'));
+      const errs = await validateSpannerActionStatements([loaded(models[0])], spanner);
+      expect(errs).toEqual([expect.stringContaining("Change 'base.at' to DateTimeTz")]);
+      expect(errs[0]).not.toContain('account.at');
+      expect(spanner.createdSessions).toEqual([]);
+      expect(spanner.planned).toEqual([]);
+    });
+
+    test('accepts DateTimeTz default on Spanner and still plans valid sibling statements', async () => {
+      const spanner = new SpannerClientMock();
+      spanner.schema = mockSchema(ACCOUNT);
+      const okTs: ActionParameter = {name: 'okTs', type: 'DateTimeTz', default: '2024-01-01T10:00:00.123456789Z'};
+      const badDt: ActionParameter = {name: 'badDt', type: 'DateTime', default: '2024-01-01T10:00:00'};
+      const errs = await validateSpannerActionStatements(
+          [spannerModel([sqlAction([
+            'UPDATE account SET memo = @badDt WHERE account_id = @id',
+            'UPDATE account SET memo = @okTs WHERE account_id = @id',
+          ], 'Transfer', [okTs, badDt])])],
+          spanner);
+      expect(errs).toEqual([expect.stringContaining('Spanner has no DATETIME type')]);
+      expect(spanner.planned).toHaveLength(1);
+      expect(spanner.planned[0].paramTypes).toEqual({okTs: {code: 'TIMESTAMP'}, id: {code: 'INT64'}});
+    });
+
+    test('localChecks catches profile-supplied Spanner SQL action with projected DateTime default', async () => {
+      const modelText = [
+        'version: "0.3.0.dev0/google"',
+        'name: m',
+        'entities:',
+        '  - name: account',
+        '    primary_key: [id]',
+        '    fields: [{name: id, datatype: Integer}, {name: updated_at, datatype: DateTime}]',
+        `deployments: [{name: sp, target: ${SPANNER_TARGET}, profile: prod}]`,
+        'actions:',
+        '  - name: Touch',
+        '    parameters: [{field: account.id}, {name: at, field: account.updated_at, default: "2024-01-01T10:00:00"}]',
+      ].join('\n');
+      const profileText = [
+        'name: prod',
+        'entities:',
+        '  - name: account',
+        '    source: spanner.googleapis.com/projects/p/instances/i/databases/db/tables/account',
+        `    fields: [{name: id, expression: ${ansi('id')}}, {name: updated_at, expression: ${ansi('updated_at')}}]`,
+        'actions:',
+        '  - name: Touch',
+        '    executor: {sql: {statements: ["UPDATE account SET updated_at = @at WHERE id = @id"]}}',
+      ].join('\n');
+      const loadedDoc = loadModels(modelText, {bindingOptional: true});
+      const base = {document: 'm.yaml', model: loadedDoc.models[0]};
+      const profileDocs = () => [{name: 'prod', text: profileText, fileName: 'm.profile.prod.yaml'}];
+      const merged = withProfileFiles(base, profileDocs);
+      if ('errors' in merged) throw new Error(merged.errors.map(e => e.error).join('\n'));
+      const res = await localChecks({
+        docs: [{name: 'm.yaml', text: modelText}],
+        loaded: {models: [base], warnings: loadedDoc.warnings},
+        models: [merged],
+        profileDocs,
+        declaredBy: () => [{name: 'prod', text: profileText}],
+        load: {},
+      }, () => {});
+      expect('errors' in res).toBe(true);
+      if ('errors' in res) {
+        expect(res.errors).toEqual([expect.objectContaining({
+          profile: 'prod',
+          error: expect.stringContaining('Spanner has no DATETIME type'),
+        })]);
+      }
+
+      // With a timezone suffix on a Spanner SQL action default, localChecks
+      // suppresses "Omit the timezone" so following the advice passes.
+      const tzModelText = modelText.replace('2024-01-01T10:00:00', '2024-01-01T10:00:00Z');
+      const tzLoaded = loadModels(tzModelText, {bindingOptional: true});
+      const tzBase = {document: 'm.yaml', model: tzLoaded.models[0]};
+      const tzMerged = withProfileFiles(tzBase, profileDocs);
+      if ('errors' in tzMerged) throw new Error(tzMerged.errors.map(e => e.error).join('\n'));
+      const tzRes = await localChecks({
+        docs: [{name: 'm.yaml', text: tzModelText}],
+        loaded: {models: [tzBase], warnings: tzLoaded.warnings},
+        models: [tzMerged],
+        profileDocs,
+        declaredBy: () => [{name: 'prod', text: profileText}],
+        load: {},
+      }, () => {});
+      expect('errors' in tzRes).toBe(true);
+      if ('errors' in tzRes) {
+        expect(tzRes.errors[0].error).toContain("Change 'account.updated_at' to DateTimeTz");
+        expect(tzRes.errors[0].error).not.toContain('Omit the timezone');
+      }
+
+      // Duplicate profile action entries follow last-defined-entry-wins,
+      // matching applyBindings (both null-then-sql and sql-then-null/mcp).
+      const runWithActions = async (actionsYaml: string) => {
+        const prof = [
+          'name: prod',
+          'entities:',
+          '  - name: account',
+          '    source: spanner.googleapis.com/projects/p/instances/i/databases/db/tables/account',
+          `    fields: [{name: id, expression: ${ansi('id')}}, {name: updated_at, expression: ${ansi('updated_at')}}]`,
+          'actions:',
+          actionsYaml,
+        ].join('\n');
+        const docs = () => [{name: 'prod', text: prof, fileName: 'm.profile.prod.yaml'}];
+        const m = withProfileFiles(tzBase, docs);
+        if ('errors' in m) throw new Error(m.errors.map(e => e.error).join('\n'));
+        return localChecks({
+          docs: [{name: 'm.yaml', text: tzModelText}],
+          loaded: {models: [tzBase], warnings: tzLoaded.warnings},
+          models: [m],
+          profileDocs: docs,
+          declaredBy: () => [{name: 'prod', text: prof}],
+          load: {},
+        }, () => {});
+      };
+      for (const actionsYaml of [
+        '  - {name: Touch, executor: null}\n  - {name: Touch, executor: {sql: {statements: ["UPDATE account SET updated_at = @at WHERE id = @id"]}}}',
+        '  - {name: Touch}\n  - {name: Touch, executor: {sql: {statements: ["UPDATE account SET updated_at = @at WHERE id = @id"]}}}',
+        '  - {name: Touch, executor: {sql: {statements: ["UPDATE account SET updated_at = @at WHERE id = @id"]}}}\n  - {name: Touch}',
+      ]) {
+        const r = await runWithActions(actionsYaml);
+        expect('errors' in r).toBe(true);
+        if ('errors' in r) {
+          expect(r.errors[0].error).toContain("Change 'account.updated_at' to DateTimeTz");
+          expect(r.errors[0].error).not.toContain('Omit the timezone');
+        }
+      }
+      for (const actionsYaml of [
+        '  - {name: Touch, executor: {sql: {statements: ["UPDATE account SET updated_at = @at WHERE id = @id"]}}}\n  - {name: Touch, executor: null}',
+        '  - {name: Touch, executor: {sql: {statements: ["UPDATE account SET updated_at = @at WHERE id = @id"]}}}\n  - {name: Touch, executor: {mcp: {server: "https://s", tool: t}}}',
+      ]) {
+        const r = await runWithActions(actionsYaml);
+        expect('errors' in r).toBe(true);
+        if ('errors' in r) {
+          expect(r.errors[0].error).toContain('Omit the timezone');
+        }
+      }
+
+      // Inline default Spanner deployment also suppresses "Omit the timezone"
+      // in localChecks even though kcErrors strips Spanner deployments from m.
+      const inlineText = [
+        'version: "0.3.0.dev0/google"',
+        'name: m',
+        'entities:',
+        '  - name: account',
+        '    source: spanner.googleapis.com/projects/p/instances/i/databases/db/tables/account',
+        '    primary_key: [id]',
+        `    fields: [{name: id, datatype: Integer, expression: ${ansi('id')}}, {name: updated_at, datatype: DateTime, expression: ${ansi('updated_at')}}]`,
+        `deployments: [{name: sp, target: ${SPANNER_TARGET}}]`,
+        'actions:',
+        '  - name: Touch',
+        '    executor: {sql: {statements: ["UPDATE account SET updated_at = @at WHERE id = @id"]}}',
+        '    parameters: [{field: account.id}, {name: at, field: account.updated_at, default: "2024-01-01T10:00:00Z"}]',
+      ].join('\n');
+      const inlineLoaded = loadModels(inlineText);
+      const inlineBase = {document: 'm.yaml', model: inlineLoaded.models[0]};
+      const inlineRes = await localChecks({
+        docs: [{name: 'm.yaml', text: inlineText}],
+        loaded: {models: [inlineBase], warnings: inlineLoaded.warnings},
+        models: [inlineBase],
+        profileDocs: () => [],
+        declaredBy: () => [],
+        load: {},
+      }, () => {});
+      expect('errors' in inlineRes).toBe(true);
+      if ('errors' in inlineRes) {
+        expect(inlineRes.errors[0].error).toContain("Change 'account.updated_at' to DateTimeTz");
+        expect(inlineRes.errors[0].error).not.toContain('Omit the timezone');
+      }
     });
 
     test('omits a parameter the statement does not reference', async () => {
@@ -687,6 +913,9 @@ describe('action statement pre-flight', () => {
       ['DATETIME for a DateTime parameter',
        'UPDATE account SET memo = @at WHERE account_id = @id',
        {at: 'DATETIME', id: 'INT64'}],
+      ['TIME for a Time parameter',
+       'UPDATE account SET memo = @tod WHERE account_id = @id',
+       {tod: 'TIME', id: 'INT64'}],
       ['TIMESTAMP for a DateTimeTz parameter',
        'UPDATE account SET memo = @tz WHERE account_id = @id',
        {tz: 'TIMESTAMP', id: 'INT64'}],
@@ -732,6 +961,31 @@ describe('action statement pre-flight', () => {
       expect(errs[0]).toContain('statement 2');
       expect(errs[1]).toContain('action \'B\'');
       expect(errs[1]).toContain('statement 1');
+    });
+
+    test.each<[string, ActionParameter, string, string]>([
+      ['INT64 overflow default', {name: 'n', type: 'Integer', default: '9223372036854775808'},
+       'UPDATE account SET account_id = @n WHERE account_id = @N',
+       'overflows BigQuery INT64'],
+      ['NUMERIC 30 whole digits', {name: 'dec', type: 'Decimal', default: `1${'0'.repeat(29)}`},
+       'UPDATE account SET balance = @dec WHERE account_id = @id',
+       'exceeds BigQuery NUMERIC'],
+      ['TIME >6 fractional digits', {name: 't', type: 'Time', default: '12:34:56.1234567'},
+       'UPDATE account SET memo = @t WHERE account_id = @id',
+       'BigQuery TIME allows at most 6'],
+      ['DATETIME >6 fractional digits', {name: 'dt', type: 'DateTime', default: '2024-01-01T10:00:00.1234567'},
+       'UPDATE account SET memo = @dt WHERE account_id = @id',
+       'BigQuery DATETIME allows at most 6'],
+      ['TIMESTAMP >6 fractional digits', {name: 'ts', type: 'DateTimeTz', default: '2024-01-01T10:00:00.1234567Z'},
+       'UPDATE account SET memo = @ts WHERE account_id = @id',
+       'BigQuery TIMESTAMP allows at most 6'],
+    ])('rejects %s before sending dry-run query', async (_, param, sql, want) => {
+      const bq = new BigQueryClientMock();
+      bq.dmlSchema = mockSchema(ACCOUNT);
+      const errs = await validateBigQueryActionStatements(
+          [bqModel([sqlAction([sql], 'Transfer', [param])])], bq, 'p');
+      expect(errs).toEqual([expect.stringContaining(want)]);
+      expect(bq.dryRunDml).toEqual([]);
     });
   });
 });
