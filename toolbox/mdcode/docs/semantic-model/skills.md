@@ -131,12 +131,17 @@ description: "Customers, their orders, and the lines that make up an order. Decl
   `snake_case` to lowercase `kebab-case` (or overridden with `--name`). Always
   quoted in YAML frontmatter so names like `on` or `no` are never parsed as
   booleans by YAML 1.1 loaders.
-- **`description`**: Built from the first sentence of `model.description`, the
-  count and names of declared actions, and the routing sentence
-  (`Use when a request asks to change this data rather than only read it.`). If
-  a model declares so many actions that the list would exceed the
-  1,024-character limit, the action names are abridged
-  (`Declares 60 actions: Act1, Act2, and 48 more.`) while keeping the routing
+- **`description`**: Built from the full whitespace-collapsed
+  `model.description` (or `The <model.name> model.` when absent), followed by
+  the count and names of declared actions and the routing sentence
+  (`Use when a request asks to change this data rather than only read it.`).
+  When a model declares no actions, the trailing text is
+  `Declares no actions; it describes the data, and changes none.` To stay
+  within the 1,024-character limit, `model.description` is truncated (or
+  omitted when fewer than 8 characters of room remain) while keeping the action
+  list and routing sentence intact. If the action list itself exceeds the
+  1,024-character limit with the routing sentence, action names are abridged
+  (`Declares 60 actions: Act1, Act2, and 58 more.`) while keeping the routing
   sentence intact.
 
 ### `What you can do here`

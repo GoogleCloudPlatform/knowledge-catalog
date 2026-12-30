@@ -615,6 +615,103 @@ describe('text that would otherwise break the output', () => {
         .toBe(header.split('|').length);
   });
 
+  test('defaults preserve consecutive spaces, pipes, and backticks in Markdown code cells', () => {
+    const withDefaults = withAction(model, {
+      ...RUNNABLE,
+      parameters: [
+        {name: 'code', type: 'String', default: 'A  12'},
+        {name: 'padded', type: 'String', default: '  padded  '},
+        {name: 'piped', type: 'String', default: 'a |  b'},
+        {name: 'oneTick', type: 'String', default: 'a`b'},
+        {name: 'twoTicks', type: 'String', default: '``x``'},
+        // Non-JSON inline code spans that start/end with backtick or space
+        // exercise CommonMark 6.1 padding and the all-spaces exception.
+        {name: '`edge`', type: 'String', required: false},
+        {name: '  spaced  ', type: 'String', required: false},
+        {name: '   ', type: 'String', required: false},
+      ],
+    });
+    const page = generate(rt(withDefaults)).files['references/place-order.md'];
+    const header = page.split('\n').find(l => l.startsWith('| Name |'))!;
+    const rowFor = (needle: string) =>
+        page.split('\n').find(l => l.includes(needle))!;
+
+    expect(rowFor('`code`')).toContain('| `"A  12"` |');
+    expect(rowFor('`padded`')).toContain('| `"  padded  "` |');
+    expect(rowFor('`piped`')).toContain('| `"a \\|  b"` |');
+    expect(rowFor('`piped`').replace(/\\\|/g, '').split('|').length)
+        .toBe(header.split('|').length);
+    expect(rowFor('`oneTick`')).toContain('| ``"a`b"`` |');
+    expect(rowFor('`twoTicks`')).toContain('| ```"``x``"``` |');
+    expect(page).toContain('| `` `edge` `` |');
+    expect(page).toContain('| `   spaced   ` |');
+    expect(page).toContain('| `   ` |');
+  });
+
+  test('quoted physical columns render safely in SKILL.md for GoogleSQL and PostgreSQL', () => {
+    const gsqlModel: SemanticModel = {
+      ...withAction(model, RUNNABLE),
+      entities: [{
+        name: 'orders',
+        dataSource:
+            '//spanner.googleapis.com/projects/p/instances/i/databases/d/tables/orders',
+        keys: ['id'],
+        fields: [
+          {name: 'id', type: 'Integer', expression: '`customer_id`'},
+          {name: 'ord', type: 'String', expression: '`order`'},
+          {name: 'uid', type: 'String', expression: '`user-id`'},
+          {name: 'dt', type: 'Date', expression: '`current_date`'},
+          {name: 'bt', type: 'String', expression: '`a\\`b`'},
+          {name: 'bs', type: 'String', expression: '`a\\\\b`'},
+          {name: 'lit', type: 'Boolean', expression: 'TRUE'},
+          {name: 'ts', type: 'DateTime', expression: 'CURRENT_TIMESTAMP'},
+        ],
+      }],
+    };
+    const gsqlSkill = generate(rt(gsqlModel)).files['SKILL.md'];
+    expect(gsqlSkill).toContain('  column customer_id (Integer) = orders.id');
+    expect(gsqlSkill).toContain('  column `order` (String) = orders.ord');
+    expect(gsqlSkill).toContain('  column `user-id` (String) = orders.uid');
+    expect(gsqlSkill).toContain('  column `current_date` (Date) = orders.dt');
+    expect(gsqlSkill).toContain('  column `a\\`b` (String) = orders.bt');
+    expect(gsqlSkill).toContain('  column `a\\\\b` (String) = orders.bs');
+    expect(gsqlSkill).not.toContain('orders.lit');
+    expect(gsqlSkill).not.toContain('orders.ts');
+
+    const pgModel: SemanticModel = {
+      ...withAction(model, RUNNABLE),
+      entities: [{
+        name: 'orders',
+        dataSource:
+            '//alloydb.googleapis.com/projects/p/locations/l/clusters/c/databases/d/schemas/public/tables/orders',
+        keys: ['id'],
+        fields: [
+          {name: 'id', type: 'Integer', expression: '"OrderId"'},
+          {name: 'ord', type: 'String', expression: '"order"'},
+          {name: 'q', type: 'String', expression: '"a""b"'},
+          {name: 'who', type: 'String', expression: 'CURRENT_USER'},
+          {name: 'nil', type: 'String', expression: 'NULL'},
+        ],
+      }],
+    };
+    const pgSkill = generate(rt(pgModel, {
+                      store: {
+                        kind: 'alloydb',
+                        name: 'projects/p/locations/l/clusters/c/databases/d',
+                        project: 'p',
+                        location: 'l',
+                        cluster: 'c',
+                        instance: 'i',
+                        database: 'd',
+                      },
+                    })).files['SKILL.md'];
+    expect(pgSkill).toContain('  column "OrderId" (Integer) = orders.id');
+    expect(pgSkill).toContain('  column "order" (String) = orders.ord');
+    expect(pgSkill).toContain('  column "a""b" (String) = orders.q');
+    expect(pgSkill).not.toContain('orders.who');
+    expect(pgSkill).not.toContain('orders.nil');
+  });
+
   test('a pipe in an action name does not split a table row', () => {
     // `action.name` is `z.string()`, and a pipe in one splits the row even
     // inside backticks -- in the router table an agent reads to pick a page.

@@ -8,7 +8,7 @@ import * as path from 'node:path';
 import {Action, Constraint, Entity, SemanticModel} from '../../../../src/libts/semantic/ir';
 import {loadModels} from '../../../../src/libts/semantic/loader';
 import {resolveInheritance} from '../../../../src/libts/semantic/resolve_inheritance';
-import {actionTools, modelTools, readableEntities} from '../../../../src/libts/semantic/runtime/agent_tools';
+import {actionTools, modelTools, postgresLoneColumn, readableEntities} from '../../../../src/libts/semantic/runtime/agent_tools';
 import {dialectFor} from '../../../../src/libts/semantic/runtime/dialect';
 import {SemanticRuntime} from '../../../../src/libts/semantic/runtime/runtime';
 
@@ -590,5 +590,207 @@ describe('a Spanner table in a named schema', () => {
     });
     expect(readableEntities(runtime, dialectFor(runtime.store)).map(r => r.table))
         .toEqual(['ops.stations']);
+  });
+});
+
+describe('postgresLoneColumn', () => {
+  test('parses unquoted, parenthesized, and double-quoted PostgreSQL columns while rejecting literals and niladic calls', () => {
+    const cases: ReadonlyArray<readonly [string, string|undefined]> = [
+      // Unquoted identifiers keep authored casing.
+      ['customer_id', 'customer_id'],
+      ['OrderId', 'OrderId'],
+      ['price$1', 'price$1'],
+      ['order', 'order'],
+      ['current_datetime', 'current_datetime'],
+      ['(customer_id)', 'customer_id'],
+      ['((OrderId))', 'OrderId'],
+      // Double-quoted identifiers unescape "" and allow reserved/value names.
+      ['"customer_id"', 'customer_id'],
+      ['"OrderId"', 'OrderId'],
+      ['"order"', 'order'],
+      ['"user-id"', 'user-id'],
+      ['"a""b"', 'a"b'],
+      ['""""', '"'],
+      ['"a"""', 'a"'],
+      ['"TRUE"', 'TRUE'],
+      ['"current_user"', 'current_user'],
+      ['"CURRENT_TIMESTAMP"', 'CURRENT_TIMESTAMP'],
+      ['("order")', 'order'],
+      ['("a)b")', 'a)b'],
+      ['(("a""b)"))', 'a"b)'],
+      // Rejected: value literals and SQL:2003/PostgreSQL niladic functions.
+      ['TRUE', undefined],
+      ['false', undefined],
+      ['NULL', undefined],
+      ['(TRUE)', undefined],
+      ['CURRENT_DATE', undefined],
+      ['(current_date)', undefined],
+      ['CURRENT_TIME', undefined],
+      ['CURRENT_TIMESTAMP', undefined],
+      ['LOCALTIME', undefined],
+      ['LOCALTIMESTAMP', undefined],
+      ['CURRENT_USER', undefined],
+      ['SESSION_USER', undefined],
+      ['SYSTEM_USER', undefined],
+      ['USER', undefined],
+      ['CURRENT_CATALOG', undefined],
+      ['CURRENT_ROLE', undefined],
+      ['CURRENT_SCHEMA', undefined],
+      ['(current_user)', undefined],
+      // Rejected: parenthesized reserved keywords, malformed quotes, wrong quotes, expressions.
+      ['(order)', undefined],
+      ['(SELECT)', undefined],
+      ['(ALL)', undefined],
+      ['(LIMIT)', undefined],
+      ['(DEFAULT)', undefined],
+      ['(JOIN)', undefined],
+      ['(LEFT)', undefined],
+      ['', undefined],
+      ['   ', undefined],
+      ['()', undefined],
+      ['""', undefined],
+      ['("")', undefined],
+      ['"""', undefined],
+      ['"a""', undefined],
+      ['"a" "b"', undefined],
+      ['"a\nb"', undefined],
+      ['"a\rb"', undefined],
+      ['`order`', undefined],
+      ['\'order\'', undefined],
+      ['$1', undefined],
+      ['a.b', undefined],
+      ['"a"."b"', undefined],
+      ['a + 1', undefined],
+      ['(a) + (b)', undefined],
+      ['CAST(id AS TEXT)', undefined],
+    ];
+    for (const [sql, want] of cases) {
+      expect(postgresLoneColumn(sql), sql).toBe(want);
+    }
+  });
+});
+
+describe('quoted columns and SQL value literals in readableEntities', () => {
+  test('GoogleSQL accepts backtick-quoted columns, avoids double-escaping backslashes, and omits literals and niladic calls', () => {
+    const field = (name: string, expression: string) => ({
+      name,
+      expression,
+      dialects: [{dialect: 'ANSI_SQL' as const, expression}],
+    });
+    const model: SemanticModel = {
+      name: 'm',
+      version: '0.3.0.dev0/google',
+      relationships: [],
+      metrics: [],
+      entities: [{
+        name: 'orders',
+        dataSource:
+            '//spanner.googleapis.com/projects/p/instances/i/databases/d/tables/orders',
+        keys: ['id'],
+        fields: [
+          field('id', '`customer_id`'),
+          field('ord', '`order`'),
+          field('uid', '`user-id`'),
+          field('parenOrd', '(`order`)'),
+          field('curDateCol', '`current_date`'),
+          field('btCol', '`a\\`b` -- note'),
+          field('bsCol', '`a\\\\b`'),
+          field('escCol', '`a\\tb`'),
+          // Omitted: literals, niladic datetime calls, parenthesized reserved keyword.
+          field('litTrue', 'TRUE'),
+          field('litFalse', 'false'),
+          field('litNull', 'NULL'),
+          field('fnDate', 'CURRENT_DATE'),
+          field('fnTime', 'CURRENT_TIME'),
+          field('fnDateTime', 'CURRENT_DATETIME'),
+          field('fnTs', 'CURRENT_TIMESTAMP'),
+          field('parenNull', '(NULL)'),
+          field('parenReserved', '(order)'),
+        ],
+      }],
+    };
+    const runtime = rt(model);
+    const [entity] = readableEntities(runtime, dialectFor(runtime.store));
+    expect(entity.fields.map(f => [f.name, f.column, f.quoted])).toEqual([
+      ['id', 'customer_id', 'customer_id'],
+      ['ord', 'order', '`order`'],
+      ['uid', 'user-id', '`user-id`'],
+      ['parenOrd', 'order', '`order`'],
+      ['curDateCol', 'current_date', '`current_date`'],
+      ['btCol', 'a`b', '`a\\`b`'],
+      ['bsCol', 'a\\\\b', '`a\\\\b`'],
+      ['escCol', 'a\\tb', '`a\\tb`'],
+    ]);
+  });
+
+  test('PostgreSQL accepts double-quoted columns and unquoted identifiers while omitting literals and niladic calls', () => {
+    const field = (name: string, expression: string) => ({
+      name,
+      expression,
+      dialects: [{dialect: 'ALLOYDB' as const, expression}],
+    });
+    const model: SemanticModel = {
+      name: 'm',
+      version: '0.3.0.dev0/google',
+      relationships: [],
+      metrics: [],
+      entities: [{
+        name: 'orders',
+        dataSource:
+            '//alloydb.googleapis.com/projects/p/locations/l/clusters/c/databases/d/schemas/public/tables/orders',
+        keys: ['id'],
+        fields: [
+          field('id', '"customer_id"'),
+          field('orderId', '"OrderId"'),
+          field('bareMixed', 'MixedCase'),
+          field('ord', '"order"'),
+          field('uid', '"user-id"'),
+          field('escapedQuote', '"a""b" -- note'),
+          field('quotedNiladic', '"current_user"'),
+          field('parenQuoted', '("OrderId")'),
+          // Omitted: literals, niladic functions, malformed/wrong quotes.
+          field('litTrue', 'TRUE'),
+          field('litFalse', 'FALSE'),
+          field('litNull', 'NULL'),
+          field('fnDate', 'CURRENT_DATE'),
+          field('fnTime', 'CURRENT_TIME'),
+          field('fnTs', 'CURRENT_TIMESTAMP'),
+          field('fnLocalTime', 'LOCALTIME'),
+          field('fnLocalTs', 'LOCALTIMESTAMP'),
+          field('fnCurUser', 'CURRENT_USER'),
+          field('fnSessUser', 'SESSION_USER'),
+          field('fnSysUser', 'SYSTEM_USER'),
+          field('fnUser', 'USER'),
+          field('fnCatalog', 'CURRENT_CATALOG'),
+          field('fnRole', 'CURRENT_ROLE'),
+          field('fnSchema', 'CURRENT_SCHEMA'),
+          field('parenReserved', '(order)'),
+          field('emptyQuoted', '""'),
+          field('backticked', '`order`'),
+        ],
+      }],
+    };
+    const runtime = rt(model, {
+      store: {
+        kind: 'alloydb',
+        name: 'projects/p/locations/l/clusters/c/databases/d',
+        project: 'p',
+        location: 'l',
+        cluster: 'c',
+        instance: 'i',
+        database: 'd',
+      },
+    });
+    const [entity] = readableEntities(runtime, dialectFor(runtime.store));
+    expect(entity.fields.map(f => [f.name, f.column, f.quoted])).toEqual([
+      ['id', 'customer_id', '"customer_id"'],
+      ['orderId', 'OrderId', '"OrderId"'],
+      ['bareMixed', 'MixedCase', '"MixedCase"'],
+      ['ord', 'order', '"order"'],
+      ['uid', 'user-id', '"user-id"'],
+      ['escapedQuote', 'a"b', '"a""b"'],
+      ['quotedNiladic', 'current_user', '"current_user"'],
+      ['parenQuoted', 'OrderId', '"OrderId"'],
+    ]);
   });
 });

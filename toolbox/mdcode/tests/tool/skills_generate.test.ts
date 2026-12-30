@@ -126,6 +126,104 @@ describe('kcmd skills-generate: what lands on disk', () => {
     expect(await skillsGenerate({out: 'skills'})).toBe(1);
     expect(logs.join('\n')).toContain('--force');
   });
+
+  test('a non-directory target path is refused without advising --force, even with --force', async () => {
+    writeModel('commerce.yaml', modelText('commerce', 'IssueCredit'));
+
+    // 1. Regular file at <out>/<skill>.
+    fs.mkdirSync('skills', {recursive: true});
+    const skillFile = path.join('skills', 'commerce');
+    fs.writeFileSync(skillFile, 'existing-file');
+    for (const force of [false, true]) {
+      logs = [];
+      expect(await skillsGenerate({out: 'skills', force})).toBe(1);
+      const out = logs.join('\n');
+      expect(out).toContain(
+          `Error: ${skillFile} already exists and is not a directory. ` +
+          `Remove it or pass --out <dir> to write elsewhere.`);
+      expect(out).not.toContain('--force');
+      expect(fs.readFileSync(skillFile, 'utf8')).toBe('existing-file');
+    }
+
+    // 2. Regular file at --out (including trailing slash and nested under it).
+    fs.writeFileSync('out-file', 'not-a-dir');
+    for (const outOpt of ['out-file', 'out-file/', path.join('out-file', 'sub')]) {
+      for (const force of [false, true]) {
+        logs = [];
+        expect(await skillsGenerate({out: outOpt, force})).toBe(1);
+        const out = logs.join('\n');
+        expect(out).toContain(
+            'Error: out-file already exists and is not a directory. ' +
+            'Remove it or pass --out <dir> to write elsewhere.');
+        expect(out).not.toContain('--force');
+        expect(fs.readFileSync('out-file', 'utf8')).toBe('not-a-dir');
+      }
+    }
+
+    // 3. Broken symlink at <out>/<skill>.
+    fs.mkdirSync('broken-out', {recursive: true});
+    const brokenLink = path.join('broken-out', 'commerce');
+    fs.symlinkSync('does-not-exist', brokenLink);
+    for (const force of [false, true]) {
+      logs = [];
+      expect(await skillsGenerate({out: 'broken-out', force})).toBe(1);
+      const out = logs.join('\n');
+      expect(out).toContain(
+          `Error: ${brokenLink} already exists and is not a directory. ` +
+          `Remove it or pass --out <dir> to write elsewhere.`);
+      expect(out).not.toContain('--force');
+      expect(fs.lstatSync(brokenLink).isSymbolicLink()).toBe(true);
+    }
+
+    // 4. Symlink to a regular file at <out>/<skill>.
+    fs.mkdirSync('file-link-out', {recursive: true});
+    const fileLink = path.join('file-link-out', 'commerce');
+    fs.symlinkSync(path.resolve('out-file'), fileLink);
+    for (const force of [false, true]) {
+      logs = [];
+      expect(await skillsGenerate({out: 'file-link-out', force})).toBe(1);
+      const out = logs.join('\n');
+      expect(out).toContain(
+          `Error: ${fileLink} already exists and is not a directory.`);
+      expect(out).not.toContain('--force');
+    }
+
+    // 5. Regular file at <out>/<skill>/references with --force.
+    const refsSkillDir = path.join('refs-out', 'commerce');
+    fs.mkdirSync(refsSkillDir, {recursive: true});
+    const refsFile = path.join(refsSkillDir, 'references');
+    fs.writeFileSync(refsFile, 'blocker');
+    logs = [];
+    expect(await skillsGenerate({out: 'refs-out', force: true})).toBe(1);
+    expect(logs.join('\n')).toContain(
+        `Error: ${refsFile} already exists and is not a directory.`);
+    expect(fs.existsSync(path.join(refsSkillDir, 'SKILL.md'))).toBe(false);
+
+    // 6. Symlink to an existing directory at --out works normally.
+    fs.mkdirSync('real-out', {recursive: true});
+    fs.symlinkSync(path.resolve('real-out'), 'dir-link');
+    logs = [];
+    expect(await skillsGenerate({out: 'dir-link'})).toBe(0);
+    expect(fs.existsSync(path.join('real-out', 'commerce', 'SKILL.md')))
+        .toBe(true);
+
+    // 7. Symlink loop (ELOOP) at --out is refused cleanly.
+    fs.symlinkSync('loop-b', 'loop-a');
+    fs.symlinkSync('loop-a', 'loop-b');
+    logs = [];
+    expect(await skillsGenerate({out: 'loop-a', force: true})).toBe(1);
+    expect(logs.join('\n')).toContain(
+        'Error: loop-a already exists and is not a directory.');
+
+    // 8. In a multi-model scope, a blocked --out file reports one error from rootBlocked.
+    writeModel('returns.yaml', modelText('returns', 'IssueCredit'));
+    logs = [];
+    expect(await skillsGenerate({out: 'out-file', force: true})).toBe(1);
+    expect(logs.filter(l => l.startsWith('Error:'))).toEqual([
+      'Error: out-file already exists and is not a directory. ' +
+      'Remove it or pass --out <dir> to write elsewhere.',
+    ]);
+  });
 });
 
 describe('kcmd skills-generate: a broken profile file', () => {
@@ -203,7 +301,7 @@ describe('kcmd skills-generate: --force replaces rather than layers', () => {
 });
 
 describe('kcmd skills-generate: two models, one name', () => {
-  test('a collision is refused rather than silently resolved', async () => {
+  test('a collision is refused with followable advice rather than contradicting --name', async () => {
     // A skill name is a lossy form of a model name. Writing both would leave
     // the second on disk and the first gone, with two "Wrote ..." lines and an
     // exit code of 0 saying otherwise.
@@ -211,11 +309,52 @@ describe('kcmd skills-generate: two models, one name', () => {
     writeModel('b.yaml', modelText('sales_orders', 'CancelOrder'));
     const code = await skillsGenerate({out: 'skills'});
     expect(code).toBe(1);
-    expect(logs.join('\n')).toContain('both name');
+    const msg = logs.join('\n');
+    expect(msg).toContain(
+        "Error: models 'sales-orders' and 'sales_orders' both name their " +
+        "skill 'sales-orders'. Rename one model so each produces a distinct " +
+        'skill name, or move one into its own workspace and pass --name there.');
+    expect(msg).not.toContain('Generate them separately with --name');
     // And neither is on disk. The collision is a fault in the scope, not in
     // one model: whichever happened to be generated first would otherwise be
     // left behind as the answer to a question the command refused to answer.
     expect(fs.existsSync(path.join('skills', 'sales-orders'))).toBe(false);
+
+    // Passing --name in the multi-model scope is refused.
+    logs = [];
+    expect(await skillsGenerate({out: 'skills', name: 'custom'})).toBe(1);
+    expect(logs.join('\n')).toContain('--name applies to one skill');
+
+    // Remedy 1: rename one model so each produces a distinct skill name.
+    writeModel('b.yaml', modelText('sales_returns', 'CancelOrder'));
+    logs = [];
+    expect(await skillsGenerate({out: 'skills'})).toBe(0);
+    expect(fs.existsSync(path.join('skills', 'sales-orders', 'SKILL.md')))
+        .toBe(true);
+    expect(fs.existsSync(path.join('skills', 'sales-returns', 'SKILL.md')))
+        .toBe(true);
+
+    // Remedy 2: move one model into its own workspace and pass --name there.
+    const solo = fs.mkdtempSync(path.join(os.tmpdir(), 'kcmd-skills-solo-'));
+    try {
+      fs.writeFileSync(
+          path.join(solo, 'catalog.yaml'),
+          'scope: semantic-model.test-project.us.commerce_eg\n');
+      const soloEg = path.join(solo, 'catalog', 'EntryGroups', 'commerce_eg');
+      fs.mkdirSync(soloEg, {recursive: true});
+      fs.writeFileSync(
+          path.join(soloEg, 'b.yaml'), modelText('sales_orders', 'CancelOrder'));
+      process.chdir(solo);
+      logs = [];
+      expect(await skillsGenerate({out: 'skills', name: 'sales-cancellations'}))
+          .toBe(0);
+      expect(fs.existsSync(
+                 path.join('skills', 'sales-cancellations', 'SKILL.md')))
+          .toBe(true);
+    } finally {
+      process.chdir(dir);
+      fs.rmSync(solo, {recursive: true, force: true});
+    }
   });
 });
 

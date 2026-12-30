@@ -246,7 +246,7 @@ function skillDocument(
       // description would put its instructions -- or the literal "Calling this
       // will not work" -- into the column a client scans to pick a page.
       const summary = firstLine(actionFor(tool, model)?.description ?? '');
-      out.push(`| \`${cell(tool.actionName)}\` | ${
+      out.push(`| ${codeCell(tool.actionName)} | ${
           cell(summary || `Runs ${tool.actionName}.`)} | \`${
           paths.get(tool.actionName)}\` |`);
     }
@@ -446,7 +446,7 @@ function readableSchema(runtime: SemanticRuntime): string[] {
     out.push(`${entity.name} -> table ${table}`);
     for (const field of fields) {
       const says = field.description?.trim();
-      out.push(`  column ${dialect.quote(field.column)} (${field.type}) = ${
+      out.push(`  column ${field.quoted} (${field.type}) = ${
           entity.name}.${field.name}${
           says ? `. ${says.replace(/\s+/g, ' ')}` : ''}`);
     }
@@ -630,16 +630,15 @@ function referenceDocument(
         hasDefault ? ' Default |' : ''} What to pass |`);
     out.push(`| --- | --- | --- |${hasDefault ? ' --- |' : ''} --- |`);
     for (const p of tool.parameters) {
-      // Escaped like every other cell: a default is an arbitrary YAML value,
-      // and a pipe in one shifts every column after it by one for the rest of
-      // the row -- on the page the skill tells an agent to read before calling.
+      // Render defaults as inline code without collapsing spaces, escaping
+      // pipes and choosing a backtick fence longer than any run in the value.
       const def = hasDefault ?
           ` ${
               p.default === undefined ?
                   '' :
-                  `\`${cell(JSON.stringify(p.default))}\``} |` :
+                  codeCell(JSON.stringify(p.default))} |` :
           '';
-      out.push(`| \`${cell(p.name)}\` | ${cell(p.type ?? 'no type')} | ${
+      out.push(`| ${codeCell(p.name)} | ${cell(p.type ?? 'no type')} | ${
           p.required ? 'yes' : 'no'} |${def} ${cell(p.description)} |`);
     }
   } else {
@@ -726,11 +725,11 @@ function affectsRow(a: AffectedConcept): string {
   // Concept and field names are unconstrained strings, and a pipe in one
   // splits the row even inside backticks -- every column after it shifts by
   // one, on a page the skill tells an agent to read before calling.
-  const op = a.operation ? `\`${cell(a.operation)}\`` : 'unspecified';
+  const op = a.operation ? codeCell(a.operation) : 'unspecified';
   const fields = a.fields?.length ?
-      a.fields.map(f => `\`${cell(f)}\``).join(', ') :
+      a.fields.map(codeCell).join(', ') :
       (a.operation === 'delete' ? 'the whole record' : 'unspecified');
-  return `| \`${cell(a.concept)}\` | ${op} | ${fields} |`;
+  return `| ${codeCell(a.concept)} | ${op} | ${fields} |`;
 }
 
 
@@ -785,6 +784,26 @@ function collapse(text: string): string {
 /** Markdown reads a newline inside a table cell as the end of the row. */
 function cell(text: string): string {
   return collapse(text).replace(/\|/g, '\\|');
+}
+
+/**
+ * Formats an inline code span for a Markdown table cell. Preserves consecutive
+ * spaces, escapes pipes, and picks a backtick fence longer than any backtick
+ * run in `text` (CommonMark 6.1).
+ */
+function codeCell(text: string): string {
+  const content = text.replace(/\r\n?|\n/g, ' ').replace(/\|/g, '\\|');
+  let maxRun = 0;
+  for (const run of content.match(/`+/g) ?? []) {
+    if (run.length > maxRun) maxRun = run.length;
+  }
+  const fence = '`'.repeat(maxRun + 1);
+  const pad = content.startsWith('`') || content.endsWith('`') ||
+          ((content.startsWith(' ') || content.endsWith(' ')) &&
+           /[^ ]/.test(content)) ?
+      ' ' :
+      '';
+  return `${fence}${pad}${content}${pad}${fence}`;
 }
 
 /** Keeps the author's paragraphs and drops their line wrapping. */
