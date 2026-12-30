@@ -247,7 +247,7 @@ NOTE: The server uses `gcloud` to obtain authentication tokens, so ensure you ar
 
 ```bash
 git clone https://github.com/googlecloudplatform/knowledge-catalog
-cd toolbox/mdcode
+cd knowledge-catalog/toolbox/mdcode
 npm install
 ```
 

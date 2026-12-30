@@ -25,7 +25,7 @@ creates a python virtual environment and installs dependencies.
 
 ```bash
 git clone https://github.com/googlecloudplatform/knowledge-catalog
-cd samples/enrichment
+cd knowledge-catalog/samples/enrichment
 ```
 
 Ensure you have the GCloud CLI installed and configured.

@@ -32,7 +32,7 @@ kcagent enrich --catalog-path . --tools-path tools --prompt-path prompt.md
 
 ```bash
 git clone https://github.com/googlecloudplatform/knowledge-catalog
-cd toolbox/enrichment
+cd knowledge-catalog/toolbox/enrichment
 npm install
 ```
 
