@@ -19,7 +19,7 @@
 
 import {CatalogClient, Entry} from '../gcp/dataplex';
 
-import {missingEntryGroupMessage} from './deploy_knowledge_catalog';
+import {InitFlag, missingEntryGroupMessage} from './deploy_knowledge_catalog';
 import {FirstGenerationModel, modelNameOf, modelsFromCatalogResources, ReadResult, unsupportedVersionMessage} from './kc_converter';
 import {PUSH_STATE_LABEL, PUSH_WRITING} from './kc_custom_types';
 import {entryIdOf} from './kc_ids';
@@ -33,6 +33,9 @@ export interface KcPullOptions {
   location: string;
   // Id of the source entry group to pull from.
   entryGroup: string;
+  // Flag for `kcmd init` in missing-entry-group advice. Defaults to
+  // `'--semantic-model'`.
+  initFlag?: InitFlag;
 }
 
 // What a pull reads: the reader's result, and the listing of the model's

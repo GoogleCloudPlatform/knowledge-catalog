@@ -1278,7 +1278,9 @@ describe('the legacy profile forms', () => {
       'a <model>.profiles/ directory',
       () => {
         fs.mkdirSync(local('commerce.profiles'));
-        fs.writeFileSync(local('commerce.profiles/prod.yaml'), PROD_PROFILE);
+        fs.writeFileSync(
+            local('commerce.profiles/staging.yaml'),
+            PROD_PROFILE.replace('name: prod', 'name: staging'));
       },
       [`Legacy profile directory 'commerce.profiles/' is no longer ` +
        `supported; rename profile files to 'commerce.profile.<name>.yaml' ` +
@@ -1325,6 +1327,109 @@ describe('the legacy profile forms', () => {
            expect(await pull()).toBe(0);
          });
   }
+
+  test('vanilla model with <model>.profiles/ advises GOOGLE block and succeeds when followed',
+       async () => {
+         writeRoundTripWorkspace();
+         fs.rmSync(local('commerce.profile.prod.yaml'));
+         const vanilla = `version: "0.3.0.dev0"
+name: commerce
+datasets:
+  - name: Customer
+    source: ${CUSTOMER_TABLE}
+    primary_key: [id]
+    fields:
+      - name: id
+        expression: ${ansiExpr('c_id')}
+`;
+         fs.writeFileSync(local('commerce.yaml'), vanilla);
+         fs.mkdirSync(local('commerce.profiles'));
+         fs.writeFileSync(local('commerce.profiles/prod.yaml'), PROD_PROFILE);
+         const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+
+         expect(await profiles({})).toBe(1);
+         expect(errorSpy.mock.calls.map(c => c.join(' '))).toEqual([
+           "Error: Legacy profile directory 'commerce.profiles/' is no longer supported; " +
+           "move its profiles into the model's GOOGLE block and remove 'commerce.profiles/'.",
+         ]);
+
+         // Follow the advice: move profile into GOOGLE block and remove dir.
+         fs.writeFileSync(
+             local('commerce.yaml'),
+             `${vanilla}nonportable_extensions:\n  - vendor_name: GOOGLE\n` +
+             `    data:\n      profiles:\n        - name: prod\n` +
+             `          entities:\n            - name: Customer\n` +
+             `              source: ${CUSTOMER_TABLE}\n` +
+             `              fields: [{ name: id, expression: ${ansiExpr('c_id')} }]\n`);
+         fs.rmSync(local('commerce.profiles'), {recursive: true, force: true});
+         errorSpy.mockClear();
+         expect(await profiles({profile: 'prod'})).toBe(0);
+         expect(errorSpy).not.toHaveBeenCalled();
+       });
+
+  test('colliding sibling profile and >255-byte target suppress blind rename advice on push/profiles',
+       async () => {
+         writeRoundTripWorkspace();
+         fs.writeFileSync(local('commerce.profile.prod.yaml'), PROD_PROFILE);
+         fs.mkdirSync(local('commerce.profiles'));
+         fs.writeFileSync(local('commerce.profiles/prod.yaml'), PROD_PROFILE);
+         const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+
+         expect(await push({validateOnly: true})).toBe(1);
+         const collisionMsg = errorSpy.mock.calls.map(c => c.join(' ')).join('\n');
+         expect(collisionMsg).toContain("collide with existing 'commerce.profile.prod.yaml'");
+         expect(collisionMsg).not.toContain('rename profile files to');
+
+         // Follow the advice: keep merged sibling and remove legacy dir.
+         fs.rmSync(local('commerce.profiles'), {recursive: true, force: true});
+         errorSpy.mockClear();
+         expect(await profiles({profile: 'prod'})).toBe(0);
+         expect(errorSpy).not.toHaveBeenCalled();
+
+         // Overlong target (>255 UTF-8 bytes) does not advise ENAMETOOLONG rename.
+         const longModel = 'm'.repeat(238);
+         fs.writeFileSync(local(`${longModel}.yaml`), `version: "0.3.0.dev0/google"\nname: ${longModel}\n`);
+         fs.mkdirSync(local(`${longModel}.profiles`));
+         fs.writeFileSync(local(`${longModel}.profiles/prod.yaml`), PROD_PROFILE);
+         errorSpy.mockClear();
+         expect(await profiles({})).toBe(1);
+         const overlongMsg = errorSpy.mock.calls.map(c => c.join(' ')).join('\n');
+         expect(overlongMsg).toContain('exceeds the 255-byte filename limit');
+         expect(overlongMsg).not.toContain('rename profile files to');
+
+         // Orphan `<model>.profiles/` without `<model>.yaml` advises removal, not rename.
+         fs.rmSync(local(`${longModel}.yaml`));
+         fs.rmSync(local(`${longModel}.profiles`), {recursive: true, force: true});
+         fs.mkdirSync(local('ghost.profiles'));
+         fs.writeFileSync(local('ghost.profiles/prod.yaml'), PROD_PROFILE);
+         errorSpy.mockClear();
+         expect(await profiles({})).toBe(1);
+         expect(errorSpy.mock.calls.map(c => c.join(' '))).toEqual([
+           "Error: Legacy profile directory 'ghost.profiles/' is no longer supported; " +
+           "there is no model file 'ghost.yaml' beside it. Remove 'ghost.profiles/'.",
+         ]);
+
+         // Stem/declared-name mismatch suppresses blind `<stem>.profile.<name>.yaml` rename.
+         fs.rmSync(local('ghost.profiles'), {recursive: true, force: true});
+         fs.renameSync(local('commerce.yaml'), local('sales.yaml'));
+         fs.rmSync(local('commerce.profile.prod.yaml'));
+         fs.mkdirSync(local('sales.profiles'));
+         fs.writeFileSync(local('sales.profiles/prod.yaml'), PROD_PROFILE);
+         errorSpy.mockClear();
+         expect(await profiles({})).toBe(1);
+         const mismatchMsg = errorSpy.mock.calls.map(c => c.join(' ')).join('\n');
+         expect(mismatchMsg).toContain("'sales.yaml' declares model 'commerce'");
+         expect(mismatchMsg).toContain("align 'sales.yaml' and its 'name:'");
+         expect(mismatchMsg).not.toContain('rename profile files to');
+
+         // Follow the advice: align file stem with declared name, move profile, remove dir.
+         fs.renameSync(local('sales.yaml'), local('commerce.yaml'));
+         fs.renameSync(local('sales.profiles/prod.yaml'), local('commerce.profile.prod.yaml'));
+         fs.rmSync(local('sales.profiles'), {recursive: true, force: true});
+         errorSpy.mockClear();
+         expect(await profiles({profile: 'prod'})).toBe(0);
+         expect(errorSpy).not.toHaveBeenCalled();
+       });
 });
 
 // A pull changes a local model or profile file only where the catalog

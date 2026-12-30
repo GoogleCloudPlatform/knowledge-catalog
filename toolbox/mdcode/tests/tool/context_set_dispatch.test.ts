@@ -441,11 +441,95 @@ describe('context-set pull and push dispatch', () => {
          });
 
          expect(await push({validateOnly: true})).toBe(1);
-         expect(errors.join('\n')).toContain('kcmd init');
-         expect(errors.join('\n')).not.toContain('Failed to list entries');
+         const errText = errors.join('\n');
+         expect(errText).toContain('kcmd init --context-set proj.us.cs');
+         expect(errText).not.toContain('--semantic-model');
+         expect(errText).not.toContain('Failed to list entries');
          expect(apply).not.toHaveBeenCalled();
          expect(createEntry).not.toHaveBeenCalled();
+
+         // Following the advised `kcmd init --context-set proj.us.cs` keeps
+         // the context-set scope and bundle intact.
+         spyOn(CatalogClient.prototype, 'createEntryGroup')
+             .mockImplementation(async () => ok({name: OP, done: true} as any));
+         expect(await init({contextSet: 'proj.us.cs'})).toBe(0);
+         expect(fs.readFileSync(path.join(dir, 'catalog.yaml'), 'utf8'))
+             .toContain('scope: context-set.proj.us.cs');
+         expect(fs.existsSync(path.join(dir, 'bundle', 'terms', 'kpi.md')))
+             .toBe(true);
        });
+
+  test('context-set pull on a missing entry group advises kcmd init --context-set',
+       async () => {
+         writeContextSetManifest();
+         spyOn(CatalogClient.prototype, 'listEntries')
+             .mockImplementation(async function*() {
+               throw new Error(
+                   `Failed to list entries: Entry Group \`${GROUP}\` does not exist.`);
+             } as any);
+         spyOn(CatalogClient.prototype, 'getEntryGroup')
+             .mockImplementation(async () => err(404, 'Not found'));
+
+         await expect(pull({})).rejects.toThrow(
+             /kcmd init --context-set proj\.us\.cs/);
+       });
+
+  test.each([
+    ['context-set', 'context-set.proj.us.cs', '--context-set'],
+    ['semantic-model', 'semantic-model.proj.us.cs', '--semantic-model'],
+  ] as const)(
+      'missing custom type in a %s workspace advises kcmd init with full scope ID and succeeds when followed',
+      async (_kind, scope, expectedFlag) => {
+        fs.writeFileSync(path.join(dir, 'catalog.yaml'), `scope: ${scope}\n`);
+        if (expectedFlag === '--context-set') {
+          fs.mkdirSync(path.join(dir, 'bundle', 'terms'), {recursive: true});
+          fs.writeFileSync(
+              path.join(dir, 'bundle', 'terms', 'kpi.md'),
+              '---\ntype: generic\ntitle: KPI\n---\n# KPI\n');
+        }
+        const egDir = path.join(dir, 'catalog', 'EntryGroups', 'cs');
+        fs.mkdirSync(egDir, {recursive: true});
+        fs.writeFileSync(
+            path.join(egDir, 'commerce.yaml'),
+            `${MODEL_YAML}actions:\n  - name: notify\n    description: Send notice\n`);
+        spyOn(CatalogClient.prototype, 'listEntries')
+            .mockImplementation(async function*() {});
+        let actionReady = false;
+        spyOn(CatalogClient.prototype, 'getEntryType')
+            .mockImplementation(async (_p, _l, id) =>
+                id === 'semantic-action' && !actionReady ?
+                    err(404, 'Not found') :
+                    ok({} as any));
+        spyOn(CatalogClient.prototype, 'createEntryType')
+            .mockImplementation(async (_p, _l, id) => {
+              if (id === 'semantic-action') actionReady = true;
+              return ok({name: OP, done: true} as any);
+            });
+        const errors: string[] = [];
+        spyOn(console, 'error').mockImplementation((...args: any[]) => {
+          errors.push(args.join(' '));
+        });
+
+        expect(await push({validateOnly: true})).toBe(1);
+        const advice = `kcmd init ${expectedFlag} proj.us.cs`;
+        expect(errors.join('\n')).toContain(
+            `Custom type 'semantic-action' not found in project 'proj'; run '${advice}' first.`);
+
+        // Follow the advised init command and verify scope, bundle, and push.
+        const initCode = expectedFlag === '--context-set' ?
+            await init({contextSet: 'proj.us.cs'}) :
+            await init({semanticModel: 'proj.us.cs'});
+        expect(initCode).toBe(0);
+        expect(fs.readFileSync(path.join(dir, 'catalog.yaml'), 'utf8'))
+            .toContain(`scope: ${scope}`);
+        if (expectedFlag === '--context-set') {
+          expect(fs.existsSync(path.join(dir, 'bundle', 'terms', 'kpi.md')))
+              .toBe(true);
+        }
+        errors.length = 0;
+        expect(await push({validateOnly: true})).toBe(0);
+        expect(errors).toEqual([]);
+      });
 
   test('pull goes on to the OKF bundle leg when the semantic model leg only kept conflicts',
        async () => {

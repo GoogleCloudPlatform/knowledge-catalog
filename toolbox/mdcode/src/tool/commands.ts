@@ -14,7 +14,7 @@ import * as crm from '../libts/gcp/crm';
 import * as dataplex from '../libts/gcp/dataplex';
 import {SpannerClient} from '../libts/gcp/spanner';
 import {OkfLayout} from '../libts/layouts/okf';
-import {atOrBelow, checkProfileFileName, diskFiles, fileNameOf, filesAfter, formatOverviewSidecar, isNonModelYamlFile, LayoutFiles, legacyProfileDirError, legacyProfileDirsIn, legacyProfileFiles, orphanProfileError, orphanProfilePathsIn, OverviewSidecar, parseOverviewSidecar, profileFileNamesBeside, realLocation, sameOverview, SemanticModelLayout} from '../libts/layouts/semantic-model';
+import {atOrBelow, checkProfileFileName, diskFiles, fileNameOf, filesAfter, formatOverviewSidecar, isModelInputFileName, LayoutFiles, legacyProfileDirError, legacyProfileDirsIn, legacyProfileFiles, orphanProfileError, orphanProfilePathsIn, OverviewSidecar, parseOverviewSidecar, profileFileNamesBeside, realLocation, sameOverview, SemanticModelLayout} from '../libts/layouts/semantic-model';
 import {SplitLayout} from '../libts/layouts/split';
 import {readWorkspaceLayout} from '../libts/manifest';
 import {fileContentToConcept} from '../libts/okf/concept';
@@ -440,8 +440,9 @@ function legacyProfileFormErrors(snapshot: kcmd.CatalogSnapshot): string[] {
         `'profile:' on each entry under 'deployments:' in your model YAML.`);
   }
   for (const dir of layout.legacyProfileDirs()) {
-    errors.push(
-        legacyProfileDirError(path.basename(dir).slice(0, -'.profiles'.length)));
+    errors.push(legacyProfileDirError(
+        path.basename(dir).slice(0, -'.profiles'.length),
+        {dir: path.dirname(dir), files: layout.files}));
   }
   for (const orphan of layout.orphanProfilePaths()) {
     errors.push(orphanProfileError(orphan));
@@ -1493,6 +1494,12 @@ function semanticSyncState(snapshot: kcmd.CatalogSnapshot): SemanticSyncState {
       snapshot.basePath || '.', {project, location, entryGroup});
 }
 
+// The `kcmd init` flag that initializes a workspace of `source`'s scope type.
+function initFlagFor(source: {type: string}): kc.InitFlag {
+  return source.type === Sources.CONTEXT_SET ? '--context-set' :
+                                               '--semantic-model';
+}
+
 // The model the entry group of `source` holds, as pull reads it, or undefined
 // when it holds none.
 async function readCatalogModel(
@@ -1503,6 +1510,7 @@ async function readCatalogModel(
         project: source.project,
         location: source.location,
         entryGroup: source.entryGroup,
+        initFlag: initFlagFor(source),
       });
   const [model] = read.models;
   return model && {model, overviews: read.overviews};
@@ -2286,6 +2294,7 @@ function catalogDeployOptions(
     project: source.project,
     location: source.location,
     entryGroup: source.entryGroup,
+    initFlag: initFlagFor(source),
     validateOnly: options.validateOnly,
     forceRemove: options.forceRemove,
     // The semantic-* system types live in `dataplex-types/global` on prod.
@@ -2448,6 +2457,7 @@ async function pullSemanticModel(
     project: source.project,
     location: source.location,
     entryGroup: source.entryGroup,
+    initFlag: initFlagFor(source),
   });
 
   for (const w of result.warnings) {
@@ -3572,21 +3582,31 @@ async function planImport(
 }
 
 // Push's directory layout errors for a first-party import from `dir`, exempting
-// orphan profiles whose prefix matches a sibling model file (e.g. `.yml` or `.json`).
-function firstPartyLayoutErrors(dir: string, files: LayoutFiles): string[] {
+// orphan profiles whose prefix matches a sibling model file (for example `.yml`
+// or `.json`).
+function firstPartyLayoutErrors(
+    dir: string, files: LayoutFiles,
+    input?: {stem: string; fileName?: string; text?: () => string|undefined}):
+    string[] {
   const orphans = orphanProfilePathsIn(dir, files);
   const siblingModelStems = orphans.length && files.exists(dir) ?
       new Set(files.list(dir)
                   .filter(
-                      f => !f.startsWith('.') && MODEL_INPUT_EXTENSION.test(f) &&
-                          !isNonModelYamlFile(f, {ignoreCaseAndAltExt: true}) &&
+                      f => isModelInputFileName(f, true) &&
                           files.stat(path.join(dir, f), false)?.isFile())
                   .map(f => f.replace(MODEL_INPUT_EXTENSION, ''))) :
       new Set<string>();
   return [
-    ...legacyProfileDirsIn(dir, files).map(
-        d => legacyProfileDirError(
-            path.basename(d).slice(0, -'.profiles'.length))),
+    ...legacyProfileDirsIn(dir, files).map(d => {
+      const model = path.basename(d).slice(0, -'.profiles'.length);
+      return legacyProfileDirError(model, {
+        dir,
+        files,
+        modelText: input?.stem === model ? input.text?.() : undefined,
+        modelFile: input?.stem === model ? input.fileName : undefined,
+        allowAltExt: true,
+      });
+    }),
     ...orphans
         .filter(p => {
           const name = path.basename(p);
@@ -3627,12 +3647,32 @@ async function planOneImport(
   if (!io.source && !files.exists(file)) return fail(`file not found: ${file}`);
 
   const dir = path.dirname(file);
-  const stem = path.basename(file).replace(MODEL_INPUT_EXTENSION, '');
+  const baseName = path.basename(file);
+  const stem = baseName.replace(MODEL_INPUT_EXTENSION, '');
+  const readInputText = () => {
+    if (io.source?.text !== undefined) return io.source.text;
+    try {
+      return files.read(file).toString('utf8');
+    } catch {
+      // Unreadable input: fall back to disk lookup or default advice.
+      return undefined;
+    }
+  };
+  const isModelInput = isModelInputFileName(baseName, true);
   if (input === 'first-party') {
-    const layoutErrors = firstPartyLayoutErrors(dir, files);
+    const inputModel = isModelInput ?
+        {stem, fileName: baseName, text: readInputText} :
+        undefined;
+    const layoutErrors = firstPartyLayoutErrors(dir, files, inputModel);
     if (layoutErrors.length) return fail(...layoutErrors);
   } else if (legacyProfileFiles(dir, stem, files).length) {
-    warnings.push(legacyProfileDirError(stem));
+    warnings.push(legacyProfileDirError(stem, {
+      dir,
+      files,
+      modelText: isModelInput ? readInputText() : undefined,
+      modelFile: isModelInput ? baseName : undefined,
+      allowAltExt: true,
+    }));
   }
   const profileFiles = io.source?.profileFiles ??
       profileFileNamesBeside(dir, stem, files)
@@ -3807,7 +3847,8 @@ async function workspaceLayout(
   }
   const notSemantic = `this catalog is not a semantic-model scope, so there ` +
       `is no model layout to write into. Run \`kcmd init --semantic-model ` +
-      `...\` first, or pass --out <path> to write the file directly.`;
+      `<project>.<location>.<entryGroup>\` first, or pass --out <path> to ` +
+      `write the file directly.`;
   // Resolving an entry group, BigQuery or knowledge base scope calls a
   // service, so a catalog.yaml that names one and passes the manifest's
   // checks gets this error first. The manifest reads or reports any other
@@ -3818,23 +3859,55 @@ async function workspaceLayout(
 }
 
 // Refuses to write `model` into `layout`'s entry group beside another
-// model's file, since an entry group holds one model. `inputThere` says
-// whether the input file `input` is one of those files. The error leaves it
-// out, since kcmd import refuses it on its own.
+// model's file, since an entry group holds one model. Lists each other
+// model's file along with its profile files and overview sidecars so removing
+// what the error names leaves no orphaned files behind. `inputThere` says
+// whether the input file `input` is one of those model files. The error leaves
+// it out, since kcmd import refuses it on its own.
 function otherModelFiles(
     layout: SemanticModelLayout, model: string,
     input: string): {inputThere: boolean; error?: string} {
-  const files = layout.modelDocuments()
-                    .map(d => layout.modelPath(d.name))
-                    .filter(p => p !== layout.modelPath(model));
-  const others = files.filter(p => path.resolve(p) !== path.resolve(input));
-  const inputThere = others.length < files.length;
-  if (!others.length) return {inputThere};
+  const targetPath = layout.modelPath(model);
+  const allOtherDocs =
+      layout.modelDocuments().filter(d => layout.modelPath(d.name) !== targetPath);
+  const otherDocs = allOtherDocs.filter(
+      d => path.resolve(layout.modelPath(d.name)) !== path.resolve(input));
+  const inputThere = otherDocs.length < allOtherDocs.length;
+  if (!otherDocs.length) return {inputThere};
+  const sidecars = layout.overviewSidecarPaths();
+  const seen = new Set<string>();
+  const files: string[] = [];
+  const add = (p: string) => {
+    const resolved = path.resolve(p);
+    if (seen.has(resolved)) return;
+    seen.add(resolved);
+    files.push(p);
+  };
+  for (const doc of otherDocs) {
+    add(layout.modelPath(doc.name));
+    for (const p of layout.profileFilePaths(doc.name)) add(p);
+    const declared = layout.declaredModelName(doc.name);
+    const validDeclared = declared && !/[/\\]/.test(declared) &&
+        declared !== doc.name && declared !== model;
+    const prefixes = [doc.name, ...(validDeclared ? [declared] : [])];
+    for (const s of sidecars) {
+      if (s.entryId === model || s.entryId.startsWith(`${model}/`)) continue;
+      if (prefixes.some(p => s.entryId === p || s.entryId.startsWith(`${p}/`))) {
+        add(s.path);
+      }
+    }
+  }
+  const pluralModels = otherDocs.length > 1;
+  const pluralFiles = files.length > 1;
   return {
     inputThere,
-    error: `the entry group already holds another model's file (${
-               others.join(', ')}), and an entry group holds one model; ` +
-        `remove it if this model replaces it, pass --out <path> to write ` +
+    error: `the entry group already holds ${
+               pluralModels ? "other models' files" :
+               pluralFiles ? "another model's files" :
+                             "another model's file"} (${
+               files.join(', ')}), and an entry group holds one model; ` +
+        `remove ${pluralFiles ? 'them' : 'it'} if this model replaces ${
+            pluralModels ? 'them' : 'it'}, pass --out <path> to write ` +
         `elsewhere, or import into another entry group's scope.`,
   };
 }

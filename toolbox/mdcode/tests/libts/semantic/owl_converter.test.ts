@@ -24,7 +24,7 @@ import {convertOwlToOsi} from '../../../src/libts/semantic/converters/owl/conver
 import {isTimeDimension} from '../../../src/libts/semantic/ir';
 import {loadModels, loadSemanticModels} from '../../../src/libts/semantic/loader';
 import {localChecks} from '../../../src/libts/semantic/validate';
-import {owl} from '../../../src/tool/commands';
+import {owl, profiles} from '../../../src/tool/commands';
 
 const FIXTURES = path.join(__dirname, 'fixtures', 'owl');
 
@@ -1256,6 +1256,24 @@ describe('the owl import handler writes into the workspace without --out', () =>
       expect(fs.readdirSync(path.dirname(written))).toEqual(['sales.yaml']);
       expect(await owl('import', 'shop.owl.ttl', {out: 'shop.yaml'})).toBe(0);
       expect(fs.existsSync('shop.yaml')).toBe(true);
+
+      // When the existing model has sibling profiles and overview sidecars,
+      // owl import names all of them so following the advice leaves profiles clean.
+      const profile = path.join('catalog', 'EntryGroups', 'sales', 'sales.profile.prod.yaml');
+      const overview = path.join('catalog', 'EntryGroups', 'sales', 'sales.overview.md');
+      fs.writeFileSync(profile, 'name: prod\n');
+      fs.writeFileSync(overview, 'Sales overview.\n');
+      errors.length = 0;
+      expect(await owl('import', 'shop.owl.ttl', {})).toBe(1);
+      expect(errors).toEqual([expect.stringContaining(
+          `Error: the entry group already holds another model's files (${written}, ${profile}, ${overview}), and an entry group holds one model; remove them if this model replaces it`)]);
+
+      for (const f of [written, profile, overview]) fs.rmSync(f);
+      errors.length = 0;
+      expect(await owl('import', 'shop.owl.ttl', {})).toBe(0);
+      expect(errors).toEqual([]);
+      expect(await profiles({})).toBe(0);
+      expect(errors).toEqual([]);
     } finally {
       process.chdir(cwd);
       mock.restore();
