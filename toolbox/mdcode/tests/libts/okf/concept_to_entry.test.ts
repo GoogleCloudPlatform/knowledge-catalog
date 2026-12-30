@@ -468,4 +468,272 @@ describe('conceptToEntry', () => {
       ),
     ).toThrow(ConceptError);
   });
+
+  test('preserves parameters[].dataType on query-template and still strips unsupported keys', () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    const qtType =
+      'projects/dataplex-types/locations/global/entryTypes/query-template';
+    const qtAspect = 'dataplex-types.global.query-template';
+    const e = conceptToEntry(
+      concept(
+        {
+          type: 'Query Template',
+          title: 'Orders by country',
+          description: 'Orders filtered by customer country',
+          extra: {
+            aspects: {
+              [qtAspect]: {
+                query: 'SELECT * FROM orders WHERE country = $1',
+                nlQuery: 'Show orders in Germany',
+                intent: 'List orders in $1',
+                sourceType: 'CLOUD_SQL',
+                sourceDialect: 'POSTGRESQL',
+                parameters: [
+                  {
+                    name: 'country',
+                    type: 'STRING',
+                    dataType: 'VARCHAR',
+                    description: 'Customer billing country',
+                    sampleValues: ['Germany'],
+                    targets: ['orders.country'],
+                    extraBogusKey: true,
+                  },
+                ],
+              },
+            },
+          },
+        },
+        '',
+        'queries/templates/orders-by-country',
+      ),
+      GROUP,
+    );
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+
+    expect(e.entryType).toBe(qtType);
+    expect(e.aspects?.[qtAspect]?.data?.['parameters']).toEqual([
+      {
+        name: 'country',
+        type: 'STRING',
+        dataType: 'VARCHAR',
+        description: 'Customer billing country',
+        sampleValues: ['Germany'],
+        targets: ['orders.country'],
+      },
+    ]);
+    // Round-trip through entryToConcept -> conceptToEntry keeps dataType intact.
+    const pulled = entryToConcept(e, 'queries/templates/orders-by-country');
+    const repushed = conceptToEntry(pulled, GROUP);
+    expect(repushed).toEqual(e);
+  });
+
+  test('infers query-facet and value-search entryTypes from frontmatter type and aspect without extra.type', () => {
+    const qfType =
+      'projects/dataplex-types/locations/global/entryTypes/query-facet';
+    const qfAspect = 'dataplex-types.global.query-facet';
+    const vsType =
+      'projects/dataplex-types/locations/global/entryTypes/value-search';
+    const vsAspect = 'dataplex-types.global.value-search';
+
+    const facetEntry = conceptToEntry(
+      concept(
+        {
+          type: 'Query Facet',
+          description: 'Filters orders by status',
+          extra: {
+            aspects: {
+              [qfAspect]: {
+                querySnippet: 'orders.status = $1',
+                intent: 'Orders whose status is $1',
+                exampleIntent: 'Orders whose status is shipped',
+                sourceType: 'CLOUD_SQL',
+                sourceDialect: 'POSTGRESQL',
+                userManaged: true,
+                parameters: [
+                  {
+                    name: 'status',
+                    type: 'STRING',
+                    dataType: 'VARCHAR',
+                    sampleValues: ['shipped'],
+                    targets: ['orders.status'],
+                  },
+                ],
+              },
+            },
+          },
+        },
+        '# Orders with status\n',
+        'queries/facets/orders-with-status',
+      ),
+      GROUP,
+    );
+    expect(facetEntry.entryType).toBe(qfType);
+    expect(facetEntry.parentEntry).toBeUndefined();
+    expect(facetEntry.entrySource?.displayName).toBe('Orders with status');
+    expect(facetEntry.aspects?.[DOC_FACET]).toBeUndefined();
+    expect(facetEntry.aspects?.[qfAspect]?.data?.['type']).toBeUndefined();
+    expect(facetEntry.aspects?.[qfAspect]?.data?.['parameters']).toEqual([
+      {
+        name: 'status',
+        type: 'STRING',
+        dataType: 'VARCHAR',
+        sampleValues: ['shipped'],
+        targets: ['orders.status'],
+      },
+    ]);
+    expect(
+      conceptToEntry(
+        entryToConcept(facetEntry, 'queries/facets/orders-with-status'),
+        GROUP,
+      ),
+    ).toEqual(facetEntry);
+
+    // Also supports short `type: Facet` without injecting a spurious `type` field on the aspect.
+    const shortFacet = conceptToEntry(
+      concept(
+        {
+          type: 'Facet',
+          title: 'Active orders',
+          extra: {
+            aspects: {
+              [qfAspect]: {
+                querySnippet: 'orders.active = TRUE',
+                intent: 'Active orders',
+                sourceType: 'CLOUD_SQL',
+              },
+            },
+          },
+        },
+        '',
+        'queries/facets/active-orders',
+      ),
+      GROUP,
+    );
+    expect(shortFacet.entryType).toBe(qfType);
+    expect(shortFacet.aspects?.[qfAspect]?.data?.['type']).toBeUndefined();
+
+    const vsEntry = conceptToEntry(
+      concept(
+        {
+          type: 'Value Search',
+          description: 'Looks up customer country names',
+          extra: {
+            aspects: {
+              [vsAspect]: {
+                query: 'SELECT DISTINCT country FROM customers WHERE country = $value',
+                targets: ['customers.country'],
+                conceptType: 'Country',
+                synonyms: ['nation'],
+                sourceType: 'CLOUD_SQL',
+                sourceDialect: 'POSTGRESQL',
+                userManaged: true,
+              },
+            },
+          },
+        },
+        '# Customer country\n',
+        'queries/value-searches/customer-country',
+      ),
+      GROUP,
+    );
+    expect(vsEntry.entryType).toBe(vsType);
+    expect(vsEntry.parentEntry).toBeUndefined();
+    expect(vsEntry.entrySource?.displayName).toBe('Customer country');
+    expect(vsEntry.aspects?.[DOC_FACET]).toBeUndefined();
+    expect(vsEntry.aspects?.[vsAspect]?.data?.['type']).toBeUndefined();
+    expect(
+      conceptToEntry(
+        entryToConcept(vsEntry, 'queries/value-searches/customer-country'),
+        GROUP,
+      ),
+    ).toEqual(vsEntry);
+  });
+
+  test('rejects whitespace-only required fields on query-template, query-facet, and value-search', () => {
+    const qtType =
+      'projects/dataplex-types/locations/global/entryTypes/query-template';
+    const qtAspect = 'dataplex-types.global.query-template';
+    const qfType =
+      'projects/dataplex-types/locations/global/entryTypes/query-facet';
+    const qfAspect = 'dataplex-types.global.query-facet';
+    const vsType =
+      'projects/dataplex-types/locations/global/entryTypes/value-search';
+    const vsAspect = 'dataplex-types.global.value-search';
+
+    expect(() =>
+      conceptToEntry(
+        concept(
+          {
+            type: 'Query Template',
+            extra: {
+              type: qtType,
+              aspects: {
+                [qtAspect]: {
+                  query: '   ',
+                  nlQuery: 'How many?',
+                  intent: 'Count',
+                  sourceType: 'BIGQUERY',
+                },
+              },
+            },
+          },
+          '',
+          'queries/templates/blank',
+        ),
+        GROUP,
+      ),
+    ).toThrow(ConceptError);
+
+    expect(() =>
+      conceptToEntry(
+        concept(
+          {
+            extra: {
+              type: qfType,
+              aspects: {
+                [qfAspect]: {
+                  querySnippet: '   \t ',
+                  intent: 'Filter',
+                  sourceType: 'CLOUD_SQL',
+                },
+              },
+            },
+          },
+          '',
+          'queries/facets/blank',
+        ),
+        GROUP,
+      ),
+    ).toThrow(ConceptError);
+
+    expect(() =>
+      conceptToEntry(
+        concept(
+          {
+            extra: {
+              type: vsType,
+              aspects: {
+                [vsAspect]: {
+                  query: 'SELECT $value',
+                  targets: ['   '],
+                  sourceType: 'CLOUD_SQL',
+                },
+              },
+            },
+          },
+          '',
+          'queries/value-searches/blank-target',
+        ),
+        GROUP,
+      ),
+    ).toThrow(ConceptError);
+
+    expect(() =>
+      conceptToEntry(
+        concept({type: '   '}, 'body', 'blank-type'),
+        GROUP,
+      ),
+    ).toThrow(ConceptError);
+  });
 });

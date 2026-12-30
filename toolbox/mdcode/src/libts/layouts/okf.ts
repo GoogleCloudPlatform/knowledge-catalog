@@ -32,7 +32,7 @@ function mapping(value: unknown): Record<string, unknown> {
 }
 
 function text(value: unknown): string | undefined {
-  return typeof value === 'string' && value !== '' ? value : undefined;
+  return typeof value === 'string' && value.trim() !== '' ? value : undefined;
 }
 
 function conceptFiles(dir: string, realRoot?: string): string[] {

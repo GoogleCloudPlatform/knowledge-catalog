@@ -7,8 +7,12 @@ import {
   DEFAULT_DOCUMENT_ENTRY_TYPE,
   DOCUMENT_ASPECT_KEY,
   OVERVIEW_ASPECT_KEY,
+  QUERY_FACET_ASPECT_KEY,
+  QUERY_FACET_ENTRY_TYPE,
   QUERY_TEMPLATE_ASPECT_KEY,
   QUERY_TEMPLATE_ENTRY_TYPE,
+  VALUE_SEARCH_ASPECT_KEY,
+  VALUE_SEARCH_ENTRY_TYPE,
   typeFacetKey,
 } from './catalog_residue';
 import {Concept, EXTRA_KEY, RESIDUE_KEY} from './concept';
@@ -23,7 +27,76 @@ function mapping(value: unknown): Record<string, unknown> {
 }
 
 function text(value: unknown): string | undefined {
-  return typeof value === 'string' && value !== '' ? value : undefined;
+  return typeof value === 'string' && value.trim() !== '' ? value : undefined;
+}
+
+/** Valid parameter keys on `query-template` and `query-facet` aspects. */
+const ALLOWED_QUERY_PARAM_KEYS = new Set([
+  'name',
+  'type',
+  'dataType',
+  'description',
+  'sampleValues',
+  'targets',
+]);
+
+/** Derives `<project>.<location>.<shortType>` from an entry type resource name. */
+function aspectKeyForEntryType(entryType: string): string | undefined {
+  const m = entryType.match(
+    /^projects\/([^/]+)\/locations\/([^/]+)\/entryTypes\/([^/]+)$/,
+  );
+  return m ? `${m[1]}.${m[2]}.${m[3]}` : undefined;
+}
+
+function findQueryContextAspectKey(
+  aspectsMap: Record<string, unknown>,
+  shortName: 'query-template' | 'query-facet' | 'value-search',
+  entryType?: string,
+): string | undefined {
+  const derived = entryType ? aspectKeyForEntryType(entryType) : undefined;
+  if (derived && derived in aspectsMap) return derived;
+  const prodKey = `dataplex-types.global.${shortName}`;
+  if (prodKey in aspectsMap) return prodKey;
+  return Object.keys(aspectsMap).find((k) =>
+    k.endsWith(`.global.${shortName}`),
+  );
+}
+
+/** Converts `<project>.<location>.<shortName>` to `projects/<project>/locations/<location>/entryTypes/<shortName>`. */
+function entryTypeFromAspectKey(aspectKey: string): string | undefined {
+  const m = aspectKey.match(/^([^.]+)\.([^.]+)\.([^.]+)$/);
+  return m ? `projects/${m[1]}/locations/${m[2]}/entryTypes/${m[3]}` : undefined;
+}
+
+function sanitizeQueryParameters(
+  rawParams: unknown[],
+  conceptId: string,
+  aspectKey: string,
+): Record<string, unknown>[] {
+  return rawParams.map((rawParam, idx) => {
+    const param = mapping(rawParam);
+    const cleaned: Record<string, unknown> = {};
+    const stripped: string[] = [];
+    for (const [k, v] of Object.entries(param)) {
+      if (ALLOWED_QUERY_PARAM_KEYS.has(k)) {
+        cleaned[k] = v;
+      } else {
+        stripped.push(k);
+      }
+    }
+    if (stripped.length) {
+      console.warn(
+        `[kcmd] ${conceptId}: stripping unsupported parameter key(s) ${stripped.join(', ')} on parameters[${idx}]`,
+      );
+    }
+    const paramType = text(cleaned['type']);
+    if (paramType && !VALID_QUERY_TEMPLATE_PARAM_TYPES.has(paramType)) {
+      throw new ConceptError(
+        `${conceptId}: ${aspectKey}.parameters[${idx}].type '${paramType}' is invalid; must be one of ${[...VALID_QUERY_TEMPLATE_PARAM_TYPES].join(', ')}`,
+      );
+    }
+    return cleaned;
+  });
 }
 
 function headingTitle(body: string): string | undefined {
@@ -120,19 +193,55 @@ export function conceptToEntry(
   const residueEntryType = text(residue['entryType']);
   const extraEntryType = text(extra['type']);
   const rawExplicitType = residueEntryType ?? extraEntryType;
-  const hasQueryTemplateAspect =
-    QUERY_TEMPLATE_ASPECT_KEY in mapping(extra['aspects']) ||
-    QUERY_TEMPLATE_ASPECT_KEY in mapping(residue['aspects']);
-  const inferredQueryTemplateType =
-    !rawExplicitType &&
-    hasQueryTemplateAspect &&
-    normalizeOkfDocType(text(frontmatter['type']) ?? '') === 'query-template'
-      ? QUERY_TEMPLATE_ENTRY_TYPE
-      : undefined;
-  const normalizedExplicitType = rawExplicitType ?? inferredQueryTemplateType;
+  const extraAspects = mapping(extra['aspects']);
+  const residueAspects = mapping(residue['aspects']);
+  const normalizedFrontmatterType = normalizeOkfDocType(
+    text(frontmatter['type']) ?? '',
+  );
+  const queryTemplateAspectKey =
+    findQueryContextAspectKey(residueAspects, 'query-template') ??
+    findQueryContextAspectKey(extraAspects, 'query-template');
+  const queryFacetAspectKey =
+    findQueryContextAspectKey(residueAspects, 'query-facet') ??
+    findQueryContextAspectKey(extraAspects, 'query-facet');
+  const valueSearchAspectKey =
+    findQueryContextAspectKey(residueAspects, 'value-search') ??
+    findQueryContextAspectKey(extraAspects, 'value-search');
+  let inferredQueryContextType: string | undefined;
+  if (!rawExplicitType) {
+    if (
+      queryTemplateAspectKey &&
+      normalizedFrontmatterType === 'query-template'
+    ) {
+      inferredQueryContextType =
+        entryTypeFromAspectKey(queryTemplateAspectKey) ??
+        QUERY_TEMPLATE_ENTRY_TYPE;
+    } else if (
+      queryFacetAspectKey &&
+      (normalizedFrontmatterType === 'query-facet' ||
+        normalizedFrontmatterType === 'facet')
+    ) {
+      inferredQueryContextType =
+        entryTypeFromAspectKey(queryFacetAspectKey) ?? QUERY_FACET_ENTRY_TYPE;
+    } else if (
+      valueSearchAspectKey &&
+      normalizedFrontmatterType === 'value-search'
+    ) {
+      inferredQueryContextType =
+        entryTypeFromAspectKey(valueSearchAspectKey) ?? VALUE_SEARCH_ENTRY_TYPE;
+    }
+  }
+  const normalizedExplicitType = rawExplicitType ?? inferredQueryContextType;
   const isQueryTemplate = Boolean(
     normalizedExplicitType?.endsWith('/entryTypes/query-template'),
   );
+  const isQueryFacet = Boolean(
+    normalizedExplicitType?.endsWith('/entryTypes/query-facet'),
+  );
+  const isValueSearch = Boolean(
+    normalizedExplicitType?.endsWith('/entryTypes/value-search'),
+  );
+  const isQueryContext = isQueryTemplate || isQueryFacet || isValueSearch;
   const defaultedEntryType = !normalizedExplicitType;
 
   const isRootIndex = concept.id === 'index';
@@ -202,7 +311,7 @@ export function conceptToEntry(
   }
   const displayName =
     text(frontmatter['title']) ??
-    (defaultedEntryType || isQueryTemplate
+    (defaultedEntryType || isQueryContext
       ? headingTitle(concept.body)
       : undefined);
   const description = text(frontmatter['description']);
@@ -232,52 +341,87 @@ export function conceptToEntry(
   const facetKey = typeFacetKey(entryType);
   const shortEntryType = entryType.split('/').pop();
   if (isQueryTemplate) {
-    const qtAspect = aspects[QUERY_TEMPLATE_ASPECT_KEY];
+    const qtKey =
+      findQueryContextAspectKey(aspects, 'query-template', entryType) ??
+      aspectKeyForEntryType(entryType) ??
+      QUERY_TEMPLATE_ASPECT_KEY;
+    const qtAspect = aspects[qtKey];
     if (!qtAspect) {
       throw new ConceptError(
-        `${concept.id}: query-template entry requires aspect '${QUERY_TEMPLATE_ASPECT_KEY}'`,
+        `${concept.id}: query-template entry requires aspect '${qtKey}'`,
       );
     }
     const qtData = qtAspect.data;
     for (const reqField of ['query', 'nlQuery', 'intent', 'sourceType'] as const) {
       if (!text(qtData[reqField])) {
         throw new ConceptError(
-          `${concept.id}: ${QUERY_TEMPLATE_ASPECT_KEY}.${reqField} is required`,
+          `${concept.id}: ${qtKey}.${reqField} is required`,
         );
       }
     }
     if (Array.isArray(qtData['parameters'])) {
-      const allowedParamKeys = new Set([
-        'name',
-        'type',
-        'description',
-        'sampleValues',
-        'targets',
-      ]);
-      qtData['parameters'] = qtData['parameters'].map((rawParam, idx) => {
-        const param = mapping(rawParam);
-        const cleaned: Record<string, unknown> = {};
-        const stripped: string[] = [];
-        for (const [k, v] of Object.entries(param)) {
-          if (allowedParamKeys.has(k)) {
-            cleaned[k] = v;
-          } else {
-            stripped.push(k);
-          }
-        }
-        if (stripped.length) {
-          console.warn(
-            `[kcmd] ${concept.id}: stripping unsupported parameter key(s) ${stripped.join(', ')} on parameters[${idx}]`,
-          );
-        }
-        const paramType = text(cleaned['type']);
-        if (paramType && !VALID_QUERY_TEMPLATE_PARAM_TYPES.has(paramType)) {
-          throw new ConceptError(
-            `${concept.id}: ${QUERY_TEMPLATE_ASPECT_KEY}.parameters[${idx}].type '${paramType}' is invalid; must be one of ${[...VALID_QUERY_TEMPLATE_PARAM_TYPES].join(', ')}`,
-          );
-        }
-        return cleaned;
-      });
+      qtData['parameters'] = sanitizeQueryParameters(
+        qtData['parameters'],
+        concept.id,
+        qtKey,
+      );
+    }
+    delete aspects[DOCUMENT_ASPECT_KEY];
+  } else if (isQueryFacet) {
+    const qfKey =
+      findQueryContextAspectKey(aspects, 'query-facet', entryType) ??
+      aspectKeyForEntryType(entryType) ??
+      QUERY_FACET_ASPECT_KEY;
+    const qfAspect = aspects[qfKey];
+    if (!qfAspect) {
+      throw new ConceptError(
+        `${concept.id}: query-facet entry requires aspect '${qfKey}'`,
+      );
+    }
+    const qfData = qfAspect.data;
+    for (const reqField of ['querySnippet', 'intent', 'sourceType'] as const) {
+      if (!text(qfData[reqField])) {
+        throw new ConceptError(
+          `${concept.id}: ${qfKey}.${reqField} is required`,
+        );
+      }
+    }
+    if (Array.isArray(qfData['parameters'])) {
+      qfData['parameters'] = sanitizeQueryParameters(
+        qfData['parameters'],
+        concept.id,
+        qfKey,
+      );
+    }
+    delete aspects[DOCUMENT_ASPECT_KEY];
+  } else if (isValueSearch) {
+    const vsKey =
+      findQueryContextAspectKey(aspects, 'value-search', entryType) ??
+      aspectKeyForEntryType(entryType) ??
+      VALUE_SEARCH_ASPECT_KEY;
+    const vsAspect = aspects[vsKey];
+    if (!vsAspect) {
+      throw new ConceptError(
+        `${concept.id}: value-search entry requires aspect '${vsKey}'`,
+      );
+    }
+    const vsData = vsAspect.data;
+    for (const reqField of ['query', 'sourceType'] as const) {
+      if (!text(vsData[reqField])) {
+        throw new ConceptError(
+          `${concept.id}: ${vsKey}.${reqField} is required`,
+        );
+      }
+    }
+    const targets = vsData['targets'];
+    if (
+      !Array.isArray(targets) ||
+      targets.length === 0 ||
+      !targets.every((t) => text(t) !== undefined)
+    ) {
+      throw new ConceptError(
+        `${concept.id}: ${vsKey}.targets must be a non-empty array of strings`,
+      );
     }
     delete aspects[DOCUMENT_ASPECT_KEY];
   } else if (defaultedEntryType) {

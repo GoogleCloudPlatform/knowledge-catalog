@@ -7,6 +7,7 @@ import * as gcp from './gcp';
 import { CatalogLayout } from './layout';
 import { BUNDLE_DIR, OkfLayout } from './layouts/okf';
 import { SplitLayout } from './layouts/split';
+import { isQueryContextEntryType } from './okf/catalog_residue';
 import { conceptToFileContent } from './okf/concept';
 import {
   entryLinkId,
@@ -210,7 +211,7 @@ function resolveMissingParents(
     }
     if (
       !resolved &&
-      !entry.entryType.endsWith('/entryTypes/query-template') &&
+      !isQueryContextEntryType(entry.entryType) &&
       entry.name !== `${prefix}agents` &&
       known(`${prefix}agents`)
     ) {
