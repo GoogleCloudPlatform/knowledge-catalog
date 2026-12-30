@@ -1000,6 +1000,57 @@ actions:
     expect(validatePushRequirements([{document: 'shop', model: loadModels(nonIntYaml).models[0]}]))
         .toEqual([expect.stringContaining("'zero_int' is an Integer")]);
 
+    // Scientific-notation and JS-exponent-formatted defaults expand to exact
+    // decimal text for Integer and Decimal, while Float stays a JS number.
+    const sciYaml = `version: "0.3.0.dev0/google"
+name: shop
+entities:
+  - name: orders
+    source: ${BQ('orders')}
+    primary_key: [id]
+    fields:
+      - name: id
+        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: id}]}
+      - name: rate
+        datatype: Decimal
+        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: rate}]}
+      - name: ratio
+        datatype: Float
+        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: ratio}]}
+actions:
+  - name: refund
+    parameters:
+      - {name: sci_int, type: Integer, description: Sci int, default: 9007199254740993e0}
+      - {name: sci_dec, type: Decimal, description: Sci dec, default: 123456789.123456789e0}
+      - {name: sci_small_dec, type: Decimal, description: Small sci dec, default: 1e-9}
+      - {name: tiny_dec, type: Decimal, description: Small fixed decimal, default: +0.000000001}
+      - {name: huge_dec, type: Decimal, description: Large fixed decimal, default: 1000000000000000000000}
+      - {name: sci_float, type: Float, description: Sci float, default: 1e-9}
+      - {name: proj_dec, concept: orders, field: rate, description: Projected dec, default: 0.000000001}
+      - {name: proj_float, concept: orders, field: ratio, description: Projected float, default: 1e-9}
+`;
+    const sciModel = loadModels(sciYaml).models[0];
+    expect(sciModel.actions![0].parameters.map(p => p.default)).toEqual([
+      '9007199254740993',
+      '123456789.123456789',
+      '0.000000001',
+      '0.000000001',
+      '1000000000000000000000',
+      1e-9,
+      '0.000000001',
+      1e-9,
+    ]);
+    expect(validatePushRequirements([{document: 'shop', model: sciModel}])).toEqual([]);
+    const nonIntSci = sciYaml.replace('default: 9007199254740993e0', 'default: 90071992547409935e-1');
+    expect(validatePushRequirements([{document: 'shop', model: loadModels(nonIntSci).models[0]}]))
+        .toEqual([expect.stringContaining("'sci_int' is an Integer, but '9007199254740993.5' is not")]);
+    const underflowSci = sciYaml.replace('default: 123456789.123456789e0', 'default: 1e-400');
+    expect(validatePushRequirements([{document: 'shop', model: loadModels(underflowSci).models[0]}]))
+        .toEqual([expect.stringContaining("'sci_dec' is a Decimal, but '1e-400' is not")]);
+    const expBoundSci = sciYaml.replace('default: 123456789.123456789e0', 'default: 1e-201');
+    expect(validatePushRequirements([{document: 'shop', model: loadModels(expBoundSci).models[0]}]))
+        .toEqual([expect.stringContaining("'sci_dec' is a Decimal, but '1e-201' is not")]);
+
     // Extension data precision refusal stays intact.
     const badExt = json.replace(
         '"actions":',

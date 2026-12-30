@@ -3777,20 +3777,66 @@ function warnMixedAffectsPrecision(
 // unbound field has in full. So a derived parameter never makes its action
 // unavailable, and a logical-only model with no bindings at all publishes
 // exactly as it would with them.
-// Preserves the raw decimal or integer source text for a numeric parameter
-// default when IEEE 754 number parsing loses precision, such as 64-bit Integer
-// or high-precision Decimal defaults.
+const NUMERIC_DEFAULT_SOURCE =
+    /^([-+]?)(\d+(?:\.\d*)?|\.\d+)(?:[eE]([-+]?\d+))?$/;
+
+// Expands a decimal or bounded scientific-notation scalar source to plain
+// decimal text so `bindScalar` sees the exact digits for Integer and Decimal
+// defaults. Out-of-bound exponents return `source` verbatim so `bindScalar`
+// rejects them instead of rounding.
+function expandExactNumericSource(source: string, type?: string): string {
+  const m = NUMERIC_DEFAULT_SOURCE.exec(source);
+  if (!m) return source;
+  const [, rawSign, mantissa, rawExp] = m;
+  if (rawExp === undefined) {
+    let text = source.replace(/^\+/, '').replace(/^(-?)\./, '$10.').replace(/\.$/, '');
+    if (type === 'Integer' || type === undefined) {
+      text = text.replace(/\.0+$/, '');
+    }
+    return text;
+  }
+  const exp = Number(rawExp);
+  const [whole, frac = ''] = mantissa.split('.');
+  const digits = `${whole}${frac}`;
+  const trimmed = digits.replace(/^0+/, '');
+  if (!trimmed) return '0';
+  if (!Number.isSafeInteger(exp) || Math.abs(exp) > 200 ||
+      trimmed.length + Math.abs(exp) > 250) {
+    return source;
+  }
+  const lead = digits.length - trimmed.length;
+  const point = whole.length - lead + exp;
+  let intPart: string;
+  let fracPart: string;
+  if (point <= 0) {
+    intPart = '0';
+    fracPart = '0'.repeat(-point) + trimmed;
+  } else if (point >= trimmed.length) {
+    intPart = trimmed + '0'.repeat(point - trimmed.length);
+    fracPart = '';
+  } else {
+    intPart = trimmed.slice(0, point);
+    fracPart = trimmed.slice(point);
+  }
+  fracPart = fracPart.replace(/0+$/, '');
+  const sign = rawSign === '-' ? '-' : '';
+  return fracPart ? `${sign}${intPart}.${fracPart}` : `${sign}${intPart}`;
+}
+
+// Preserves exact decimal source text for numeric action defaults whenever
+// IEEE 754 number parsing loses precision or JS stringification emits
+// scientific notation (such as 64-bit Integers, high-precision Decimals,
+// scientific-notation defaults, `0.000000001`, or `1000000000000000000000`).
+// Float and non-numeric parameters keep their parsed YAML values.
 function exactNumericDefault(
     value: unknown, node: unknown, type?: string): unknown {
-  if (typeof value === 'number' && yaml.isScalar(node) &&
-      typeof node.source === 'string' &&
-      /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(node.source) &&
-      numberSourceLosesPrecision(node.source, value)) {
-    let text = node.source
-        .replace(/^([-+]?)\./, '$10.')
-        .replace(/\.$/, '');
-    if (type === 'Integer') text = text.replace(/\.0+$/, '');
-    return text;
+  if (typeof value === 'number' &&
+      (type === 'Integer' || type === 'Decimal' || type === undefined) &&
+      yaml.isScalar(node) && typeof node.source === 'string' &&
+      NUMERIC_DEFAULT_SOURCE.test(node.source) &&
+      (numberSourceLosesPrecision(node.source, value) ||
+       /[eE]/.test(String(value)))) {
+    return expandExactNumericSource(node.source, type);
   }
   return value;
 }

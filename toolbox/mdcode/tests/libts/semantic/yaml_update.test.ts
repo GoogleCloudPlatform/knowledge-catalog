@@ -741,7 +741,7 @@ test.each<[string, string, Record<string, unknown>]>([
   ['new nested block mapping via items', 'ai_context:\n  "line1\\nline2": note\n',
    {ai_context: {custom: {'line1\nline2': 'note', 'r\r\nn': 'crlf'}}}],
   ['flow mapping add', 'ai_context: {a: 1}\n',
-   {ai_context: {a: 1, 'line1\nline2': 'note'}}],
+   {ai_context: {a: 1, 'line1\nline2': 'note', sub: {'a: b': 1, 'c # d': 2, 'foo#': 3}}}],
 ])('mapping keys with newlines or colons stay single-line (%s, b/601549340)',
    (_, input, next) => {
      const {document, text} = parseForUpdate(input);

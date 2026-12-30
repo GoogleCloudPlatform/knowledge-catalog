@@ -528,18 +528,42 @@ interface Decimal {
   readonly scale: number;
 }
 const MAX_DEC_SCALE = 100;
-type Constant = Decimal|number|boolean|null;
+type EvalValue =
+  | {readonly kind: 'exact'; readonly value: Decimal|null}
+  | {readonly kind: 'approx'; readonly value: number|null}
+  | {readonly kind: 'bool'; readonly value: boolean|null}
+  | {readonly kind: 'null'; readonly value: null};
 type Call = Extract<OssieNode, {kind: 'functionCall'}>;
 type Cast = Extract<OssieNode, {kind: 'cast'}>;
 
+const EXACT_NULL: EvalValue = {kind: 'exact', value: null};
+const APPROX_NULL: EvalValue = {kind: 'approx', value: null};
+const BOOL_NULL: EvalValue = {kind: 'bool', value: null};
+const UNTYPED_NULL: EvalValue = {kind: 'null', value: null};
+
 const isDecimal = (v: unknown): v is Decimal => typeof v === 'object' && v !== null;
-const isNumeric = (v: Constant|undefined): v is Decimal|number => typeof v === 'number' || isDecimal(v);
+const isNumVal = (v: EvalValue): v is Extract<EvalValue, {kind: 'exact'|'approx'}> =>
+    v.kind === 'exact' || v.kind === 'approx';
 const toNum = (v: Decimal|number): number => typeof v === 'number' ? v : Number(decimalSql(v));
+
+const exactVal = (value: Decimal|undefined): EvalValue|undefined =>
+    value === undefined ? undefined : {kind: 'exact', value};
+const approxVal = (value: number): EvalValue|undefined =>
+    Number.isFinite(value) ? {kind: 'approx', value} : undefined;
+const boolVal = (value: boolean): EvalValue => ({kind: 'bool', value});
 
 function dec(unscaled: bigint, scale: number): Decimal {
   if (unscaled === 0n) return {unscaled: 0n, scale: 0};
   while (scale > 0 && unscaled % 10n === 0n) { unscaled /= 10n; scale--; }
   return {unscaled, scale};
+}
+
+function cappedDec(unscaled: bigint, scale: number): Decimal|undefined {
+  const d = dec(unscaled, scale);
+  return d.scale <= MAX_DEC_SCALE &&
+      (d.unscaled < 0n ? -d.unscaled : d.unscaled).toString().length <= 200 ?
+      d :
+      undefined;
 }
 
 function decimalSql(d: Decimal): string {
@@ -551,14 +575,21 @@ function decimalSql(d: Decimal): string {
   return `${neg ? '-' : ''}${s.slice(0, s.length - d.scale)}.${s.slice(s.length - d.scale)}`;
 }
 
+function decIntDigits(d: Decimal): number {
+  if (d.unscaled === 0n) return 0;
+  const absLen = (d.unscaled < 0n ? -d.unscaled : d.unscaled).toString().length;
+  return Math.max(0, absLen - d.scale);
+}
+
 function parseDecimal(text: string): Decimal|number {
   const m = /^([-+]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(text);
   if (!m || !(m[2] || m[3])) return Number(text);
-  const frac = m[3] ?? '';
-  const digits = `${m[2]}${frac}`.replace(/^0+/, '');
-  if (!digits) return {unscaled: 0n, scale: 0};
-  const exp = Number(m[4] ?? 0) - frac.length;
-  if (!Number.isSafeInteger(exp) || Math.abs(exp) > MAX_DEC_SCALE || digits.length + Math.max(0, exp) > 200) {
+  const frac = (m[3] ?? '').replace(/0+$/, '');
+  const rawDigits = `${m[2]}${frac}`.replace(/^0+/, '');
+  if (!rawDigits) return {unscaled: 0n, scale: 0};
+  const digits = rawDigits.replace(/0+$/, '');
+  const exp = Number(m[4] ?? 0) - frac.length + (rawDigits.length - digits.length);
+  if (!Number.isSafeInteger(exp) || -exp > MAX_DEC_SCALE || digits.length + Math.max(0, exp) > 200) {
     return Number(text);
   }
   const mag = exp >= 0 ? BigInt(digits) * (10n ** BigInt(exp)) : BigInt(digits);
@@ -575,13 +606,50 @@ function cmpDec(a: Decimal, b: Decimal): number {
   return av < bv ? -1 : av > bv ? 1 : 0;
 }
 
-function equalConstant(a: Constant, b: Constant): boolean {
-  if (isDecimal(a) && isDecimal(b)) return a.unscaled === b.unscaled && a.scale === b.scale;
-  return isNumeric(a) && isNumeric(b) ? toNum(a) === toNum(b) : a === b;
+const F64_BUF = new ArrayBuffer(8);
+const F64_VIEW = new DataView(F64_BUF);
+
+// Exact algebraic comparison of `d` against finite IEEE 754 binary64 `f`
+// (SQL:2003 8.2 GR 2): returns -1, 0, or 1 without float rounding.
+function cmpDecimalFloat(d: Decimal, f: number): number {
+  if (f === 0) return d.unscaled < 0n ? -1 : d.unscaled > 0n ? 1 : 0;
+  if (d.unscaled === 0n) return f > 0 ? -1 : 1;
+  if ((d.unscaled < 0n) !== (f < 0)) return d.unscaled < 0n ? -1 : 1;
+  const sign = f < 0 ? -1 : 1;
+  const mag = d.unscaled < 0n ? -d.unscaled : d.unscaled;
+  F64_VIEW.setFloat64(0, Math.abs(f), false);
+  const bits = F64_VIEW.getBigUint64(0, false);
+  const rawExp = Number((bits >> 52n) & 0x7ffn);
+  const rawMant = bits & 0xfffffffffffffn;
+  const mant = rawExp === 0 ? rawMant : (1n << 52n) | rawMant;
+  const exp2 = rawExp === 0 ? -1074 : rawExp - 1075;
+  const pow10 = 10n ** BigInt(d.scale);
+  const [lhs, rhs] = exp2 >= 0 ?
+      [mag, (mant << BigInt(exp2)) * pow10] :
+      [mag << BigInt(-exp2), mant * pow10];
+  return lhs < rhs ? -sign : lhs > rhs ? sign : 0;
 }
 
-function divDec(a: Decimal, b: Decimal): Decimal|number {
-  if (b.unscaled === 0n) return toNum(a) / toNum(b);
+function cmpNumeric(
+    a: Extract<EvalValue, {kind: 'exact'|'approx'}>,
+    b: Extract<EvalValue, {kind: 'exact'|'approx'}>): number {
+  if (a.kind === 'exact' && b.kind === 'exact') return cmpDec(a.value!, b.value!);
+  if (a.kind === 'approx' && b.kind === 'approx') {
+    return a.value! < b.value! ? -1 : a.value! > b.value! ? 1 : 0;
+  }
+  return a.kind === 'exact' && b.kind === 'approx' ?
+      cmpDecimalFloat(a.value!, b.value!) :
+      -cmpDecimalFloat(b.value as Decimal, a.value as number);
+}
+
+function equalVal(a: EvalValue, b: EvalValue): boolean|undefined {
+  if (isNumVal(a) && isNumVal(b)) return cmpNumeric(a, b) === 0;
+  if (a.kind === 'bool' && b.kind === 'bool') return a.value === b.value;
+  return undefined;
+}
+
+function divDec(a: Decimal, b: Decimal): Decimal|undefined {
+  if (b.unscaled === 0n) return undefined;
   let [num, den] = alignDec(a, b);
   if (den < 0n) [num, den] = [-num, -den];
   let x = num < 0n ? -num : num, y = den;
@@ -591,22 +659,22 @@ function divDec(a: Decimal, b: Decimal): Decimal|number {
   while (d % 2n === 0n) { d /= 2n; c2++; }
   while (d % 5n === 0n) { d /= 5n; c5++; }
   const s = Math.max(c2, c5);
-  if (d !== 1n || s > MAX_DEC_SCALE) return toNum(a) / toNum(b);
-  return dec(num * (2n ** BigInt(s - c2)) * (5n ** BigInt(s - c5)), s);
+  if (d !== 1n || s > MAX_DEC_SCALE) return undefined;
+  return cappedDec(num * (2n ** BigInt(s - c2)) * (5n ** BigInt(s - c5)), s);
 }
 
 // Rounds (half away from zero) or truncates `x` to `places` decimal places.
-function scaleDec(x: Decimal, places: number, round: boolean): Decimal|number {
+function scaleDec(x: Decimal, places: number, round: boolean): Decimal|undefined {
   if (places >= x.scale) return x;
   const shift = x.scale - places;
-  if (shift > MAX_DEC_SCALE || places < -MAX_DEC_SCALE) return (round ? roundAway : truncated)(toNum(x), places);
+  if (shift > 2 * MAX_DEC_SCALE || places < -MAX_DEC_SCALE) return undefined;
   const step = 10n ** BigInt(shift);
   let q = x.unscaled / step;
   if (round) {
     const rem = x.unscaled % step;
     if ((rem < 0n ? -rem : rem) * 2n >= step) q += x.unscaled < 0n ? -1n : 1n;
   }
-  return places >= 0 ? dec(q, places) : dec(q * (10n ** BigInt(-places)), 0);
+  return places >= 0 ? cappedDec(q, places) : cappedDec(q * (10n ** BigInt(-places)), 0);
 }
 
 function intBoundDec(x: Decimal, dir: 'floor'|'ceil'): Decimal {
@@ -621,12 +689,20 @@ function intBoundDec(x: Decimal, dir: 'floor'|'ceil'): Decimal {
 
 // BigQuery's ROUND of `x` to `d` places, which rounds a tie away from zero.
 function roundAway(x: number, d = 0): number {
-  return Math.sign(x) * Math.round(Math.abs(x) * 10 ** d) / 10 ** d;
+  if (d === 0) return Math.sign(x) * Math.round(Math.abs(x));
+  const factor = 10 ** d;
+  if (!Number.isFinite(factor) || factor === 0) return NaN;
+  const scaled = Math.abs(x) * factor;
+  return Number.isFinite(scaled) ? Math.sign(x) * Math.round(scaled) / factor : NaN;
 }
 
 // TRUNC of `x` to `d` places.
 function truncated(x: number, d = 0): number {
-  return Math.trunc(x * 10 ** d) / 10 ** d;
+  if (d === 0) return Math.trunc(x);
+  const factor = 10 ** d;
+  if (!Number.isFinite(factor) || factor === 0) return NaN;
+  const scaled = x * factor;
+  return Number.isFinite(scaled) ? Math.trunc(scaled) / factor : NaN;
 }
 
 // The operators and functions `constant` computes on numbers, by name.
@@ -671,36 +747,69 @@ function isConstantExpr(node: OssieNode): boolean {
   }
 }
 
-// Evaluates `node` from constants alone, keeping exact decimals where possible
-// and falling back to JS numbers for non-exact operations.
-function constant(node: OssieNode): Constant|undefined {
+// Evaluates `node` from constants alone in a single typed pass, keeping exact
+// decimals for exact literals and operations while treating exponent literals
+// (`[eE]`), FLOAT/DOUBLE casts, and POWER as approximate FLOAT64 (SQL:2003
+// 5.3 SR 20-21, 6.12, 6.27 SR 15, 8.2 GR 2, 9.3 SR 3d). NULL values retain
+// their SQL type kind. Values past exact caps or invalid casts return
+// undefined rather than rounding silently.
+function evalConstant(node: OssieNode): EvalValue|undefined {
   switch (node.kind) {
-    case 'literal':
-      return node.type === 'number' ? parseDecimal(node.text) : node.type === 'null' ? null :
-          node.type === 'boolean' ? node.value.toUpperCase() === 'TRUE' : undefined;
-    case 'parenthesized': return constant(node.inner);
-    case 'unary': return computed(node.op, [{unscaled: 0n, scale: 0}, constant(node.operand)]);
-    case 'additive': case 'multiplicative': return computed(node.op, [node.left, node.right].map(constant));
+    case 'literal': {
+      if (node.type !== 'number') {
+        return node.type === 'null' ? UNTYPED_NULL :
+            node.type === 'boolean' ? boolVal(node.value.toUpperCase() === 'TRUE') : undefined;
+      }
+      if (/[eE]/.test(node.text)) {
+        const n = Number(node.text);
+        return !Number.isFinite(n) || (n === 0 && !isDecimal(parseDecimal(node.text))) ?
+            undefined :
+            {kind: 'approx', value: n};
+      }
+      const d = parseDecimal(node.text);
+      return isDecimal(d) ? {kind: 'exact', value: d} : undefined;
+    }
+    case 'parenthesized': return evalConstant(node.inner);
+    case 'unary': {
+      const x = evalConstant(node.operand);
+      if (!x || x.kind === 'bool') return undefined;
+      if (x.kind === 'null') return UNTYPED_NULL;
+      if (x.value === null) return x.kind === 'approx' ? APPROX_NULL : EXACT_NULL;
+      if (node.op === '+') return x;
+      return x.kind === 'exact' ?
+          {kind: 'exact', value: {unscaled: -x.value.unscaled, scale: x.value.scale}} :
+          approxVal(-x.value);
+    }
+    case 'additive': case 'multiplicative': return computed(node.op, [node.left, node.right].map(evalConstant));
     case 'comparison': {
-      const [a, b] = [node.left, node.right].map(constant);
-      if (a === null || b === null) return null;
-      if (!isNumeric(a) || !isNumeric(b)) return undefined;
-      return isDecimal(a) && isDecimal(b) ? COMPARED[node.op](cmpDec(a, b), 0) :
-                                            COMPARED[node.op](toNum(a), toNum(b));
+      const [a, b] = [evalConstant(node.left), evalConstant(node.right)];
+      if (!a || !b) return undefined;
+      const combined = combineBranchKind([a, b]);
+      if (!combined || (combined === 'bool' && node.op !== '=' && node.op !== '<>')) return undefined;
+      if (a.value === null || b.value === null) return BOOL_NULL;
+      return combined === 'bool' ?
+          boolVal((a.value === b.value) === (node.op === '=')) :
+          boolVal(COMPARED[node.op](
+              cmpNumeric(
+                  a as Extract<EvalValue, {kind: 'exact'|'approx'}>,
+                  b as Extract<EvalValue, {kind: 'exact'|'approx'}>),
+              0));
     }
     case 'isNull': {
-      const x = constant(node.operand);
-      return x === undefined ? undefined : (x === null) !== node.not;
+      const x = evalConstant(node.operand);
+      return x === undefined ? undefined : boolVal((x.value === null) !== node.not);
     }
     case 'not': {
-      const x = constant(node.operand);
-      return typeof x === 'boolean' ? !x : x;
+      const x = evalConstant(node.operand);
+      if (!x || isNumVal(x)) return undefined;
+      return x.value === null ? BOOL_NULL : boolVal(!x.value);
     }
     case 'and': case 'or': {
-      const [a, b] = [node.left, node.right].map(constant);
-      if (a === undefined || b === undefined || isNumeric(a) || isNumeric(b)) return undefined;
+      const [a, b] = [evalConstant(node.left), evalConstant(node.right)];
+      if (!a || !b || isNumVal(a) || isNumVal(b)) return undefined;
       const decides = node.kind === 'or';
-      return a === decides || b === decides ? decides : a === null || b === null ? null : !decides;
+      return a.value === decides || b.value === decides ? boolVal(decides) :
+          a.value === null || b.value === null ? BOOL_NULL : boolVal(!decides);
     }
     case 'case': return chosen(node);
     case 'cast': return castConstant(node);
@@ -709,94 +818,204 @@ function constant(node: OssieNode): Constant|undefined {
   }
 }
 
-function exactComputed(name: string, v: readonly Decimal[]): Decimal|number|undefined {
+function exactComputed(name: string, v: readonly Decimal[]): Decimal|undefined {
   switch (name) {
     case '+': case '-': {
       const [a, b, s] = alignDec(v[0], v[1]);
-      return dec(name === '+' ? a + b : a - b, s);
+      return cappedDec(name === '+' ? a + b : a - b, s);
     }
     case '*': {
       if (v[0].scale + v[1].scale > MAX_DEC_SCALE) return undefined;
-      const prod = v[0].unscaled * v[1].unscaled;
-      return (prod < 0n ? -prod : prod).toString().length <= 200 ?
-          dec(prod, v[0].scale + v[1].scale) :
-          undefined;
+      return cappedDec(v[0].unscaled * v[1].unscaled, v[0].scale + v[1].scale);
     }
     case '/': return divDec(v[0], v[1]);
-    case '%': {
-      if (v[1].unscaled === 0n) return undefined;
-      const [a, b, s] = alignDec(v[0], v[1]);
-      return dec(a % b, s);
-    }
     case 'ABS': return {unscaled: v[0].unscaled < 0n ? -v[0].unscaled : v[0].unscaled, scale: v[0].scale};
     case 'FLOOR': return intBoundDec(v[0], 'floor');
     case 'CEIL': case 'CEILING': return intBoundDec(v[0], 'ceil');
-    case 'ROUND': case 'TRUNC': case 'TRUNCATE': {
-      if (v.length === 2 && v[1].scale !== 0) return undefined;
-      if (v.length === 2 && v[1].unscaled >= BigInt(v[0].scale)) return v[0];
-      if (v.length === 2 && v[1].unscaled < 0n) {
-        const absLen = (v[0].unscaled < 0n ? -v[0].unscaled : v[0].unscaled).toString().length;
-        const intDigits = v[0].unscaled === 0n ? 0 : Math.max(0, absLen - v[0].scale);
-        if (-v[1].unscaled > BigInt(intDigits)) return {unscaled: 0n, scale: 0};
-      }
-      const p = v.length === 1 ? 0 :
-          v[1].unscaled >= -BigInt(MAX_DEC_SCALE) ? Number(v[1].unscaled) : undefined;
-      return p === undefined ? undefined : scaleDec(v[0], p, name === 'ROUND');
-    }
     case 'GREATEST': return v.reduce((a, b) => cmpDec(a, b) >= 0 ? a : b);
     case 'LEAST': return v.reduce((a, b) => cmpDec(a, b) <= 0 ? a : b);
-    case 'POWER': {
-      if (v[1].scale !== 0 || v[1].unscaled < 0n || v[1].unscaled > 20n) return undefined;
-      const exp = Number(v[1].unscaled);
-      const baseDigits = (v[0].unscaled < 0n ? -v[0].unscaled : v[0].unscaled).toString().length;
-      if (v[0].scale * exp > MAX_DEC_SCALE || baseDigits * exp > 200) return undefined;
-      return dec(v[0].unscaled ** v[1].unscaled, v[0].scale * exp);
-    }
     default: return undefined;
   }
 }
 
-function computed(name: string, values: readonly (Constant|undefined)[]): Constant|undefined {
-  if (values.some(v => v === undefined || typeof v === 'boolean') || !NUMBER_OPERATIONS[name]) return undefined;
-  if (values.includes(null)) return null;
-  const nums = values as Array<Decimal|number>;
-  return (nums.every(isDecimal) ? exactComputed(name, nums) : undefined) ?? NUMBER_OPERATIONS[name](...nums.map(toNum));
+function computed(name: string, values: readonly (EvalValue|undefined)[]): EvalValue|undefined {
+  if (values.some(v => v === undefined || v.kind === 'bool') || !NUMBER_OPERATIONS[name]) return undefined;
+  const ops = values as Array<Extract<EvalValue, {kind: 'exact'|'approx'|'null'}>>;
+  if (name === 'POWER') {
+    if (ops[0].value === null || ops[1].value === null) return APPROX_NULL;
+    const [a, b] = [toNum(ops[0].value), toNum(ops[1].value)];
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return undefined;
+    const res = Math.pow(a, b);
+    const nonZeroBase = ops[0].kind === 'exact' ? ops[0].value.unscaled !== 0n : ops[0].value !== 0;
+    return !Number.isFinite(res) || (res === 0 && nonZeroBase) ? undefined : {kind: 'approx', value: res};
+  }
+  if (name === 'ROUND' || name === 'TRUNC' || name === 'TRUNCATE') {
+    let scaleBig = 0n;
+    if (ops.length === 2) {
+      if (ops[1].kind === 'approx') return undefined;
+      if (ops[1].value !== null) {
+        if (ops[1].value.scale !== 0 || ops[1].value.unscaled < MIN_INT64 || ops[1].value.unscaled > MAX_INT64) {
+          return undefined;
+        }
+        scaleBig = ops[1].value.unscaled;
+      }
+    }
+    if (ops[0].value === null || (ops.length === 2 && ops[1].value === null)) {
+      return ops[0].kind === 'approx' ? APPROX_NULL : ops[0].kind === 'exact' ? EXACT_NULL : UNTYPED_NULL;
+    }
+    if (ops[0].kind === 'exact') {
+      if (scaleBig >= BigInt(ops[0].value.scale)) return ops[0];
+      if (scaleBig < 0n && -scaleBig > BigInt(decIntDigits(ops[0].value))) {
+        return {kind: 'exact', value: {unscaled: 0n, scale: 0}};
+      }
+      if (scaleBig < -BigInt(MAX_DEC_SCALE)) return undefined;
+      return exactVal(scaleDec(ops[0].value, Number(scaleBig), name === 'ROUND'));
+    }
+    if (scaleBig < -BigInt(MAX_DEC_SCALE) || scaleBig > BigInt(MAX_DEC_SCALE)) return undefined;
+    return approxVal(NUMBER_OPERATIONS[name](ops[0].value, Number(scaleBig)));
+  }
+  if (name === '%') {
+    if (ops.some(v => v.kind === 'approx')) return undefined;
+    if (ops[0].value === null || ops[1].value === null) {
+      return ops.some(v => v.kind === 'exact') ? EXACT_NULL : UNTYPED_NULL;
+    }
+    const [aVal, bVal] = [ops[0].value as Decimal, ops[1].value as Decimal];
+    if (bVal.unscaled === 0n) return undefined;
+    const [a, b, s] = alignDec(aVal, bVal);
+    return exactVal(cappedDec(a % b, s));
+  }
+  const isApprox = ops.some(v => v.kind === 'approx');
+  if (ops.some(v => v.value === null)) {
+    return isApprox ? APPROX_NULL : ops.some(v => v.kind === 'exact') ? EXACT_NULL : UNTYPED_NULL;
+  }
+  if (!isApprox) return exactVal(exactComputed(name, ops.map(v => v.value as Decimal)));
+  const args = ops.map(v => toNum(v.value!));
+  if (args.some(a => !Number.isFinite(a))) return undefined;
+  return approxVal(NUMBER_OPERATIONS[name](...args));
 }
 
-function chosen(node: Extract<OssieNode, {kind: 'case'}>): Constant|undefined {
-  const operand = node.operand ? constant(node.operand) : true;
-  const whens = node.whens.map(w => [constant(w.condition), constant(w.result)]);
-  const otherwise = node.else ? constant(node.else) : null;
-  if (operand === undefined || otherwise === undefined || whens.flat().includes(undefined)) return undefined;
-  const taken = whens.find(([c]) => c !== null && operand !== null && equalConstant(c!, operand));
-  return taken ? taken[1]! : otherwise;
+// SQL:2003 9.3 SR 3c-d (SQL:2011 9.5 SR 3c-d): combines result branch types
+// of CASE, IF/IFF, and COALESCE. Returns undefined on incompatible mixes.
+function combineBranchKind(branches: readonly EvalValue[]): EvalValue['kind']|undefined {
+  let kind: EvalValue['kind'] = 'null';
+  for (const b of branches) {
+    if (b.kind === 'null') continue;
+    if (b.kind === 'bool') {
+      if (kind !== 'null' && kind !== 'bool') return undefined;
+      kind = 'bool';
+    } else {
+      if (kind === 'bool') return undefined;
+      if (b.kind === 'approx') kind = 'approx';
+      else if (kind === 'null') kind = 'exact';
+    }
+  }
+  return kind;
 }
 
-function castConstant(node: Cast): Constant|undefined {
-  const x = constant(node.operand);
-  if (!isNumeric(x)) return x === null ? null : undefined;
-  switch (upperAscii(node.type.name.name)) {
-    case 'INTEGER': case 'INT': case 'BIGINT': return isDecimal(x) ? scaleDec(x, 0, true) : roundAway(x);
+function coerceBranch(picked: EvalValue, target: EvalValue['kind']): EvalValue|undefined {
+  if (target === 'null') return UNTYPED_NULL;
+  if (target === 'bool') return picked.value === null ? BOOL_NULL : picked;
+  if (target === 'exact') return picked.value === null ? EXACT_NULL : picked;
+  if (picked.value === null) return APPROX_NULL;
+  return picked.kind === 'approx' ? picked : approxVal(toNum(picked.value as Decimal));
+}
+
+function chosen(node: Extract<OssieNode, {kind: 'case'}>): EvalValue|undefined {
+  const operand = node.operand ? evalConstant(node.operand) : boolVal(true);
+  const whens = node.whens.map(w => [evalConstant(w.condition), evalConstant(w.result)]);
+  const otherwise = node.else ? evalConstant(node.else) : UNTYPED_NULL;
+  if (!operand || !otherwise || whens.flat().includes(undefined)) return undefined;
+  const pairs = whens as Array<[EvalValue, EvalValue]>;
+  const target = combineBranchKind([...pairs.map(([, r]) => r), otherwise]);
+  if (!target) return undefined;
+  if (node.operand && !combineBranchKind([operand, ...pairs.map(([c]) => c)])) return undefined;
+  let picked: EvalValue = otherwise;
+  let matched = false;
+  for (const [c, r] of pairs) {
+    if (!node.operand) {
+      if (isNumVal(c)) return undefined;
+      if (!matched && c.value === true) { picked = r; matched = true; }
+    } else if (!matched && operand.value !== null && c.value !== null) {
+      const eq = equalVal(c, operand);
+      if (eq === undefined) return undefined;
+      if (eq) { picked = r; matched = true; }
+    }
+  }
+  return coerceBranch(picked, target);
+}
+
+function castConstant(node: Cast): EvalValue|undefined {
+  if (node.type.name.quoted) return undefined;
+  const upper = upperAscii(node.type.name.name);
+  const params = node.type.params;
+  const x = evalConstant(node.operand);
+  if (!x) return undefined;
+  switch (upper) {
+    case 'INTEGER': case 'INT': case 'BIGINT': {
+      if (params.length > 0) return undefined;
+      if (x.value === null) return EXACT_NULL;
+      if (!isNumVal(x)) return undefined;
+      const d = x.kind === 'exact' ? x.value :
+          Number.isInteger(x.value) ?
+              (x.value >= -9223372036854775808 && x.value < 9223372036854775808 ? {unscaled: BigInt(x.value), scale: 0} : undefined) :
+              (() => { const pd = parseDecimal(String(x.value)); return isDecimal(pd) ? pd : undefined; })();
+      const scaled = d ? scaleDec(d, 0, true) : undefined;
+      return scaled && scaled.scale === 0 && scaled.unscaled >= MIN_INT64 && scaled.unscaled <= MAX_INT64 ?
+          {kind: 'exact', value: scaled} :
+          undefined;
+    }
     case 'DECIMAL': case 'NUMERIC': {
-      const s = node.type.params[1] ?? '0';
-      if (!/^\d+$/.test(s)) return undefined;
-      return isDecimal(x) ? scaleDec(x, Number(s), true) : roundAway(x, Number(s));
+      if (params.length > 2 || params.some(n => !/^\d+$/.test(n))) return undefined;
+      if (params.length > 0 && (node.try || !decimal(params))) return undefined;
+      if (x.value === null) return EXACT_NULL;
+      if (!isNumVal(x)) return undefined;
+      const places = Number(params[1] ?? '0');
+      const maxIntDigits = params.length > 0 ? Number(params[0]) - places : 29;
+      const d = x.kind === 'exact' ? x.value :
+          (() => { const pd = parseDecimal(String(x.value)); return isDecimal(pd) ? pd : undefined; })();
+      const scaled = d ? scaleDec(d, places, true) : undefined;
+      return scaled && decIntDigits(scaled) <= maxIntDigits ? {kind: 'exact', value: scaled} : undefined;
     }
-    case 'FLOAT': case 'DOUBLE': return toNum(x);
+    case 'FLOAT': case 'DOUBLE': {
+      if (params.length > 0) return undefined;
+      if (x.value === null) return APPROX_NULL;
+      return isNumVal(x) ? approxVal(toNum(x.value)) : undefined;
+    }
+    case 'BOOLEAN': {
+      if (params.length > 0) return undefined;
+      if (x.value === null) return BOOL_NULL;
+      return x.kind === 'bool' ? x : undefined;
+    }
     default: return undefined;
   }
 }
 
-function calledConstant(node: Call): Constant|undefined {
+function calledConstant(node: Call): EvalValue|undefined {
   const name = upperAscii(node.name.name);
   const [fewest, most] = arity(name) ?? [1, 0];
   if (node.name.quoted || node.over || node.filter || node.distinct || node.star ||
       node.args.length < fewest || node.args.length > most) return undefined;
-  const values = node.args.map(constant);
-  if (values.includes(undefined)) return undefined;
-  if (name === 'IF' || name === 'IFF') return values[0] === true ? values[1] : values[2];
-  if (name === 'COALESCE') return values.find(v => v !== null) ?? null;
-  if (name === 'NULLIF') return values[0] !== null && values[1] !== null && equalConstant(values[0]!, values[1]!) ? null : values[0];
+  const raw = node.args.map(evalConstant);
+  if (raw.includes(undefined)) return undefined;
+  const values = raw as EvalValue[];
+  if (name === 'IF' || name === 'IFF') {
+    if (isNumVal(values[0])) return undefined;
+    const target = combineBranchKind([values[1], values[2]]);
+    return target ? coerceBranch(values[0].value === true ? values[1] : values[2], target) : undefined;
+  }
+  if (name === 'COALESCE') {
+    const target = combineBranchKind(values);
+    return target ? coerceBranch(values.find(v => v.value !== null) ?? UNTYPED_NULL, target) : undefined;
+  }
+  if (name === 'NULLIF') {
+    const [a, b] = values;
+    if (!combineBranchKind([a, b])) return undefined;
+    if (a.value === null || b.value === null) return a;
+    const eq = equalVal(a, b);
+    if (eq === undefined) return undefined;
+    if (!eq) return a;
+    return a.kind === 'exact' ? EXACT_NULL : a.kind === 'approx' ? APPROX_NULL : BOOL_NULL;
+  }
   return computed(name, values);
 }
 
@@ -1576,11 +1795,13 @@ class Translator {
   // number keeps the digits a literal writes, so it stays exact past 2^53, and
   // 1e2 becomes 100. Any other number keeps a literal's text.
   private literal(node: OssieNode, what: string, least: number, whole: boolean): string {
-    const n = unwrapped(node);
+    let n = unwrapped(node);
+    while (n.kind === 'unary' && n.op === '+') n = unwrapped(n.operand);
     const text = n.kind === 'literal' && n.type === 'number' ? n.text : undefined;
     const digits = text !== undefined && /^\d+$/.test(text) ? text : undefined;
-    const v = constant(node);
-    if (isDecimal(v)) {
+    const ev = evalConstant(node);
+    if (ev?.kind === 'exact' && ev.value !== null) {
+      const v = ev.value;
       const ok = cmpDec(v, {unscaled: BigInt(least), scale: 0}) >= 0 &&
           (!whole || (v.scale === 0 && v.unscaled <= MAX_INT64));
       if (!ok) {
@@ -1594,16 +1815,35 @@ class Translator {
       }
       return digits ?? (v.scale === 0 || text === undefined ? decimalSql(v) : text);
     }
+    const v = ev?.kind === 'approx' && ev.value !== null ? ev.value : undefined;
+    if (typeof v === 'number' && Number.isFinite(v) && v >= least && text !== undefined) {
+      const td = parseDecimal(text);
+      if (whole) {
+        if (isDecimal(td) && td.scale === 0 &&
+            td.unscaled >= BigInt(least) && td.unscaled <= MAX_INT64) {
+          return decimalSql(td);
+        }
+        refuse(`${what} ${this.written(node)}, since BigQuery takes only a literal INT64 of ${
+            least} or more there`);
+      }
+      if (isDecimal(td)) {
+        if (cmpDec(td, {unscaled: BigInt(least), scale: 0}) < 0) {
+          refuse(`${what} ${this.written(node)}, since BigQuery takes only a literal number of ${
+              least} or more there`);
+        }
+        if (td.scale === 0) {
+          return td.unscaled <= MAX_INT64 ? decimalSql(td) : text;
+        }
+        return text;
+      }
+      return text;
+    }
     if (typeof v !== 'number' || !Number.isFinite(v) || v < least ||
-        whole && !(digits ? BigInt(digits) < 2n ** 63n : Number.isInteger(v) && Math.abs(v) < 2 ** 63)) {
+        whole && !(Number.isInteger(v) && Math.abs(v) < 2 ** 63)) {
       refuse(`${what} ${this.written(node)}, since BigQuery takes only a literal ${whole ? 'INT64' : 'number'} of ${
           least} or more there`);
     }
-    if (!whole && digits !== undefined && BigInt(digits) > MAX_INT64) {
-      return `${digits}.0`;
-    }
-    const out = digits ?? (Number.isInteger(v) || text === undefined ? numberSql(v) : text);
-    return !whole && /^\d+$/.test(out) && BigInt(out) > MAX_INT64 ? `${out}.0` : out;
+    return numberSql(v);
   }
 
   // `node`, TO_CHAR, or TO_DATE or TO_TIMESTAMP with a format, named `name`.
