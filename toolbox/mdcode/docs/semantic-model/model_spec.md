@@ -856,10 +856,10 @@ document ([§6](#6-the-extension-mechanism)).
   change what an already-working call does. `guards` on an action is the only
   reference the model defines, and it is where a rule over an action's
   parameters belongs, having no other moment to run. A rule that turns on a
-  stored value can be declared there too, but nothing fetches that value: a
-  judge is given the rule, the action, and the arguments, so such a rule is
-  recorded rather than enforced, and its enforcement belongs in your schema.
-  Rules in [Reference → Validation](reference.md#validation).
+  stored value can be declared there too, though a host or caller that inspects
+  only the call's arguments cannot settle it without reading the store first, so
+  enforcement of stored-data rules belongs in your schema. Rules in
+  [Reference → Validation](reference.md#validation).
 
   A constraint says two things about a violation, under two separate keys.
   **`on_violation`** is what a violation does to the write that tripped it:

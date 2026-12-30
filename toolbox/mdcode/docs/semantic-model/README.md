@@ -46,7 +46,7 @@ example that carries one model through the whole lifecycle, see the
 | [Binding profiles](profiles.md) | bind one logical model to several stores |
 | [Modeling class hierarchies](inheritance.md) | model subtypes with `extends` so a supertype query gathers them |
 | [Codelab: one semantic ontology, one data journey](codelab.md) | see the whole lifecycle: author, govern, hydrate, query |
-| [Modeling write operations](actions.md) | declare an action an agent can call, publish it, run it, and derive an agent's tools from the model |
+| [Modeling write operations](actions.md) | declare an action an agent can call, publish it, and derive an agent's tools from the model |
 | [Generating an Agent Skill](skills.md) | write a model out as a skill folder an AI agent loads by itself |
 | [Reference](reference.md) | look up a flag, what push creates, validation, or permissions |
 | [Model specification](model_spec.md) | the normative format: every YAML construct, what's Ossie and what's a kcmd extension |
@@ -137,8 +137,9 @@ which names one store's own tables, belongs with that store's binding. An action
 also names, in `guards`, the constraints that gate it, and in `affects`, the
 concepts the call changes. An executor in another system is an opaque handle,
 so its blast radius is declared or it is unknown. Knowledge Catalog is the only
-system an action is published to, and the only place it is governed; an action
-that carries its own DML is also the one kind the runtime executes directly. See
+system an action is published to, and the only place it is governed. `kcmd`
+publishes actions to Knowledge Catalog and generates Agent Skills; executing an
+action belongs to the host or agent framework. See
 [Modeling write operations](actions.md).
 
 A model can also state **constraints**: named invariants over the ontology that
@@ -149,8 +150,8 @@ in words, under `judgment`, with the field names it mentions written
 model-qualified so they are checked like any other reference. That is what
 lets a rule no arithmetic decides, such as whether a discount is justified by
 the reason given, be stated at all. A constraint does nothing until an action
-names it in `guards`; then it is settled before that call runs, by a language
-model reading the attempted call. A constraint reaches Knowledge Catalog only:
+names it in `guards`, which tells the host or agent framework to check the rule
+before running the action. A constraint reaches Knowledge Catalog only:
 it is validated, published there, and read back by `pull`.
 
 This model names no table and no store, so it is complete enough to govern in

@@ -1111,7 +1111,7 @@ export function validateActions(
   const needsConcepts = actions.some(
       a => a.affects?.length ||
           a.parameters.some(
-              p => p.concept ||
+              p => p.concept !== undefined ||
                   (p.type &&
                    !(DATA_TYPES as readonly string[]).includes(p.type))));
   const concepts = !fieldsPruned && needsConcepts ?

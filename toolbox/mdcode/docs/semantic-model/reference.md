@@ -334,15 +334,17 @@ The other checks that need a service run only at push time: the source check,
 the BigQuery source table probe, the dry runs of action statements and of each
 BigQuery graph's DDL, the check that a deployment's BigQuery dataset or Spanner
 database exists, the check of a Spanner deployment's instance edition, and the
-Knowledge Catalog checks on the entry group and the custom types. It exits
-non-zero when push would reject a binding.
+Knowledge Catalog checks on the entry group and the custom types. It prints
+errors push would reject under `push rejects:` and exits 1.
 Under each profile it prints the errors of that profile's own
 checks and of each deployment that uses it. The errors of a deployment that
 names no profile print under `default`. With `--profile <name>`, the other
 profiles' errors print above the profiles too, since any of them stops the
 push. Push applies only the profiles that deployments use, so it can accept an
-unused profile that does not apply. When push gives no error and a profile does
-not apply, the report prints why on a `not shown:` line under that profile.
+unused profile that fails to apply because of profile action overrides or a
+model-level `sql` executor conflict. When push gives no error and a profile does
+not apply, the report prints why on a `not shown:` line under that profile and
+exits 0.
 The report's `target:` line lists the targets of the deployments the profile
 uses, the same ones `--print-store` reads. For an AlloyDB target named by its
 cluster, `--print-store` calls the AlloyDB API to find the cluster's primary
@@ -399,10 +401,15 @@ profiles a vanilla model carries in its `GOOGLE` block. It fails on a profile
 file that breaks one of the sibling profile file rules, such as a
 `<model>.profile.<name>.yaml` file whose `name:` does not match its file name,
 on a `GOOGLE` block profile that does not load, and on a profile named
-`default` in any letter case. It does not run
-push's checks that every named profile applies to the model and that each is
-complete. So it still writes a skill when a profile leaves an entity without a
-source. It does not run push's check that each model file and profile file is
+`default` in any letter case. It validates non-action structure on every
+profile file, while skipping push's profile completeness checks and push's
+apply checks on unselected deployed profiles (it applies only the profile
+selected by `--profile`, defaulting to `default`). Push checks entity,
+field, key, and join completeness on every named profile while skipping action
+overrides on unused named profiles, whereas `skills-generate` skips those
+completeness checks and still writes a skill when a profile leaves an entity
+without a source. It does not run push's check that each model file and profile
+file is
 valid UTF-8. It does not check that the entry group holds one model, or that
 two models deploy to different graphs. Of push's checks on
 the model itself, it runs only the one on inheritance. It fails when an
@@ -436,12 +443,13 @@ kinds, and which actions this deployment cannot run and why, all under one
 heading, plus the snippet for reading the store directly. A reference page is
 the same bytes under any profile.
 
-A guarded action is always described as runnable, because a rule stated in words
-is settled by the runtime before the transaction opens and a guarded action only
-ever runs against a runtime that has a judge. There is no flag here to say
-otherwise: whether the caller of `skills-generate` had a judge configured is a
-fact about that invocation, not about the deployment the document is read
-against.
+Adding a guard does not mark an action unrunnable on its own. An action is
+marked runnable when it has an executor under the active profile, every
+non-advisory guard resolves to a declared constraint with a non-empty
+`judgment`, and any `sql` executor has a bound store. When a profile binds no
+store, a guarded `sql` action is marked not runnable. `skills-generate` takes
+no judge flag because it only writes static Markdown files and runs nothing;
+evaluating guards belongs to the host or agent framework.
 
 | Flag | Effect |
 |------|--------|
@@ -843,7 +851,8 @@ what a caller refused by the rule reads. Its type is provisioned alongside the
 action pair and for the same reason. All three parts of `ai_context` survive.
 
 The aspect also carries the constraint's two routing words: `onViolation` (what
-the engine does to the write: `reject`, `escalate`, or `warn`) and `severity`
+the host or agent framework does to the write: `reject`, `escalate`, or `warn`)
+and `severity`
 (how grave the breach is: `critical`, `high`, `medium`, or `low`). They ride the
 aspect rather than the entry source because they are machine-readable and not
 prose. `onViolation` is required of every constraint, and `severity` is not: one
@@ -1252,8 +1261,11 @@ opens. A `[` or `{` closed by the wrong kind of bracket keeps YAML's position.
   one kind, but 2 given (mcp, rest)`), the closed `create` / `modify` / `delete`
   vocabulary for `operation`, the rejection of a repeated guard name, and the
   rejection of a repeated concept-and-operation pair in `affects`. Every check
-  named so far is static. It reads the document alone, so it runs on every
-  push, whatever the destination. What the *names* in a statement mean is
+  named so far is static and reads the document alone. Model-level action checks
+  and YAML-altered SQL statement checks run on every push. Profile-level action
+  overrides and model-versus-profile `sql` executor conflicts are checked only
+  for profiles named by a deployment; push skips action overrides on unused
+  named profiles. What the *names* in a statement mean is
   settled live instead, by the store the profile binds: see the DML pre-flight
   under [Validation](#validation). Note that actions themselves deploy **only**
   through the Knowledge Catalog leg (BigQuery and Spanner graph deployments warn

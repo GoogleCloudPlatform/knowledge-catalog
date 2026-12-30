@@ -953,7 +953,65 @@ const GOOGLE_0_3_AGREEMENT_MODEL_CASES: Case[] = [
     m.entities.push({ name: 'base_order', abstract: true, fields: [{ name: 'order_code' }] });
     salesOrders(m).extends = ['base_order', 'base_order'];
   }), false],
+
+  // nonportable_dialects forbids duplicate dialect entries, even with different expressions.
+  ['duplicate dialect with same expression on a field', sales03(m => {
+    salesAmount(m).expression = {
+      nonportable_dialects: [
+        { dialect: 'BIGQUERY', expression: 'amount' },
+        { dialect: 'BIGQUERY', expression: 'amount' },
+      ],
+    };
+  }), false],
+  ['duplicate dialect with different expressions on a field', sales03(m => {
+    salesAmount(m).expression = {
+      nonportable_dialects: [
+        { dialect: 'BIGQUERY', expression: 'amount' },
+        { dialect: 'BIGQUERY', expression: 'amount * 1' },
+      ],
+    };
+  }), false],
+  ['duplicate dialect with different expressions on a model metric', sales03(m => {
+    m.metrics[0].expression = {
+      nonportable_dialects: [
+        { dialect: 'ANSI_SQL', expression: 'SUM(orders.amount)' },
+        { dialect: 'ANSI_SQL', expression: 'COUNT(orders.amount)' },
+      ],
+    };
+  }), false],
+  ['duplicate dialect with different expressions on an entity-scoped metric', sales03(m => {
+    salesOrders(m).metrics = [{
+      name: 'dup_dialect_metric',
+      expression: {
+        nonportable_dialects: [
+          { dialect: 'SPANNER', expression: 'SUM(amount)' },
+          { dialect: 'SPANNER', expression: 'AVG(amount)' },
+        ],
+      },
+    }];
+  }), false],
+  ['distinct dialects in nonportable_dialects', sales03(m => {
+    salesAmount(m).expression = {
+      nonportable_dialects: [
+        { dialect: 'ANSI_SQL', expression: 'amount' },
+        { dialect: 'BIGQUERY', expression: 'amount' },
+      ],
+    };
+  }), true],
 ];
+
+test('0.3.0.dev0/google schema nonportable_dialects uniqueness guards cover every Dialect enum value', () => {
+  const defs = google03.$defs as Record<string, any>;
+  const dialects: string[] = defs.Dialect.enum;
+  const np = defs.Expression.properties.nonportable_dialects;
+  expect(np.maxItems).toBe(dialects.length);
+  const guards = np.allOf as any[];
+  expect(guards.map(c => c.not.contains.properties.dialect.const)).toEqual(dialects);
+  for (const c of guards) {
+    expect(c.not.minContains).toBe(2);
+    expect(c.not.contains.type).toBe('object');
+  }
+});
 
 describeAgreement('the 0.3.0.dev0/google schema and the loader agree on model documents',
   validateGoogle03, loaderErrors, GOOGLE_0_3_AGREEMENT_MODEL_CASES);
@@ -1076,6 +1134,14 @@ describeAgreement('the 0.3.0.dev0/google schema and the loader agree on profile 
     ['a field sql calling SUM', sales03Profile(p => {
       p.entities[2].fields[4].expression = { sql: 'SUM(amount)' };
     }), true, SQL_TEXT],
+    ['a profile field with duplicate dialect in nonportable_dialects', sales03Profile(p => {
+      p.entities[2].fields[4].expression = {
+        nonportable_dialects: [
+          { dialect: 'BIGQUERY', expression: 'amount' },
+          { dialect: 'BIGQUERY', expression: 'amount + 0' },
+        ],
+      };
+    }), false],
     // entities_exclude accepts an empty list or explicit concrete entity names
     // without duplicates; '*' and datasets_exclude are rejected.
     ['an empty entities_exclude', sales03Profile(p => {
@@ -1368,3 +1434,182 @@ test('the vendored 0.3.0.dev0 Ossie schema accepts table source objects and reje
     expect(schemaErrors(validateOssie03, docWithSource(bad))).toBeDefined();
   }
 });
+
+describeAgreement('the 0.3.0.dev0/google schema and the loader agree on action parameters, guards, and affects uniqueness',
+  validateGoogle03, loaderErrors, [
+    // Valid parameter forms.
+    ['a projected parameter using Concept.field shorthand without name', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ field: 'orders.order_id' }] }];
+    }), true],
+    ['a projected parameter using Concept.field shorthand with name', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ name: 'o', field: 'orders.order_id' }] }];
+    }), true],
+    ['a projected parameter using concept and field without name', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ concept: 'orders', field: 'order_id' }] }];
+    }), true],
+    ['a projected parameter using concept and field with name', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ name: 'o', concept: 'orders', field: 'order_id' }] }];
+    }), true],
+    ['a projected parameter on a leading-underscore field (separate keys)', sales03(m => {
+      salesOrders(m).fields.push({ name: '_internal_id', datatype: 'String', expression: { sql: 'order_id' } });
+      m.actions = [{ name: 'cancel_order', parameters: [{ concept: 'orders', field: '_internal_id' }] }];
+    }), true],
+    ['a projected parameter on a leading-underscore field (shorthand)', sales03(m => {
+      salesOrders(m).fields.push({ name: '_internal_id', datatype: 'String', expression: { sql: 'order_id' } });
+      m.actions = [{ name: 'cancel_order', parameters: [{ field: 'orders._internal_id' }] }];
+    }), true],
+    ['a standalone parameter using type', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ name: 'x', type: 'String' }] }];
+    }), true],
+    ['a standalone parameter using datatype Opaque', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ name: 'x', datatype: 'Opaque' }] }];
+    }), true],
+    ['a standalone parameter with required false and default', sales03(m => {
+      m.actions = [{
+        name: 'cancel_order',
+        parameters: [{ name: 'x', type: 'Integer', required: false, default: 1 }],
+      }];
+    }), true],
+    ['a standalone parameter with lowercase type string', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ name: 'x', type: 'string' }] }];
+    }), true],
+    ['a standalone parameter with lowercase datatype integer', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ name: 'y', datatype: 'integer' }] }];
+    }), true],
+    ['a standalone parameter with lowercase type opaque', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ name: 'z', type: 'opaque' }] }];
+    }), true],
+
+    // Invalid parameter forms.
+    ['an empty parameter object', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{}] }];
+    }), false],
+    ['a named parameter with no type and no projection', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ name: 'x' }] }];
+    }), false],
+    ['a standalone parameter with type and no name', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ type: 'String' }] }];
+    }), false],
+    ['a parameter with concept and no field', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ name: 'x', concept: 'orders' }] }];
+    }), false],
+    ['a parameter with an empty concept', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ concept: '', field: 'order_id' }] }];
+    }), false],
+    ['a parameter with bare field and no concept', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ name: 'x', field: 'order_id' }] }];
+    }), false],
+    ['a parameter with concept beside dotted field', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ name: 'x', concept: 'orders', field: 'orders.order_id' }] }];
+    }), false],
+    ['a parameter with a three-part dotted field', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ name: 'x', field: 'a.b.c' }] }];
+    }), false],
+    ['a parameter stating both type and datatype', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ name: 'x', type: 'String', datatype: 'String' }] }];
+    }), false],
+    ['a parameter stating type beside concept and field', sales03(m => {
+      m.actions = [{
+        name: 'cancel_order',
+        parameters: [{ name: 'x', type: 'String', concept: 'orders', field: 'order_id' }],
+      }];
+    }), false],
+    ['a parameter stating datatype beside shorthand field', sales03(m => {
+      m.actions = [{
+        name: 'cancel_order',
+        parameters: [{ name: 'x', datatype: 'String', field: 'orders.order_id' }],
+      }];
+    }), false],
+    ['a parameter with an invalid type', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ name: 'x', type: 'BogusType' }] }];
+    }), false],
+    ['a parameter with an invalid datatype', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ name: 'x', datatype: 'BogusType' }] }];
+    }), false],
+    ['a parameter with an entity name as type', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ name: 'x', type: 'orders' }] }];
+    }), false],
+    ['a parameter with required true and default', sales03(m => {
+      m.actions = [{
+        name: 'cancel_order',
+        parameters: [{ name: 'x', type: 'Integer', required: true, default: 1 }],
+      }];
+    }), false],
+    ['a parameter with required true and null default', sales03(m => {
+      m.actions = [{
+        name: 'cancel_order',
+        parameters: [{ name: 'x', type: 'Integer', required: true, default: null }],
+      }];
+    }), false],
+    ['a parameter with whitespace-only concept', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ concept: '   ', field: 'order_id' }] }];
+    }), false],
+    ['a parameter with non-identifier concept', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ concept: '1bad', field: 'order_id' }] }];
+    }), false],
+    ['a parameter with whitespace-only field beside concept', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ concept: 'orders', field: '   ' }] }];
+    }), false],
+    ['a parameter with whitespace-only dotted field', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ field: ' . ' }] }];
+    }), false],
+    ['a parameter with leading-underscore concept in shorthand field', sales03(m => {
+      m.actions = [{ name: 'cancel_order', parameters: [{ field: '_orders.order_id' }] }];
+    }), false],
+
+    // Duplicate parameters, guards, affects, and affects[].fields, plus empty string items.
+    ['an action with exact duplicate parameters', sales03(m => {
+      m.actions = [{
+        name: 'cancel_order',
+        parameters: [{ name: 'x', type: 'String' }, { name: 'x', type: 'String' }],
+      }];
+    }), false],
+    ['an action with duplicate guards', sales03(m => {
+      m.actions = [{ name: 'cancel_order', guards: ['positive', 'positive'] }];
+    }), false],
+    ['an action with an empty guard name', sales03(m => {
+      m.actions = [{ name: 'cancel_order', guards: [''] }];
+    }), false],
+    ['an action with duplicate bare affects entries', sales03(m => {
+      m.actions = [{ name: 'cancel_order', affects: ['orders', 'orders'] }];
+    }), false],
+    ['an action with an empty bare affects entry', sales03(m => {
+      m.actions = [{ name: 'cancel_order', affects: [''] }];
+    }), false],
+    ['an action with duplicate object affects entries', sales03(m => {
+      m.actions = [{
+        name: 'cancel_order',
+        affects: [
+          { concept: 'orders', operation: 'create' },
+          { concept: 'orders', operation: 'create' },
+        ],
+      }];
+    }), false],
+    ['an action with an empty object affects concept', sales03(m => {
+      m.actions = [{ name: 'cancel_order', affects: [{ concept: '', operation: 'create' }] }];
+    }), false],
+    ['an action affects entry with duplicate fields', sales03(m => {
+      m.actions = [{
+        name: 'cancel_order',
+        affects: [{ concept: 'orders', operation: 'modify', fields: ['amount', 'amount'] }],
+      }];
+    }), false],
+    ['an action affects entry with an empty field name', sales03(m => {
+      m.actions = [{
+        name: 'cancel_order',
+        affects: [{ concept: 'orders', operation: 'modify', fields: [''] }],
+      }];
+    }), false],
+    ['an action with a whitespace-only bare affects entry', sales03(m => {
+      m.actions = [{ name: 'cancel_order', affects: [' '] }];
+    }), false],
+    ['an action with a whitespace-only object affects concept', sales03(m => {
+      m.actions = [{ name: 'cancel_order', affects: [{ concept: ' ', operation: 'create' }] }];
+    }), false],
+    ['an action affects entry with a whitespace-only field name', sales03(m => {
+      m.actions = [{
+        name: 'cancel_order',
+        affects: [{ concept: 'orders', operation: 'modify', fields: [' '] }],
+      }];
+    }), false],
+  ]);

@@ -191,9 +191,6 @@ kcmd init --entry-group <projectId>.<locationId>.<entryGroupId> --format okf
 # knowledge base, entry group and BigQuery dataset scopes.
 kcmd pull
 
-# Check for local modifications
-kcmd status
-
 # Push local changes to the Knowledge Catalog service. In OKF and
 # semantic-model workspaces, both `push` and `push --dry-run` compare against
 # `.kcmd/sync-state.json` and refuse to overwrite or delete what changed

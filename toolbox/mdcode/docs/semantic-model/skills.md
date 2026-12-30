@@ -24,7 +24,7 @@ with thirty actions costs the same at startup as a model with one:
    model-wide instructions (`How this model wants to be used`), how to look
    up record keys and the physical table/column map (`Finding a record`), the
    active profile's store and executor coordinates (`Running an action`), and
-   how pre-commit guard evaluation works (`What happens when you call one`).
+   the call protocol and outcome states (`What happens when you call one`).
 3. **Execution (`references/<action>.md`)**: Read on demand only when the agent
    chooses an action from the router table. Contains that action's arguments,
    caller instructions, gating business rules (`guards`), and blast radius
@@ -256,11 +256,11 @@ binding rather than the logical model:
     `https://api.acme.example/v1/orders` ``
   - `grpc`: ``- `PlaceOrder` (`place_order`): gRPC
     `acme.orders.v1.OrderService/PlaceOrder` ``
-- **Guard evaluation**: Whether an action's guards are settled is a property of
-  the model, not a `--judge` flag on `skills-generate`. An agent framework that
-  exposes these actions as tools puts the action's guards to a judge before
-  opening a transaction, and refuses rather than writing unchecked when it
-  cannot settle one the model requires.
+- **Guard evaluation**: `skills-generate` has no `--judge` flag because `kcmd`
+  writes static Markdown files and executes nothing. Evaluating guards before
+  opening a write transaction, and refusing rather than writing unchecked when a
+  required guard cannot be settled, belongs to the host or agent framework that
+  exposes these actions as tools.
 - **Unrunnable actions (`Not runnable under this profile`)**: An action is
   marked not runnable in `SKILL.md` (while keeping its `references/<action>.md`
   page intact) only when:
@@ -272,15 +272,16 @@ binding rather than the logical model:
 
 ### `What happens when you call one`
 
-States the execution and outcome rules:
-- Every guard is evaluated **before** opening a write transaction, so a refusal
-  leaves the store untouched.
-- Every call returns one of three states: **Applied**, **Refused** (repeat the
-  reason plainly; if a supervisor must decide, stop rather than rephrasing the
-  request to get past the rule), or **Unknown** (the commit could not report its
-  outcome; do not blindly retry).
-- If a call comes back **Applied** alongside advisory warnings, the agent must
-  report both the applied change and the warnings.
+States the protocol the caller or host must follow when invoking an action:
+- Check every guard before opening a write transaction. When a guard requires
+  refusing or escalating the call, stop without writing so the store stays
+  unchanged.
+- Report every call in one of three states: **Applied**, **Refused** (repeat
+  the reason plainly, and if a person must decide, stop without approving it
+  yourself or rephrasing the request), or **Unknown** (the write ran and the
+  commit could not report its outcome; do not retry).
+- If a call is **Applied** with advisory warnings, report both the change and
+  the warnings.
 
 ## Inside `references/<action>.md`
 
