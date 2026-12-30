@@ -766,8 +766,8 @@ creates them in your own project at `global`; push still writes only entries.
 | Relationship | `semantic-relationship` | entry | `<model>/relationships/<relationship>` |
 | Each ordered pair of distinct related entities (including opposite-direction, excluding self) | `semantic-link` | entry link between the two entity entries | `semantic-link-` and a hash |
 | Each relationship's endpoints (one for a self-relationship), and each parent in `extends` | built-in `reference` | entry link | `semantic-relationship-` or `semantic-extends-` and a hash |
-| Action | `semantic-action` (custom type) | entry | `<model>.actions.<action>` |
-| Constraint | `semantic-constraint` (custom type) | entry | `<model>.constraints.<constraint>` |
+| Action | `semantic-action` (custom type) | entry | `<model>.actions.<id>` (`<action>` when `[A-Za-z0-9_.-]+`, else `<slug>-<8hex>`) |
+| Constraint | `semantic-constraint` (custom type) | entry | `<model>.constraints.<id>` (`<constraint>` when `[A-Za-z0-9_.-]+`, else `<slug>-<8hex>`) |
 
 The model entry also carries the `kcmd-push-state` label, which reads `writing`
 until the push's last write sets it to `finished`. On each entry, push owns the

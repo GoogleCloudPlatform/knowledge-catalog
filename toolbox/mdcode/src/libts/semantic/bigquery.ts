@@ -669,9 +669,9 @@ export function elementDescription(description?: string): string|undefined {
 // The `(key, value)` pairs for BigQuery's `extensions` option from an
 // element's AI context: trimmed `instructions` and JSON-serialized `examples`.
 // Whitespace-only instructions, an empty `examples` list and custom
-// `ai_context` members emit nothing. Each `examples` item is kept verbatim so
-// `JSON.parse` of the extension matches the list Knowledge Catalog stores in
-// its `overview` aspect.
+// `ai_context` members emit nothing. Each `examples` item is kept verbatim;
+// Knowledge Catalog's `overview` aspect omits empty strings because its
+// `examples[].content` field is required.
 export function aiExtensions(ai?: AiContext): Array<[string, string]> {
   if (!ai) return [];
   const out: Array<[string, string]> = [];

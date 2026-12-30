@@ -1242,4 +1242,144 @@ relationships:
     expect(data(googleQuoted, 'u/relationships/r', 'semantic-relationship'))
         .toEqual({source: {name: 'e', fields: ['"ID"']}, target: {name: 'e', fields: ['"ID"']}});
   });
+
+  test('warns on push when metrics_exclude: "*" targets a model with no metrics, ' +
+           'and stays quiet once at least one metric exists',
+       () => {
+         const base = (extra: string) => load(`version: "0.3.0.dev0/google"
+name: shop
+entities:
+  - name: orders
+    source: ${TABLE('orders')}
+    primary_key: [id]
+    fields: [{name: id, expression: {sql: id}}]
+${extra}`);
+         const star = PROFILE('ops', `entities: [{name: orders, source: ${TABLE('orders_ops')}, fields: [{name: id, expression: {sql: id}}]}]\nmetrics_exclude: "*"\n`);
+         const empty = PROFILE('none', `entities: [{name: orders, source: ${TABLE('orders_ops')}, fields: [{name: id, expression: {sql: id}}]}]\nmetrics_exclude: []\n`);
+
+         const noMetrics = generateCatalogResources(
+             {...base(''), profiles: [star, empty]}, OPTS);
+         expect(noMetrics.warnings).toContain(
+             `profile 'ops': 'metrics_exclude: "*"' is not stored in ` +
+             `Knowledge Catalog when model 'shop' declares no metrics; a ` +
+             `fresh pull omits it until the model declares at least one metric`);
+         expect(noMetrics.warnings.some(w => w.includes("profile 'none'")))
+             .toBe(false);
+
+         const withModelMetric = generateCatalogResources(
+             {...base('metrics:\n  - {name: cnt, expression: {sql: "COUNT(orders.id)"}}\n'), profiles: [star]},
+             OPTS);
+         expect(withModelMetric.warnings.some(w => w.includes('metrics_exclude')))
+             .toBe(false);
+
+         const withEntityMetric = generateCatalogResources(
+             {...base('    metrics:\n      - {name: cnt, expression: {sql: "COUNT(id)"}}\n'), profiles: [star]},
+             OPTS);
+         expect(withEntityMetric.warnings.some(w => w.includes('metrics_exclude')))
+             .toBe(false);
+       });
+
+  test('omits empty strings in ai_context synonyms and examples across all ' +
+           'elements so repeated push and pull stays byte-identical under flag off and on',
+       () => {
+         const doc = `version: "0.3.0.dev0/google"
+name: shop
+ai_context: {synonyms: ["", "store"], examples: [""]}
+entities:
+  - name: orders
+    source: ${TABLE('orders')}
+    primary_key: [id]
+    ai_context: {synonyms: [""], examples: ["", "List orders"]}
+    fields:
+      - {name: id, datatype: Integer, expression: {sql: id}, ai_context: {synonyms: ["", "order_id"], examples: [""]}}
+      - {name: customer_id, datatype: Integer, expression: {sql: customer_id}, ai_context: {synonyms: [""], examples: ["", "Find buyer"]}}
+    metrics:
+      - {name: order_cnt, expression: {sql: "COUNT(id)"}, ai_context: {synonyms: ["", "orders_total"], examples: [""]}}
+  - {name: customers, source: ${TABLE('customers')}, primary_key: [id], fields: [{name: id, datatype: Integer, expression: {sql: id}}]}
+relationships:
+  - {name: orders_to_customers, from: orders, to: customers, from_columns: [customer_id], to_columns: [id], ai_context: {synonyms: ["", "buyer_link"], examples: ["", "Join orders to buyers"]}}
+metrics:
+  - {name: total_orders, expression: {sql: "COUNT(orders.id)"}, ai_context: {synonyms: [""], examples: ["", "How many orders?"]}}
+actions:
+  - name: CancelOrder
+    executor: {mcp: {server: s, tool: cancel}}
+    parameters:
+      - {name: reason, type: String, description: Cancel reason, ai_context: {synonyms: ["", "cause"], examples: ["", "Out of stock"]}}
+      - {name: note, type: String, description: Optional note, ai_context: {synonyms: [""], examples: [""]}}
+      - {name: order_ref, concept: orders, field: id, ai_context: {synonyms: [""]}}
+      - {name: buyer_ref, concept: orders, field: customer_id, ai_context: {examples: [""]}}
+constraints:
+  - {name: ValidReason, judgment: "orders.id > 0", on_violation: reject, ai_context: {synonyms: ["", "reason_rule"], examples: ["", "Must give a reason"]}}
+  - {name: EmptyAiRule, judgment: "orders.id > 1", on_violation: warn, ai_context: {synonyms: [""], examples: [""]}}
+`;
+         for (const flag of ['0', '1'] as const) {
+           withOssie03KcMetadata(flag, () => {
+             const model = load(doc);
+             const opts: KcGenerateOptions = {
+               ...OPTS,
+               overviews: new Map([['shop', {content: 'Shop overview.'}]]),
+             };
+             const first = generateCatalogResources(model, opts);
+             const byId = new Map(
+                 first.entries.map(e => [e.name.split('/entries/')[1], e]));
+
+             expect(byId.get('shop')!.aspects![KEY('semantic-model')].data!.synonyms)
+                 .toEqual(['store']);
+             expect(byId.get('shop')!.aspects![KEY('overview')].data)
+                 .toEqual({content: 'Shop overview.'});
+
+             const orders = byId.get('shop/entities/orders')!.aspects!;
+             expect(orders[KEY('semantic-entity')].data!.synonyms).toBeUndefined();
+             expect(orders[KEY('overview')].data)
+                 .toEqual({examples: [{content: 'List orders'}]});
+             expect(orders[KEY('schema')].data!.fields.map((f: any) => f.synonyms))
+                 .toEqual([['order_id'], undefined]);
+             expect(orders[`${KEY('overview')}@Schema.id`]).toBeUndefined();
+             expect(orders[`${KEY('overview')}@Schema.customer_id`].data)
+                 .toEqual({examples: [{content: 'Find buyer'}]});
+
+             const em = byId.get('shop/entities/orders/metrics/order_cnt')!.aspects!;
+             expect(em[KEY('semantic-metric')].data!.synonyms).toEqual(['orders_total']);
+             expect(em[KEY('overview')]).toBeUndefined();
+             const mm = byId.get('shop/metrics/total_orders')!.aspects!;
+             expect(mm[KEY('semantic-metric')].data!.synonyms).toBeUndefined();
+             expect(mm[KEY('overview')].data)
+                 .toEqual({examples: [{content: 'How many orders?'}]});
+             const rel = byId.get('shop/relationships/orders_to_customers')!.aspects!;
+             expect(rel[KEY('semantic-relationship')].data!.synonyms)
+                 .toEqual(['buyer_link']);
+             expect(rel[KEY('overview')].data)
+                 .toEqual({examples: [{content: 'Join orders to buyers'}]});
+
+             const actionParams = byId.get('shop.actions.CancelOrder')!
+                 .aspects!['dest-proj.global.semantic-action'].data!.parameters;
+             expect(actionParams.map((p: any) => p.aiContext)).toEqual([
+               {synonyms: ['cause'], examples: ['Out of stock']},
+               undefined,
+               {synonyms: ['order_id']},
+               {examples: ['Find buyer']},
+             ]);
+             expect(byId.get('shop.constraints.ValidReason')!
+                        .aspects!['dest-proj.global.semantic-constraint'].data!.aiContext)
+                 .toEqual({synonyms: ['reason_rule'], examples: ['Must give a reason']});
+             expect(byId.get('shop.constraints.EmptyAiRule')!
+                        .aspects!['dest-proj.global.semantic-constraint'].data!.aiContext)
+                 .toBeUndefined();
+
+             // Second push from pulled IR and reloaded YAML matches the first push.
+             const pulled = modelsFromCatalogResources(first.entries);
+             const second = generateCatalogResources(
+                 pulled.models[0], {...OPTS, overviews: pulled.overviews});
+             const sorted = (entries: typeof first.entries) =>
+                 [...entries].sort((a, b) => a.name.localeCompare(b.name));
+             expect(sorted(second.entries)).toEqual(sorted(first.entries));
+
+             const {files} = serializeModelFiles(pulled.models[0], {logical: true});
+             const reloaded = load(files[0].content);
+             const third = generateCatalogResources(
+                 reloaded, {...OPTS, overviews: pulled.overviews});
+             expect(sorted(third.entries)).toEqual(sorted(first.entries));
+           });
+         }
+       });
 });

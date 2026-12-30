@@ -251,15 +251,18 @@ parameters, `guards`, `affects`, and `instructions`). A parameter projected
 from a field round-trips as the projection it was authored as: the aspect
 stores `concept` and `field` alongside the resolved scalar `type`, and a pull
 writes the projection back out without the type, so re-loading resolves it from
-the same field and arrives at the same parameter. Two things about a projection
-do not survive the trip. Its `label` and `ai_context` are dropped because the
-aspect has nowhere to put them, so a pull recovers the parameter's `description`
-and not those two. And the wording a pull does recover comes back as the
-parameter's own: the loader resolves an inherited `description` into the
-parameter when the model loads, and nothing downstream can tell that apart from
-one the author typed, so a pulled document states it where the original left it
-to the field. Re-loading gives the same parameter, but the field and the
-parameter now each hold a copy, and changing the field no longer moves it.
+the same field and arrives at the same parameter. Parameter `label` and
+`ai_context` (`instructions`, `synonyms`, and `examples`) round-trip on both
+standalone and projected parameters. Custom `ai_context` members
+(`ai_context.custom`) on parameters are not stored in the custom aspect; a
+projected parameter carrying only `ai_context.custom` loses it on push and
+inherits the field's `ai_context` on pull. On a
+projected parameter, inherited `description`, `label`, and `ai_context` come
+back as the parameter's own: the loader resolves them onto the parameter when
+the model loads, and nothing downstream separates an inherited value from one
+written on the parameter, so a pulled document states them on the parameter as
+well. Re-loading gives the same parameter, while the field and the parameter
+each hold a copy, so changing the field later leaves the parameter unchanged.
 A projection whose field is not in the pulled document comes back as a
 declared parameter carrying the resolved `type` instead, since emitting a
 `concept`/`field` pair that resolves to nothing would write a document that will
@@ -288,6 +291,12 @@ comes back without one rather than with a default filled in. An entry in the
 catalog that holds an old `expression` body or no `judgment` is skipped with a
 warning rather than pulled into a model that would fail push. That entry type
 is custom too, and a model that declares no constraint never needs it.
+
+Action and constraint entry IDs keep names that contain only `[A-Za-z0-9_.-]`
+verbatim. Any other name is sanitized by replacing other characters with `_`
+and appending an 8-character lowercase UTF-8 SHA-256 hex suffix, while keeping
+the authored name in `displayName`. Push rejects a model when two actions or
+two constraints still map to the same entry ID.
 
 ## To BigQuery
 
@@ -983,14 +992,17 @@ not prune the model to a deployment's profile first.
 - `ai_context` comes back in the object form, and its custom members come
   back sorted by name. A number in a custom member comes back in its JSON form,
   since that is how the catalog stores it. `1.0` comes back as `1`, and `2.50`
-  as `2.5`.
+  as `2.5`. Empty strings in `synonyms` and `examples` are omitted.
 - In a vanilla model, the `GOOGLE` blocks on an object come back as one block
   under `nonportable_extensions` with vendor name `GOOGLE` and a plain YAML
   mapping `data`, after other vendors' blocks.
 - A profile's `metrics_exclude` comes back as a list in name order (`<metric>`
   and `<entity>.<metric>`). When it excludes every metric, it comes back as
   `"*"`, unless the local file writes that profile's `metrics_exclude` as a
-  list.
+  list. Because `metrics_exclude` is stored on `semantic-metric` entries, a
+  push warns when a named profile sets `metrics_exclude: "*"` on a model that
+  declares no metrics. A fresh pull omits it until the model declares at least
+  one metric. A pull into an existing workspace keeps the local `"*"`.
 - Entities, entity-scoped metrics within each entity, relationships,
   model-level metrics, actions, and constraints come back sorted by name. Field
   order within each entity is kept.

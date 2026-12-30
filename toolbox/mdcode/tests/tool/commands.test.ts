@@ -2462,6 +2462,92 @@ datasets:
          });
   }
 
+  // When a model declares no metrics yet (or the catalog removed its last
+  // metric), Knowledge Catalog has no semantic-metric entries to carry
+  // `metrics_exclude: "*"`. Push warns, pull into an existing workspace keeps
+  // local `"*"` even across removing the last metric, and a fresh pull omits it.
+  for (const [label, vanilla] of [
+    ['Google 0.3.0 profile file', false],
+    ['vanilla 0.3.0 GOOGLE-block profile', true],
+  ] as const) {
+    test(`preserves local metrics_exclude: "*" on pull when catalog drops the last metric (${label})`,
+         async () => {
+           const f = `{name: id, expression: {sql: o_id, nonportable_dialects: [{dialect: ANSI_SQL, expression: o_id}]}}`;
+           const profEnt = `{name: orders, source: ${TABLES}/orders, fields: [${f}]}`;
+           const metricBlock = `metrics:\n  - {name: total_orders, expression: ${ansi('COUNT(orders.id)')}}\n`;
+           if (vanilla) {
+             const vanDoc = (desc: string, opts: {ex?: string; withMetric?: boolean} = {}) =>
+                 `version: "0.3.0.dev0"\nname: commerce\ndescription: ${desc}\nnonportable_extensions:\n  - vendor_name: GOOGLE\n    data:\n      profiles:\n        - name: prod\n          entities: [${profEnt}]\n${opts.ex ? `          metrics_exclude: ${opts.ex}\n` : ''}datasets:\n  - name: orders\n    source: ${TABLES}/orders\n    primary_key: [id]\n    fields: [${f}]\n${opts.withMetric ? metricBlock : ''}`;
+             await pushed({'commerce.yaml': vanDoc('Catalog copy', {ex: '"*"'})});
+             // Push warns when a zero-metric model uses metrics_exclude: "*".
+             const warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
+             expect(await push({validateOnly: true})).toBe(0);
+             expect(warnSpy.mock.calls.map(c => c.join(' ')).join('\n'))
+                 .toContain("profile 'prod': 'metrics_exclude: \"*\"' is not stored in Knowledge Catalog when model 'commerce' declares no metrics");
+             warnSpy.mockRestore();
+
+             // Local workspace still had 1 metric + metrics_exclude: "*"; pulling
+             // the zero-metric catalog drops the metric and preserves `"*"`.
+             fs.writeFileSync(local('commerce.yaml'), vanDoc('Local copy', {ex: '"*"', withMetric: true}));
+             expect(await pull()).toBe(0);
+             const pulledText = fs.readFileSync(local('commerce.yaml'), 'utf8');
+             expect(pulledText).toContain('description: Catalog copy');
+             const doc = yaml.parse(pulledText);
+             expect(doc.metrics).toBeUndefined();
+             expect(doc.nonportable_extensions[0].data.profiles[0].metrics_exclude)
+                 .toBe('*');
+
+             // Fresh pull into an empty workspace omits metrics_exclude.
+             fs.rmSync(path.join(dir, '.kcmd'), {recursive: true, force: true});
+             fs.unlinkSync(local('commerce.yaml'));
+             expect(await pull()).toBe(0);
+             const fresh = yaml.parse(fs.readFileSync(local('commerce.yaml'), 'utf8'));
+             expect(fresh.nonportable_extensions[0].data.profiles[0].metrics_exclude)
+                 .toBeUndefined();
+           } else {
+             const gDoc = (desc: string, extra = '') =>
+                 `version: "0.3.0.dev0/google"\nname: commerce\ndescription: ${desc}\nentities:\n  - name: orders\n    source: ${TABLES}/orders\n    primary_key: [id]\n    fields: [${f}]\n${extra}`;
+             const legacyEnt =
+                 `  - name: legacy\n    source: ${TABLES}/legacy\n    primary_key: [id]\n    fields: [${f}]\n`;
+             const profLegacy = `{name: legacy, source: ${TABLES}/legacy, fields: [${f}]}`;
+             const pCatalog = `# keep star\nname: prod\nentities: [${profEnt}]\nmetrics_exclude: "*"\n`;
+             const pLocal = `# keep star\nname: prod\nentities: [${profEnt}, ${profLegacy}]\nmetrics_exclude: "*"\n`;
+             await pushed({'commerce.yaml': gDoc('Catalog copy'), 'commerce.profile.prod.yaml': pCatalog});
+             // Push warns when a zero-metric model uses metrics_exclude: "*".
+             const warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
+             expect(await push({validateOnly: true})).toBe(0);
+             expect(warnSpy.mock.calls.map(c => c.join(' ')).join('\n'))
+                 .toContain("profile 'prod': 'metrics_exclude: \"*\"' is not stored in Knowledge Catalog when model 'commerce' declares no metrics");
+             warnSpy.mockRestore();
+
+             // Local workspace had 1 metric and an extra entity `legacy` bound in
+             // the profile; pulling the zero-metric catalog drops both and still
+             // preserves `metrics_exclude: "*"` via `pulledModelFiles`'s keepStar.
+             fs.writeFileSync(local('commerce.yaml'), gDoc('Local copy', `${legacyEnt}${metricBlock}`));
+             fs.writeFileSync(local('commerce.profile.prod.yaml'), pLocal);
+             expect(await pull()).toBe(0);
+             const mDoc = yaml.parse(fs.readFileSync(local('commerce.yaml'), 'utf8'));
+             expect(mDoc.metrics).toBeUndefined();
+             const pDoc = yaml.parse(fs.readFileSync(local('commerce.profile.prod.yaml'), 'utf8'));
+             expect(pDoc.entities.map((e: any) => e.name)).toEqual(['orders']);
+             expect(pDoc.metrics_exclude).toBe('*');
+
+             // Missing local model file beside a local profile file also keeps `"*"`.
+             fs.unlinkSync(local('commerce.yaml'));
+             expect(await pull()).toBe(0);
+             const pNoModel = yaml.parse(fs.readFileSync(local('commerce.profile.prod.yaml'), 'utf8'));
+             expect(pNoModel.metrics_exclude).toBe('*');
+
+             // Fresh pull into an empty workspace omits metrics_exclude.
+             fs.rmSync(path.join(dir, '.kcmd'), {recursive: true, force: true});
+             fs.unlinkSync(local('commerce.profile.prod.yaml'));
+             expect(await pull()).toBe(0);
+             const fresh = yaml.parse(fs.readFileSync(local('commerce.profile.prod.yaml'), 'utf8'));
+             expect(fresh.metrics_exclude).toBeUndefined();
+           }
+         });
+  }
+
   // The local file of a vanilla catalog model is the one pull writes, so the
   // GOOGLE block of a stale 'a\b.yaml' names no metric there.
   test('reads no stale model file\'s GOOGLE block for the catalog\'s model',

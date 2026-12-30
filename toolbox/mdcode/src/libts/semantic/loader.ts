@@ -1375,6 +1375,29 @@ function aiContextOrUndefined(ai: AiContextDoc|undefined): AiContext|undefined {
       undefined;
 }
 
+// Like `aiContextOrUndefined`, for action parameters: drops empty strings from
+// `synonyms` and `examples` (matching `label: ""` in `convertParameter`) so an
+// empty-only override falls back to `field?.aiContext` instead of suppressing
+// it on push 1 and inheriting it after a catalog pull.
+function parameterAiContextOrUndefined(
+    ai: AiContextDoc|undefined): AiContext|undefined {
+  const ctx = normalizeAiContext(ai);
+  if (ctx.synonyms) {
+    const kept = ctx.synonyms.filter(s => s !== '');
+    if (kept.length) ctx.synonyms = kept;
+    else delete ctx.synonyms;
+  }
+  if (ctx.examples) {
+    const kept = ctx.examples.filter(s => s !== '');
+    if (kept.length) ctx.examples = kept;
+    else delete ctx.examples;
+  }
+  return (ctx.instructions || ctx.synonyms || ctx.examples ||
+          ctx.additionalProperties) ?
+      ctx :
+      undefined;
+}
+
 // Maps a field's `extended_metadata` to camelCase IR keys, omitting empty `{}`.
 function fieldExtendedMetadataOrUndefined(
     raw: z.infer<typeof fieldExtendedMetadataSchema>|undefined):
@@ -3841,9 +3864,9 @@ function convertParameter(
   }
   const description = p.description ?? field?.description;
   if (description !== undefined) param.description = description;
-  const label = p.label ?? field?.label;
-  if (label !== undefined) param.label = label;
-  const ai = aiContextOrUndefined(p.ai_context) ?? field?.aiContext;
+  const label = (p.label || undefined) ?? field?.label;
+  if (label) param.label = label;
+  const ai = parameterAiContextOrUndefined(p.ai_context) ?? field?.aiContext;
   if (ai) param.aiContext = ai;
   // Never inherited. A field says what a thing HAS; whether a CALL must supply
   // a value for it is the action's own business.

@@ -172,8 +172,8 @@ export function modelsFromCatalogResources(entries: Entry[]): ReadResult {
         anchor, modelNameOf(anchor), entities, modelMetrics, relationships,
         entityMetrics);
     readActionsAndConstraints(
-        model, sortedByName(children(actionEntries)),
-        sortedByName(children(constraintEntries)), warnings);
+        model, sortedByDisplayName(children(actionEntries)),
+        sortedByDisplayName(children(constraintEntries)), warnings);
     return model;
   });
 
@@ -958,6 +958,21 @@ function sortedByName(entries: Entry[]): Entry[] {
   return [...entries].sort((a, b) => {
     const [x, y] = [idOf(a.name), idOf(b.name)];
     return x < y ? -1 : x > y ? 1 : 0;
+  });
+}
+
+// `entries` sorted by displayName (falling back to entry ID), with entry ID as
+// tie-breaker. Used for actions and constraints whose entry IDs may differ from
+// their authored names after sanitization.
+function sortedByDisplayName(entries: Entry[]): Entry[] {
+  return [...entries].sort((a, b) => {
+    const [ax, bx] = [
+      a.entrySource?.displayName || idOf(a.name),
+      b.entrySource?.displayName || idOf(b.name),
+    ];
+    if (ax !== bx) return ax < bx ? -1 : 1;
+    const [ai, bi] = [idOf(a.name), idOf(b.name)];
+    return ai < bi ? -1 : ai > bi ? 1 : 0;
   });
 }
 

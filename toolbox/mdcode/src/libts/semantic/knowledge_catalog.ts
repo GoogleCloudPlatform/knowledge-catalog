@@ -49,9 +49,10 @@
 import type {Aspect, Entry, EntryLink} from '../gcp/dataplex';
 import type {OverviewSidecar} from '../layouts/semantic-model';
 
-import {AiContext, CustomExtension, DataType, DeploymentSpec, Entity, Field, FieldExtendedMetadata, kcMetadataEnabled, Metric, MetricExtendedMetadata, ProfileSpec, Relationship, RelationshipCardinality, SemanticModel} from './ir';
+import {AiContext, allMetrics, CustomExtension, DataType, DeploymentSpec, Entity, Field, FieldExtendedMetadata, kcMetadataEnabled, Metric, MetricExtendedMetadata, ProfileSpec, Relationship, RelationshipCardinality, SemanticModel} from './ir';
 import {actionEntries} from './kc_actions';
 import {constraintEntries} from './kc_constraints';
+import {nonEmptyStrings} from './kc_custom_types';
 import {Namer, ownedEntryIdPrefixes, semanticLinkId} from './kc_ids';
 import {entityWord, flavorOf, SemanticModelError, writtenVersion} from './loader';
 import {nonEmpty} from './osi_converter';
@@ -113,15 +114,26 @@ export function generateCatalogResources(
     warnings.push(
         'model has no entities; only the semantic-model entry will be generated');
   }
+  if (!allMetrics(model).length) {
+    for (const p of namedProfiles(model)) {
+      if (p.metricsExclude === '*') {
+        warnings.push(
+            `profile '${p.name}': 'metrics_exclude: "*"' is not stored in ` +
+            `Knowledge Catalog when model '${model.name}' declares no ` +
+            `metrics; a fresh pull omits it until the model declares at ` +
+            `least one metric`);
+      }
+    }
+  }
 
   const names = new Namer(opts);
   warnings.push(...unstorableMemberWarnings(model));
 
-  // Entry ids must be unique within the entry group. Two action or constraint
-  // names that normalize to the same id (see slug), or exact duplicates the
-  // loader did not reject, would otherwise emit two entries with the same name
-  // and have the later write silently overwrite the earlier. Track ids and
-  // skip a collision.
+  // Entry ids must be unique within the entry group. `validate.ts` rejects
+  // colliding action or constraint ids (via `scopedEntrySlug`) before push,
+  // and `seen` guards direct `generateCatalogResources` calls so a duplicate
+  // id is skipped with a warning rather than silently overwriting the earlier
+  // entry.
   const seen = new Set<string>();
 
   // The model entry is the anchor and the parent of every entity, model-level
@@ -379,7 +391,7 @@ function relationshipAspectData(
     source: endpoint(rel.source),
     target: endpoint(rel.destination),
     profiles: nonEmpty(profiles),
-    synonyms: nonEmpty(rel.aiContext?.synonyms),
+    synonyms: nonEmptyStrings(rel.aiContext?.synonyms),
     cardinality: kcMetadataEnabled() && rel.cardinality ?
         CARDINALITY_TO_KC[rel.cardinality] :
         undefined,
@@ -517,12 +529,12 @@ function lacksKeys(entity: Entity): boolean {
 function objectAspects(
     object: {aiContext?: AiContext; customExtensions?: CustomExtension[]},
     at = ''): Record<string, any> {
-  const examples = object.aiContext?.examples ?? [];
+  const examples = nonEmptyStrings(object.aiContext?.examples);
   return compact({
     [`guidelines${at}`]: guidelinesAspectData(object.aiContext),
     [`semantic-extensions${at}`]:
         extensionsAspectData(object.customExtensions),
-    [`overview${at}`]: examples.length ?
+    [`overview${at}`]: examples ?
         {examples: examples.map(content => ({content}))} :
         undefined,
   });
@@ -601,7 +613,7 @@ function modelAspectData(model: SemanticModel): Record<string, any> {
   }));
   return compact({
     specVersion: model.version ?? writtenVersion('google'),
-    synonyms: nonEmpty(model.aiContext?.synonyms),
+    synonyms: nonEmptyStrings(model.aiContext?.synonyms),
     profiles: nonEmpty(namedProfiles(model).map(p => ({name: p.name}))),
     deployments: nonEmpty(deployments),
   });
@@ -646,7 +658,7 @@ function schemaAspectData(fields: Field[]): Record<string, any> {
         dataType: type,
         metadataType: columnMetadataType(type),
         semantic: f.dimension ? 'DIMENSION' : undefined,
-        synonyms: nonEmpty(f.aiContext?.synonyms),
+        synonyms: nonEmptyStrings(f.aiContext?.synonyms),
         annotations: Object.keys(annotations).length ? annotations : undefined,
       });
     }),
@@ -678,7 +690,7 @@ function entityAspectData(
     profiles: nonEmpty(profiles),
     extends: nonEmpty(entity.extends),
     abstract: entity.abstract || undefined,
-    synonyms: nonEmpty(entity.aiContext?.synonyms),
+    synonyms: nonEmptyStrings(entity.aiContext?.synonyms),
   });
 }
 
@@ -754,7 +766,7 @@ function metricAspectData(
     entity: ownerName ?? metric.entity,
     dataType: type,
     metadataType: columnMetadataType(type),
-    synonyms: nonEmpty(metric.aiContext?.synonyms),
+    synonyms: nonEmptyStrings(metric.aiContext?.synonyms),
     excludedInProfiles: nonEmpty(excludedIn),
   });
 }
