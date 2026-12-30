@@ -751,6 +751,7 @@ Each element of your model maps to one catalog resource. Every resource type
 below except `semantic-action` and `semantic-constraint`
 is a built-in system type under `dataplex-types/global`; push references them
 and never creates them. Those two are custom, and `kcmd init --semantic-model`
+(or `kcmd init --context-set` in a context-set workspace)
 creates them in your own project at `global`; push still writes only entries.
 
 > Set `KC_TYPE_PROJECT` to read these system types from another project, and
@@ -1523,7 +1524,8 @@ project:
   template additions; an entry type that is already there is left alone.
 
 The entry group is required. A push to an entry group that does not exist
-stops before writing anything and asks you to run `kcmd init --semantic-model`.
+stops before writing anything and asks you to run `kcmd init --semantic-model`
+(or `kcmd init --context-set` in a context-set workspace).
 A pull of such an entry group says the same.
 A push that may not list the entry group's entries also stops before writing
 anything, with Dataplex's message.

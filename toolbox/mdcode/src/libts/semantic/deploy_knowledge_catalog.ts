@@ -78,6 +78,9 @@ import {mapConcurrent, READ_CONCURRENCY, readEveryAspect, semanticAspectTypes} f
 import * as kcEmit from './knowledge_catalog';
 import {isOlderStoredVersion, LoadedModel, plural} from './loader';
 
+/** Flag passed to `kcmd init` when advising how to initialize this workspace. */
+export type InitFlag = '--semantic-model'|'--context-set';
+
 export interface KcDeployOptions {
   // Project that owns the destination entry group. Flag overrides are applied
   // over the catalog.yaml scope defaults before this is set.
@@ -86,6 +89,9 @@ export interface KcDeployOptions {
   location: string;
   // Id of the destination entry group (provisioned at `init`, not by push).
   entryGroup: string;
+  // Flag for `kcmd init` in missing-resource advice. Defaults to
+  // `'--semantic-model'`.
+  initFlag?: InitFlag;
   // Project the built-in `semantic-*` / `schema` system types are referenced
   // from. Defaults to `dataplex-types`, where these types live; overridable
   // only so hermetic tests can point at a fixture types project. The emitted
@@ -555,11 +561,12 @@ export function oneModelPerEntryGroupMessage(
 
 /** The error for a push or pull of an entry group that does not exist. */
 export function missingEntryGroupMessage(
-    opts: Pick<KcDeployOptions, 'project'|'location'|'entryGroup'>): string {
-  const {project, location, entryGroup} = opts;
+    opts: Pick<KcDeployOptions, 'project'|'location'|'entryGroup'|'initFlag'>):
+    string {
+  const {project, location, entryGroup, initFlag = '--semantic-model'} = opts;
   return `entry group '${entryGroup}' does not exist in location ` +
       `'${location}' of project '${project}'; run 'kcmd init ` +
-      `--semantic-model ${project}.${location}.${entryGroup}' to create it, ` +
+      `${initFlag} ${project}.${location}.${entryGroup}' to create it, ` +
       `or correct the scope in catalog.yaml.`;
 }
 
@@ -718,9 +725,12 @@ async function validateCustomTypes(
  * project. Returns the error to report, or undefined when every one exists.
  */
 async function checkCustomTypes(
-    cat: CatalogClient, dest: {project: string},
+    cat: CatalogClient,
+    dest: Pick<KcDeployOptions, 'project'|'location'|'entryGroup'|'initFlag'>,
     typeIds: readonly string[]): Promise<string|undefined> {
   const home = customTypeHome(dest);
+  const initFlag = dest.initFlag ?? '--semantic-model';
+  const scopeId = `${dest.project}.${dest.location}.${dest.entryGroup}`;
   for (const typeId of typeIds) {
     // A read that throws gives its message.
     const [entryTypeRes, aspectTypeRes] = await Promise.all([
@@ -732,7 +742,7 @@ async function checkCustomTypes(
     if ([entryTypeRes, aspectTypeRes].some(
             res => typeof res !== 'string' && isNotFoundStatus(res))) {
       return `Custom type '${typeId}' not found in project ` +
-          `'${dest.project}'; run 'kcmd init --semantic-model' first.`;
+          `'${dest.project}'; run 'kcmd init ${initFlag} ${scopeId}' first.`;
     }
     // The error for a read of the `kind` type that threw or failed.
     const failure = (kind: string, res: ApiResult<unknown>|string) => {

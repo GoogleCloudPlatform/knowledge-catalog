@@ -1666,6 +1666,21 @@ describe('deployKnowledgeCatalog: failures', () => {
          expect(create).not.toHaveBeenCalled();
        });
 
+  test('a missing entry group with initFlag --context-set advises kcmd init --context-set',
+       async () => {
+         stubClient({getGroup: err(404, 'not found')});
+
+         const result = await deployKnowledgeCatalog(
+             models(DOCS), CTX, {...OPTS, initFlag: '--context-set'});
+
+         expect(result.details)
+             .toBe(
+                 "entry group 'eg' does not exist in location 'us' of " +
+                 "project 'dest'; run 'kcmd init --context-set " +
+                 "dest.us.eg' to create it, or correct the scope in " +
+                 'catalog.yaml.');
+       });
+
   test('a refused read of the entry group lets the push go on', async () => {
     stubClient({getGroup: err(403, GROUP_DENIED)});
 
@@ -3126,7 +3141,7 @@ describe('preflightKnowledgeCatalog and applyKnowledgeCatalog', () => {
         expect(pre.result?.details)
             .toBe(
                 'Custom type \'semantic-action\' not found in project \'dest\'; ' +
-                'run \'kcmd init --semantic-model\' first.');
+                'run \'kcmd init --semantic-model dest.us.eg\' first.');
         expect(getEntryType)
             .toHaveBeenCalledWith('dest', 'global', 'semantic-action');
         expect(getAspectType)
@@ -3158,13 +3173,32 @@ describe('preflightKnowledgeCatalog and applyKnowledgeCatalog', () => {
         expect(pre.result?.details)
             .toBe(
                 'Custom type \'semantic-action\' not found in project \'dest\'; ' +
-                'run \'kcmd init --semantic-model\' first.');
+                'run \'kcmd init --semantic-model dest.us.eg\' first.');
         expect(getEntryType)
             .toHaveBeenCalledWith('dest', 'global', 'semantic-action');
         expect(getAspectType)
             .toHaveBeenCalledWith('dest', 'global', 'semantic-action');
         expect(create).not.toHaveBeenCalled();
         expect(update).not.toHaveBeenCalled();
+      });
+
+  test(
+      'advises kcmd init --context-set with scope ID when a custom type is missing in a context-set workspace',
+      async () => {
+        stubClient({
+          entryType: (typeId) =>
+              typeId === 'semantic-action' ? err(404, 'not found') : ok({}),
+        });
+
+        const pre = await preflightKnowledgeCatalog(
+            models(ACTIONS_DOCS), CTX, {...OPTS, initFlag: '--context-set'});
+
+        expect(pre.prepared).toBeUndefined();
+        expect(pre.result?.success).toBe(false);
+        expect(pre.result?.details)
+            .toBe(
+                'Custom type \'semantic-action\' not found in project \'dest\'; ' +
+                'run \'kcmd init --context-set dest.us.eg\' first.');
       });
 
   test(

@@ -201,6 +201,25 @@ describe('pullKnowledgeCatalog: single-model invariant and robustness', () => {
         .rejects.toThrow(new Error(message));
   });
 
+  test('a missing group with initFlag --context-set advises kcmd init --context-set',
+       async () => {
+         spyOn(CatalogClient.prototype, 'listEntries')
+             .mockImplementation(async function*() {
+               throw new Error(
+                   `Failed to list entries: Entry Group \`${GROUP}\` does not exist.`);
+             } as any);
+         spyOn(CatalogClient.prototype, 'getEntryGroup')
+             .mockResolvedValue({status: 404} as any);
+
+         await expect(pullKnowledgeCatalog(
+                          new CatalogClient({} as any),
+                          {...OPTS, initFlag: '--context-set'}))
+             .rejects.toThrow(
+                 "entry group 'eg' does not exist in location 'us' of " +
+                 "project 'dest'; run 'kcmd init --context-set dest.us.eg' " +
+                 'to create it, or correct the scope in catalog.yaml.');
+       });
+
   test('an empty group reconstructs no models (a clean no-op)', async () => {
     stubClient([], []);
 

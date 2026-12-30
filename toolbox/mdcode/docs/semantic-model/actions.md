@@ -1018,9 +1018,9 @@ your model owns the `<model>.actions.` id prefix. A catalog search can list the
 actions in a project by entry type, the way it lists entities or metrics.
 
 `semantic-action` is a custom entry type, because Dataplex has no built-in type
-for an action yet. Run `kcmd init --semantic-model` once before you push a model
-that declares actions, and it provisions the entry type and its aspect type in
-your own project.
+for an action yet. Run `kcmd init --semantic-model` (or `kcmd init --context-set`
+in a context-set workspace) once before you push a model that declares actions,
+and it provisions the entry type and its aspect type in your own project.
 
 Publishing an action needs the permission to attach its aspect, on top of the
 permissions any push needs; see

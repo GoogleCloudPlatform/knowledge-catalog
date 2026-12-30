@@ -16,7 +16,7 @@ import {CatalogClient} from '../../src/libts/gcp/dataplex';
 import {SpannerClient} from '../../src/libts/gcp/spanner';
 import * as engine from '../../src/libts/semantic/import_model';
 import {Sources} from '../../src/libts/source';
-import {ImportCommandOptions, importModel} from '../../src/tool/commands';
+import {ImportCommandOptions, importModel, profiles} from '../../src/tool/commands';
 
 const PREFIX = 'bigquery.googleapis.com/projects/acme/datasets/sales';
 // A vanilla model the engine imports as it is.
@@ -311,7 +311,10 @@ describe('kcmd import', () => {
        write('catalog.yaml', 'scope: entryGroup.test-project.us.sales\n');
        spyOn(kcmd.CatalogSnapshot, 'fromPath')
            .mockResolvedValue({manifest: {source: {type: Sources.ENTRYGROUP}}} as any);
-     }, 'Error: this catalog is not a semantic-model scope'],
+     }, 'Error: this catalog is not a semantic-model scope, so there is no model ' +
+         'layout to write into. Run `kcmd init --semantic-model ' +
+         '<project>.<location>.<entryGroup>` first, or pass --out <path> to ' +
+         'write the file directly.'],
     ['an entry group that holds another model', () => {
        workspace();
        write(IN_GROUP, model().replace('name: retail', 'name: shop'));
@@ -458,7 +461,7 @@ describe('kcmd import', () => {
     // otherwise.
     const PROD = besideVanilla('sales.profile.prod.yaml', 'sales.yaml');
     const LEGACY_DIR = "Legacy profile directory 'sales.profiles/' is no longer supported; " +
-        "rename profile files to 'sales.profile.<name>.yaml' beside 'sales.yaml'.";
+        "move its profiles into the model's GOOGLE block and remove 'sales.profiles/'.";
     // [--input, --flavor, the profile file, push's text]
     const BESIDE_VANILLA: Array<[string, string, string, string]> = [
       ['first-party', 'google', 'sales.profile.prod.yaml', PROD],
@@ -555,6 +558,196 @@ describe('kcmd import', () => {
       expect(errors).toEqual([expect.stringContaining(
           'Move the input and its profile files out of the entry group')]);
     });
+
+    test('refusal for another model names its profile files and overview sidecars so removal leaves kcmd profiles clean', async () => {
+      setUp('shop', google.replace('name: retail', 'name: shop'), PROFILE);
+      const shopModel = path.join(GROUP, 'shop.yaml');
+      const shopProfile = path.join(GROUP, 'shop.profile.prod.yaml');
+      const shopLegacy = path.join(GROUP, 'shop.profiles', 'staging.yaml');
+      const shopOverview = path.join(GROUP, 'shop.overview.md');
+      const entityOverview = path.join(GROUP, 'shop', 'entities', 'orders.overview.md');
+      write(shopLegacy, PROFILE.replace('name: prod', 'name: staging'));
+      write(shopOverview, 'Shop overview.\n');
+      write(entityOverview, 'Orders overview.\n');
+      write('in/retail.yaml', google);
+
+      expect(await importModel('in/retail.yaml', {flavor: 'google', input: 'first-party'}))
+          .toBe(1);
+      const allShopFiles = [shopModel, shopProfile, shopLegacy, shopOverview, entityOverview];
+      expect(errors).toEqual([
+        `Error: the entry group already holds another model's files ` +
+        `(${allShopFiles.join(', ')}), and an entry group holds one ` +
+        'model; remove them if this model replaces it, pass --out <path> to write ' +
+        "elsewhere, or import into another entry group's scope.",
+      ]);
+
+      // Follow the advice: remove every named file, re-import, and run profiles.
+      for (const f of allShopFiles) {
+        fs.rmSync(path.join(dir, f));
+      }
+      errors.length = 0;
+      expect(await importModel('in/retail.yaml', {flavor: 'google', input: 'first-party'}))
+          .toBe(0);
+      expect(errors).toEqual([]);
+      expect(await profiles({})).toBe(0);
+      expect(errors).toEqual([]);
+    });
+
+    test('refusal beside a model whose stem differs from declared name lists declared sidecars but spares the incoming model\'s own sidecar', async () => {
+      workspace();
+      // Model 1: file stem `shop` differs from declared `name: store` (both sidecar prefixes listed).
+      write(path.join(GROUP, 'shop.yaml'), google.replace('name: retail', 'name: store'));
+      write(path.join(GROUP, 'shop.overview.md'), 'Shop stem.\n');
+      write(path.join(GROUP, 'store.overview.md'), 'Store declared.\n');
+      write(path.join(GROUP, 'store/entities/orders.overview.md'), 'Orders declared.\n');
+      // Model 2: file stem `legacy` declares the incoming model's own name (`retail`).
+      // Its stem sidecar is listed, while `retail.overview.md` is spared for the incoming model.
+      write(path.join(GROUP, 'legacy.yaml'), google);
+      write(path.join(GROUP, 'legacy.overview.md'), 'Legacy stem.\n');
+      write(path.join(GROUP, 'retail.overview.md'), 'Incoming retail.\n');
+      // Model 3: file stem `slash` declares an invalid slash-containing name matching a
+      // nested subpath of the incoming model; the incoming entity sidecar must still be spared.
+      write(path.join(GROUP, 'slash.yaml'), google.replace('name: retail', 'name: "retail/entities"'));
+      write(path.join(GROUP, 'retail/entities/orders.overview.md'), 'Incoming retail entity.\n');
+      write('in/retail.yaml', google);
+
+      expect(await importModel('in/retail.yaml', {flavor: 'google', input: 'first-party'}))
+          .toBe(1);
+      const msg = errors.join('\n');
+      expect(msg).toContain("other models' files (");
+      expect(msg).toContain('remove them if this model replaces them');
+      for (const f of [
+        path.join(GROUP, 'legacy.yaml'),
+        path.join(GROUP, 'legacy.overview.md'),
+        path.join(GROUP, 'shop.yaml'),
+        path.join(GROUP, 'shop.overview.md'),
+        path.join(GROUP, 'slash.yaml'),
+        path.join(GROUP, 'store.overview.md'),
+        path.join(GROUP, 'store/entities/orders.overview.md'),
+      ]) {
+        expect(msg).toContain(f);
+      }
+      expect(msg).not.toContain(path.join(GROUP, 'retail.overview.md'));
+      expect(msg).not.toContain(path.join(GROUP, 'retail/entities/orders.overview.md'));
+    });
+
+    test('legacy .profiles/ colliding with an existing sibling profile avoids overwrite advice on first-party and third-party import', async () => {
+      write('in/retail.yaml', google);
+      write('in/retail.profile.prod.yaml', PROFILE);
+      write('in/retail.profiles/prod.yaml', PROFILE);
+
+      expect(await importModel('in/retail.yaml', {flavor: 'google', input: 'first-party', out: 'out'}))
+          .toBe(1);
+      expect(errors.join('\n')).toContain("collide with existing 'retail.profile.prod.yaml'");
+      expect(errors.join('\n')).not.toContain('rename profile files to');
+
+      errors.length = 0;
+      warnings.length = 0;
+      write('in/sales.yaml', model());
+      write('in/sales.profile.prod.yaml', PROFILE);
+      write('in/sales.profiles/prod.yaml', PROFILE);
+      expect(await importModel('in/sales.yaml', {flavor: 'google', out: 'out2'}))
+          .toBe(0);
+      expect(warnings.join('\n')).toContain(
+          "move its profiles into the model's GOOGLE block and remove 'sales.profiles/'.");
+    });
+
+    test('first-party import of vanilla .yml beside Google .yaml inspects the .yml input for legacy .profiles/ advice', async () => {
+      write('in/retail.yaml', google);
+      write('in/retail.yml', model());
+      write('in/retail.profiles/prod.yaml', PROFILE);
+
+      expect(await importModel('in/retail.yml', {flavor: 'ossie', input: 'first-party', out: 'out'}))
+          .toBe(1);
+      expect(errors).toEqual([
+        "Error: Legacy profile directory 'retail.profiles/' is no longer supported; " +
+        "move its profiles into the model's GOOGLE block and remove 'retail.profiles/'.",
+      ]);
+    });
+
+    test('first-party import suppresses rename advice for non-YAML inputs, uppercase sidecars, and stem-mismatched models, and inspects sibling .yml files', async () => {
+      // Non-YAML input (.txt) beside `<file>.profiles/` advises removal on both
+      // third-party and first-party import, and following succeeds.
+      write('txt/retail.txt', model());
+      write('txt/retail.txt.profiles/prod.yaml', PROFILE);
+      expect(await importModel('txt/retail.txt', {flavor: 'google', out: 'out-txt-3p'}))
+          .toBe(0);
+      expect(warnings).toEqual([
+        "Warning: Legacy profile directory 'retail.txt.profiles/' is no longer supported; " +
+        "there is no model file 'retail.txt.yaml' beside it. Remove 'retail.txt.profiles/'.",
+      ]);
+      warnings.length = 0;
+      write('txt/retail.txt', google);
+      expect(await importModel('txt/retail.txt', {flavor: 'google', input: 'first-party', out: 'out-txt'}))
+          .toBe(1);
+      expect(errors).toEqual([
+        "Error: Legacy profile directory 'retail.txt.profiles/' is no longer supported; " +
+        "there is no model file 'retail.txt.yaml' beside it. Remove 'retail.txt.profiles/'.",
+      ]);
+      fs.rmSync(path.join(dir, 'txt/retail.txt.profiles'), {recursive: true, force: true});
+      errors.length = 0;
+      expect(await importModel('txt/retail.txt', {flavor: 'google', input: 'first-party', out: 'out-txt'}))
+          .toBe(0);
+      expect(errors).toEqual([]);
+
+      // Uppercase sidecar `.yml` beside `.yaml` advises removal on both third-party
+      // and first-party import, never rename or GOOGLE block.
+      write('up/sales.ASPECTS.yaml', google);
+      write('up/sales.ASPECTS.yml', model());
+      write('up/sales.ASPECTS.profiles/prod.yaml', PROFILE);
+      expect(await importModel('up/sales.ASPECTS.yml', {flavor: 'ossie', out: 'out-up-3p'}))
+          .toBe(0);
+      expect(warnings).toEqual([
+        "Warning: Legacy profile directory 'sales.ASPECTS.profiles/' is no longer supported; " +
+        "there is no model file 'sales.ASPECTS.yaml' beside it. Remove 'sales.ASPECTS.profiles/'.",
+      ]);
+      warnings.length = 0;
+      expect(await importModel('up/sales.ASPECTS.yml', {flavor: 'ossie', input: 'first-party', out: 'out-up'}))
+          .toBe(1);
+      expect(errors).toEqual([
+        "Error: Legacy profile directory 'sales.ASPECTS.profiles/' is no longer supported; " +
+        "there is no model file 'sales.ASPECTS.yaml' beside it. Remove 'sales.ASPECTS.profiles/'.",
+      ]);
+
+      // Stem/declared-name mismatch suppresses `<stem>.profile.<name>.yaml` rename advice.
+      errors.length = 0;
+      write('mm/sales.yaml', google);
+      write('mm/sales.profiles/prod.yaml', PROFILE);
+      expect(await importModel('mm/sales.yaml', {flavor: 'google', input: 'first-party', out: 'out-mm'}))
+          .toBe(1);
+      expect(errors.join('\n')).toContain("'sales.yaml' declares model 'retail'");
+      expect(errors.join('\n')).not.toContain('rename profile files to');
+      fs.renameSync(path.join(dir, 'mm/sales.yaml'), path.join(dir, 'mm/retail.yaml'));
+      fs.renameSync(path.join(dir, 'mm/sales.profiles/prod.yaml'), path.join(dir, 'mm/retail.profile.prod.yaml'));
+      fs.rmSync(path.join(dir, 'mm/sales.profiles'), {recursive: true, force: true});
+      errors.length = 0;
+      expect(await importModel('mm/retail.yaml', {flavor: 'google', input: 'first-party', out: 'out-mm'}))
+          .toBe(0);
+      expect(errors).toEqual([]);
+
+      // Importing `retail.yml` (declaring `name: other`) beside `retail.yaml`
+      // (`name: retail`) names `retail.yml`, not `retail.yaml`.
+      errors.length = 0;
+      write('both/retail.yaml', google);
+      write('both/retail.yml', google.replace('name: retail', 'name: other'));
+      write('both/retail.profiles/prod.yaml', PROFILE);
+      expect(await importModel('both/retail.yml', {flavor: 'google', input: 'first-party', out: 'out-both'}))
+          .toBe(1);
+      expect(errors.join('\n')).toContain("'retail.yml' declares model 'other'");
+      expect(errors.join('\n')).not.toContain('retail.yaml');
+
+      // Sibling vanilla `.yml` with `other.profiles/` (when importing a different file) uses allowAltExt.
+      errors.length = 0;
+      write('sib/shop.yaml', google.replace('name: retail', 'name: shop'));
+      write('sib/other.yml', model().replace('name: retail', 'name: other'));
+      write('sib/other.profiles/prod.yaml', PROFILE);
+      expect(await importModel('sib/shop.yaml', {flavor: 'google', input: 'first-party', out: 'out-sib'}))
+          .toBe(1);
+      expect(errors).toEqual([
+        "Error: Legacy profile directory 'other.profiles/' is no longer supported; " +
+        "move its profiles into the model's GOOGLE block and remove 'other.profiles/'.",
+      ]);
+    });
   });
 
   describe('first-party profile layout rules', () => {
@@ -620,7 +813,7 @@ describe('kcmd import', () => {
        "Error: Profile file 'commerce.profile.yaml' has no 'commerce.yaml' beside it."],
       ['commerce.profiles/prod.yaml',
        "Error: Legacy profile directory 'commerce.profiles/' is no longer supported; " +
-       "rename profile files to 'commerce.profile.<name>.yaml' beside 'commerce.yaml'."],
+       "there is no model file 'commerce.yaml' beside it. Remove 'commerce.profiles/'."],
     ]) {
       test(`refuses ${extra} in the input directory`, async () => {
         write('in/shop.yaml', MODEL_03);
@@ -645,7 +838,7 @@ describe('kcmd import', () => {
           .toBe(1);
       expect(errors).toEqual([
         "Error: Legacy profile directory 'commerce.profiles/' is no longer supported; " +
-        "rename profile files to 'commerce.profile.<name>.yaml' beside 'commerce.yaml'.",
+        "there is no model file 'commerce.yaml' beside it. Remove 'commerce.profiles/'.",
         "Error: Profile file 'comerce.profile.prod.yaml' has no 'comerce.yaml' beside it.",
       ]);
       expect(filesIn('out')).toEqual([]);
