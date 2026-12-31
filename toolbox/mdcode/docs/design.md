@@ -109,8 +109,9 @@ This section describes the directory structure for the project source code, refl
 
 ### 3.1 `ApiContext` (Class)
 - `project: string`
+- `location: string`
 - `token: string`
-- `static default(): Promise<ApiContext>`: Uses `gcloud` to read project and token defaults.
+- `static default(): ApiContext`: Uses `gcloud` to read the token. `project` and `location` are read from the `gcloud` configuration when first used, and throw if they are not set there.
 - `refresh(): Promise<void>`: Updates token via `gcloud auth print-access-token`.
 
 ### 3.2 `Api` (Base Class)

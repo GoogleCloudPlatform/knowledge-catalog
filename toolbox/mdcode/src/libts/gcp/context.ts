@@ -42,22 +42,56 @@ function resolveDefaultUserAgent(): string {
 
 export const DEFAULT_USER_AGENT = resolveDefaultUserAgent();
 
+// Runs a gcloud command that prints one value, and throws `missing` when it
+// prints none, as gcloud does for a property that is not set.
+function gcloudValue(command: string, missing: string): string {
+  const value = cp.execSync(command).toString().trim();
+  if (!value) throw new Error(missing);
+  return value;
+}
+
+function gcloudToken(): string {
+  return gcloudValue(
+    GCLOUD_TOKEN_CMD,
+    'gcloud returned no access token. Sign in with ' +
+      '`gcloud auth application-default login`.',
+  );
+}
+
 export class ApiContext {
-  readonly project: string;
-  readonly location: string;
   readonly userAgent: string;
+  private _project: string | undefined;
+  private _location: string | undefined;
   private _token: string;
 
+  // A project or location left undefined is read from the gcloud configuration
+  // when it is first used.
   constructor(
-    project: string,
-    location: string,
+    project: string | undefined,
+    location: string | undefined,
     token: string,
     userAgent: string = DEFAULT_USER_AGENT,
   ) {
-    this.project = project;
-    this.location = location;
+    this._project = project;
+    this._location = location;
     this._token = token;
     this.userAgent = userAgent || DEFAULT_USER_AGENT;
+  }
+
+  get project(): string {
+    return this._project ??= gcloudValue(
+      GCLOUD_PROJECT_CMD,
+      'No default project is set in gcloud. Set one with ' +
+        '`gcloud config set project <project-id>`.',
+    );
+  }
+
+  get location(): string {
+    return this._location ??= gcloudValue(
+      GCLOUD_LOCATION_CMD,
+      'No default region is set in gcloud. Set one with ' +
+        '`gcloud config set compute/region <region>`.',
+    );
   }
 
   get token(): string {
@@ -71,19 +105,12 @@ export class ApiContext {
   }
 
   static default(): ApiContext {
-    // Creates an ApiContext instance using gcloud configuration
-
-    const project = cp.execSync(GCLOUD_PROJECT_CMD).toString().trim();
-    const location = cp.execSync(GCLOUD_LOCATION_CMD).toString().trim();
-    const token = cp.execSync(GCLOUD_TOKEN_CMD).toString().trim();
-    if (!project || !location || !token) {
-      throw new Error('Unable to retrieve project, location, or token. Ensure gcloud is configured.');
-    }
-
-    return new ApiContext(project, location, token);
+    // Creates an ApiContext instance using gcloud configuration. Only the token
+    // is needed up front, since most commands name their project and location.
+    return new ApiContext(undefined, undefined, gcloudToken());
   }
 
   refresh() {
-    this._token = cp.execSync(GCLOUD_TOKEN_CMD).toString().trim();
+    this._token = gcloudToken();
   }
 }
