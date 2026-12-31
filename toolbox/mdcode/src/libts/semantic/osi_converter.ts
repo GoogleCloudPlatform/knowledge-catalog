@@ -140,10 +140,11 @@ type ProfileDoc = Record<string, any>;
  * the same name rules the profile-file layout and `readBlockProfiles` enforce
  * on load.
  */
-function profileDocuments(model: SemanticModel, warnings: string[]):
-    Array<{name: string; doc: ProfileDoc}> {
+function profileDocuments(
+    model: SemanticModel, warnings: string[], vanilla = false):
+    Array<{name: string; doc: ProfileDoc; spec: ProfileSpec}> {
   const seen = new Map<string, string>();
-  const out: Array<{name: string; doc: ProfileDoc}> = [];
+  const out: Array<{name: string; doc: ProfileDoc; spec: ProfileSpec}> = [];
   for (const profile of model.profiles ?? []) {
     const lower = profile.name.toLowerCase();
     if (lower === DEFAULT_PROFILE) {
@@ -172,7 +173,8 @@ function profileDocuments(model: SemanticModel, warnings: string[]):
     seen.set(lower, profile.name);
     out.push({
       name: profile.name,
-      doc: profileDocument(profile, warnings),
+      doc: profileDocument(profile, warnings, vanilla),
+      spec: profile,
     });
   }
   return out;
@@ -340,8 +342,10 @@ export function modelDocument(
 // lists (`primary_key`, `unique_keys`,
 // `fields`, `fields_exclude`, `entities_exclude`, `metrics_exclude`, `actions`)
 // are written whenever defined, even when empty, so a ProfileSpec that
-// loadProfileFile read comes back the same from this file.
-function profileDocument(profile: ProfileSpec, warnings: string[]): ProfileDoc {
+// loadProfileFile read comes back the same from this file (`actions` is omitted
+// when `vanilla` is true).
+function profileDocument(
+    profile: ProfileSpec, warnings: string[], vanilla = false): ProfileDoc {
   return compact({
     name: profile.name,
     entities: nonEmpty(profile.entities.map(
@@ -382,7 +386,7 @@ function profileDocument(profile: ProfileSpec, warnings: string[]): ProfileDoc {
                                     to_columns: nonEmpty(pr.toColumns),
                                   }))),
     metrics_exclude: profile.metricsExclude,
-    actions: profile.actions?.map(
+    actions: vanilla ? undefined : profile.actions?.map(
         pa => compact({
           name: pa.name,
           executor: pa.executor === null ?
@@ -421,8 +425,11 @@ function modelDoc(
   const deployments = placement.model.deployments === 'native' ?
       nonEmpty(namedDeployments) :
       undefined;
-  const blockProfiles = placement.model.profiles === 'block' ?
-      nonEmpty(profileDocuments(model, warnings).map(p => p.doc)) :
+  const serializedProfiles = placement.model.profiles === 'block' ?
+      profileDocuments(model, warnings, true) :
+      undefined;
+  const blockProfiles = serializedProfiles ?
+      nonEmpty(serializedProfiles.map(p => p.doc)) :
       undefined;
   const blockDeployments = placement.model.deployments === 'block' ?
       nonEmpty(namedDeployments) :
@@ -432,7 +439,10 @@ function modelDoc(
     deployments: blockDeployments,
   });
 
-  if (!isGoogleFlavor) warnGoogleOnlyContent(model, warnings, version);
+  if (!isGoogleFlavor) {
+    warnGoogleOnlyContent(
+        model, warnings, version, serializedProfiles?.map(p => p.spec));
+  }
   const emittedFields =
       placement.model.actions === 'native' && model.actions?.length ?
       emitted(model) :
@@ -468,7 +478,8 @@ function modelDoc(
 // content just as a Google-flavor write flags a dropped GOOGLE block.
 // `version` is the Ossie-flavor version being written.
 function warnGoogleOnlyContent(
-    model: SemanticModel, warnings: string[], version: FormatVersion): void {
+    model: SemanticModel, warnings: string[], version: FormatVersion,
+    keptProfiles?: readonly ProfileSpec[]): void {
   const placement = FLAVOR_PLACEMENT.ossie;
   const drop = (where: string, what: string) => warnings.push(
       `${where}: ${what} has no representation under '${version}' and ` +
@@ -476,6 +487,11 @@ function warnGoogleOnlyContent(
   const where = `model '${model.name}'`;
   if (placement.model.actions === 'none' && model.actions?.length) {
     drop(where, `'actions'`);
+  }
+  for (const p of keptProfiles ?? model.profiles ?? []) {
+    if (placement.model.actions === 'none' && p.actions?.length) {
+      drop(`profile '${p.name}'`, `'actions'`);
+    }
   }
   if (placement.model.constraints === 'none' && model.constraints?.length) {
     drop(where, `'constraints'`);

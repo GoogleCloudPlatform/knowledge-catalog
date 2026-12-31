@@ -614,3 +614,95 @@ entities:
         "least one NODE TABLE\ndataset 'Account' is extended by another dataset");
   });
 });
+
+describe('niladic datetime property expressions (b/602074585)', () => {
+  const bnd = (expression: string, dialect: 'ANSI_SQL'|'BIGQUERY' = 'ANSI_SQL') =>
+      ({expression, dialects: [{dialect, expression}]});
+  const bqModel = (fields: Array<{name: string; expression: string}>, metrics: SemanticModel['metrics'] = []): SemanticModel => ({
+    version: '0.3.0.dev0/google',
+    name: 'events',
+    entities: [{
+      name: 'Event',
+      dataSource: 'p.d.events',
+      keys: ['id'],
+      fields: [
+        {name: 'id', ...bnd('id')},
+        ...fields.map(f => ({name: f.name, ...bnd(f.expression)})),
+      ],
+    }],
+    relationships: [],
+    metrics,
+  });
+
+  test.each<[string, string, string]>([
+    ['current_date', 'current_date', 'current_date AS current_date'],
+    ['current_time', 'current_time', 'current_time AS current_time'],
+    ['current_datetime', 'current_datetime', 'current_datetime AS current_datetime'],
+    ['CURRENT_TIMESTAMP', 'CURRENT_TIMESTAMP', 'CURRENT_TIMESTAMP AS CURRENT_TIMESTAMP'],
+    ['current_date', 'CURRENT_DATE', 'CURRENT_DATE AS current_date'],
+    ['CURRENT_TIME', 'current_time', 'current_time AS CURRENT_TIME'],
+    ['current_datetime', 'CURRENT_DATETIME', 'CURRENT_DATETIME AS current_datetime'],
+    ['current_timestamp', 'CURRENT_TIMESTAMP', 'CURRENT_TIMESTAMP AS current_timestamp'],
+    ['current_date', '`current_date`', '`current_date` AS current_date'],
+  ])('BigQuery and Spanner emit AS for field %s bound to %s', (name, expr, expected) => {
+    const model = bqModel([{name, expression: expr}]);
+    for (const ddl of [
+      generatePropertyGraph(model).ddl,
+      generateSpannerPropertyGraph({...model, entities: [{...model.entities[0], dataSource: 'events'}]}).ddl,
+    ]) {
+      expect(ddl).toContain(`      ${expected}\n`);
+      expect(ddl).toContain('      id,\n');
+    }
+  });
+
+  test('YAML-loaded niladic fields and measures emit explicit AS on BigQuery and Spanner', () => {
+    const bqLoaded = loadModels(`version: "0.3.0.dev0/google"
+name: events
+entities:
+  - name: Event
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/events
+    primary_key: [id]
+    fields:
+      - name: id
+        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: id}]}
+      - name: current_date
+        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: current_date}]}
+      - name: quoted_date
+        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "\`current_date\`"}]}
+    metrics:
+      - name: scoped_latest
+        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "MAX(current_date)"}]}
+metrics:
+  - name: latest_call
+    expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "MAX(Event.current_date)"}]}
+  - name: latest_col
+    expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: "MAX(Event.quoted_date)"}]}
+`).models[0];
+    const bq = generatePropertyGraph(bqLoaded).ddl;
+    expect(bq).toContain('      current_date AS current_date,\n');
+    expect(bq).toContain('      `current_date` AS quoted_date,\n');
+    expect(bq).toContain('      current_date AS scoped_latest_input,\n');
+    expect(bq).toContain('      `current_date` AS latest_col_input,\n');
+    expect(bq).toContain('      MEASURE(MAX(scoped_latest_input)) AS scoped_latest,\n');
+    expect(bq).toContain('      MEASURE(MAX(scoped_latest_input)) AS latest_call,\n');
+    expect(bq).toContain('      MEASURE(MAX(latest_col_input)) AS latest_col\n');
+
+    const spLoaded = loadModels(`version: "0.3.0.dev0/google"
+name: events_sp
+entities:
+  - name: Event
+    source: spanner.googleapis.com/projects/p/instances/i/databases/db/tables/events
+    primary_key: [id]
+    fields:
+      - name: id
+        expression: {nonportable_dialects: [{dialect: SPANNER, expression: id}]}
+      - name: current_date
+        expression: {nonportable_dialects: [{dialect: SPANNER, expression: current_date}]}
+      - name: CURRENT_TIMESTAMP
+        expression: {nonportable_dialects: [{dialect: SPANNER, expression: CURRENT_TIMESTAMP}]}
+`).models[0];
+    const sp = generateSpannerPropertyGraph(spLoaded).ddl;
+    expect(sp).toContain('      current_date AS current_date,\n');
+    expect(sp).toContain('      CURRENT_TIMESTAMP AS CURRENT_TIMESTAMP\n');
+  });
+});

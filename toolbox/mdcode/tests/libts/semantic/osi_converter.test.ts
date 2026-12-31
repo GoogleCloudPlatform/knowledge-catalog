@@ -1631,6 +1631,8 @@ describe('serializeModelFiles and profile sidecar files', () => {
     metricsExclude: '*',
     actions: [],
   };
+  const {actions: _prodActions, ...vanillaProdProfile} = prodProfile;
+  const {actions: _stagingActions, ...vanillaStagingProfile} = stagingProfile;
 
   const minimalProfile: ProfileSpec = {
     name: 'minimal',
@@ -1683,7 +1685,7 @@ describe('serializeModelFiles and profile sidecar files', () => {
       entities: [vanillaOrders],
       relationships: [],
       metrics: [],
-      profiles: [prodProfile, stagingProfile],
+      profiles: [vanillaProdProfile, vanillaStagingProfile],
     };
 
     const result = serializeModelFiles(model);
@@ -1691,7 +1693,15 @@ describe('serializeModelFiles and profile sidecar files', () => {
     expect(result.files.map(f => f.fileName)).toEqual(['retail.yaml']);
     expect(result.warnings).toEqual([]);
     const [reloaded] = loadModels(result.files[0].content).models;
-    expect(reloaded.profiles).toEqual([prodProfile, stagingProfile]);
+    expect(reloaded.profiles).toEqual([vanillaProdProfile, vanillaStagingProfile]);
+
+    // Profile actions are omitted with a warning under vanilla 0.3.0.dev0 (b/602075343).
+    const withActions = serializeModelFiles({...model, profiles: [prodProfile, stagingProfile]});
+    expect(withActions.warnings).toEqual([
+      "profile 'prod': 'actions' has no representation under '0.3.0.dev0' and is not serialized",
+    ]);
+    expect(loadModels(withActions.files[0].content).models[0].profiles)
+        .toEqual([vanillaProdProfile, vanillaStagingProfile]);
   });
 
   // Round trip of an authored vanilla 0.3.0.dev0 document carrying GOOGLE
@@ -1794,8 +1804,12 @@ describe('serializeModelFiles and profile sidecar files', () => {
   test(
       'emits exact GOOGLE block structure at all four levels and omits empty or inferred blocks',
       () => {
-        const profiles =
-            [prodProfile, stagingProfile, minimalProfile, noneExcludedProfile];
+        const profiles = [
+          vanillaProdProfile,
+          vanillaStagingProfile,
+          minimalProfile,
+          noneExcludedProfile,
+        ];
         const bqTarget =
             'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g';
         const spTarget =
@@ -1930,7 +1944,7 @@ describe('serializeModelFiles and profile sidecar files', () => {
                                 '    expression: {sql: "COUNT(*)"}',
                               ].join('\n'))
                                   .models;
-        googleModel.profiles = [prodProfile];
+        googleModel.profiles = [vanillaProdProfile];
 
         const {files, warnings} = serializeModelFiles({
           ...googleModel,
@@ -1943,7 +1957,7 @@ describe('serializeModelFiles and profile sidecar files', () => {
         const [reloaded] = loadModels(files[0].content).models;
         expect(reloaded.version).toBe('0.3.0.dev0');
         expect(reloaded.deployments).toEqual(googleModel.deployments);
-        expect(reloaded.profiles).toEqual([prodProfile]);
+        expect(reloaded.profiles).toEqual([vanillaProdProfile]);
         expect(reloaded.entities[1].extends).toEqual(['base_orders']);
         expect(reloaded.relationships[0].description).toBe('Order to base');
         expect(reloaded.metrics[0].authoredEntity).toBe('orders');

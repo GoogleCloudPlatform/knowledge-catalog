@@ -3620,6 +3620,8 @@ describe('strict entity sources', () => {
       ['public."order items"', 'bigquery.googleapis.com/projects/<project>/datasets/public/tables/order items'],
       ['shop." orders"', 'bigquery.googleapis.com/projects/<project>/datasets/shop/tables/ orders'],
       ['acme.raw.orders', 'bigquery.googleapis.com/projects/acme/datasets/raw/tables/orders'],
+      ['"example.com:my-proj".d.orders', 'bigquery.googleapis.com/projects/example.com:my-proj/datasets/d/tables/orders'],
+      ['`example.com:my-proj`.d.orders', 'bigquery.googleapis.com/projects/example.com:my-proj/datasets/d/tables/orders'],
     ]) {
       expect(() => loadSource(bare)).toThrow(
         `entity 'orders': bare table name '${bare}' is not a valid source. ` +
@@ -3644,7 +3646,10 @@ describe('strict entity sources', () => {
     // 5. Unknown prefix, unsupported URI, or a BigLake name with no namespace
     // or database. The error lists every form.
     for (const bad of ['custom:foo', 'trino:cat.sch.tbl', 'oracle:p.i.t', '//trino.example.com/anything',
-      'SNOWFLAKE:acct.db.public.orders', 'biglake.googleapis.com/projects/acme/catalogs/cat/tables/orders']) {
+      'SNOWFLAKE:acct.db.public.orders', 'example.com:my-proj.d.orders',
+      '`example.com:my-proj.d.orders`', '`postgresql:host.db.public.orders`',
+      '`bigquery:acme.raw.orders`',
+      'biglake.googleapis.com/projects/acme/catalogs/cat/tables/orders']) {
       expect(() => loadSource(bad)).toThrow(
         `Semantic model load error: entity 'orders': source '${bad}' is not a valid table ` +
         "reference. Expected a GCP resource name ('bigquery.googleapis.com/projects/<p>/datasets/<d>/tables/<t>', " +
@@ -3663,6 +3668,8 @@ describe('strict entity sources', () => {
   // does not wrap a whole part, or whose hint the loader would reject, such as
   // a table name with a dot or a quote, gets the general error.
   test('a bare name the hint cannot read gets the general error', () => {
+    expect(() => loadSource('"example.com:my-proj"."d"."my.orders"')).toThrow(
+      "the quoted name 'my.orders' is one name, dot included");
     for (const bare of ['acme.us.inst.shop.orders', 'a..b', '.orders', 'orders.', 'a..b.c',
       'public."or"ders', 'public."orders', 'public."a""b"']) {
       expect(() => loadSource(bare)).toThrow(`source '${bare}' is not a valid table reference`);

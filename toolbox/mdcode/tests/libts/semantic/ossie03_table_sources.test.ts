@@ -467,12 +467,12 @@ describe('third-party import reads a table source as a bare table name', () => {
       yield* [] as typeof ENTRIES;
       throw new Error('PERMISSION_DENIED: listing');
     };
-    const res = await imported(model('ossie', tableSource('["a:b"]')), {sourcePrefix: GROUP, listEntries: failing});
+    const res = await imported(model('ossie', tableSource('["a/b"]')), {sourcePrefix: GROUP, listEntries: failing});
     expect(listed).toBe(0);
     expect([res.ok, res.errors]).toEqual([true, []]);
     expect(res.warnings).toEqual([
-      `dataset 'orders': wrote table source identifier ['a:b'] as bare source '"a:b"'.`,
-      `dataset 'orders': source '"a:b"' is not a valid GCP resource name; 'kcmd push' rejects the file ` +
+      `dataset 'orders': wrote table source identifier ['a/b'] as bare source '"a/b"'.`,
+      `dataset 'orders': source '"a/b"' is not a valid GCP resource name; 'kcmd push' rejects the file ` +
           `until it is repointed. ${THIRD_PARTY}`,
     ]);
   });

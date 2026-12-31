@@ -256,7 +256,7 @@ export function resolveInheritance(model: SemanticModel): ResolveResult {
                   `field names on ${article(word)} ${
                       word} must be unique ignoring case`);
         }
-        if (setsNothing(f) && !strippedFields.get(anc)?.has(f.name) &&
+        if (setsNothing(f) &&
             (ancestorNames.get(anc) ?? [])
                 .some(a => ownFields.get(a)?.some(g => g.name === f.name))) {
           continue;
@@ -293,7 +293,7 @@ export function resolveInheritance(model: SemanticModel): ResolveResult {
       flattened.push(
           chain ? mergeBinding(
                       mergeChain(
-                          f.name, chain, ownFields, ancestorNames,
+                          f.name, chain, ancestors, ownFields, ancestorNames,
                           strippedFields),
                       f, strippedFields.get(entity.name)?.has(f.name)) :
                   f);
@@ -302,7 +302,7 @@ export function resolveInheritance(model: SemanticModel): ResolveResult {
       if (seenField.has(name)) continue;
       seenField.add(name);
       flattened.push(mergeChain(
-          name, chain, ownFields, ancestorNames, strippedFields));
+          name, chain, ancestors, ownFields, ancestorNames, strippedFields));
     }
     // A field the binding profile excludes on this entity is left off it.
     // Descendants read the snapshot of declared fields, so they still inherit
@@ -354,15 +354,24 @@ function mergeBinding(base: Field, over: Field, clearBinding = false): Field {
 // Inherited field expressions stay unchanged because fields read backing-table
 // columns directly.
 function mergeChain(
-    name: string, chain: string[], ownFields: Map<string, Field[]>,
-    ancestorNames: Map<string, string[]>,
+    name: string, chain: string[], ancestors: readonly string[],
+    ownFields: Map<string, Field[]>, ancestorNames: Map<string, string[]>,
     strippedFields: ReadonlyMap<string, ReadonlySet<string>>): Field {
   const depth = (n: string) => (ancestorNames.get(n) ?? []).length;
+  // Clear a declarer's binding when any ancestor of the current entity stripped
+  // `name` on that declarer or on a descendant of it.
+  const isCleared = (anc: string) =>
+      ancestors.some(
+          s => strippedFields.get(s)?.has(name) &&
+              (s === anc || (ancestorNames.get(s) ?? []).includes(anc)));
   let merged: Field|undefined;
   for (const anc of [...chain].sort((a, b) => depth(a) - depth(b))) {
     const own = (ownFields.get(anc) ?? []).find(f => f.name === name)!;
     const local = structuredClone(own);
-    const clearBinding = strippedFields.get(anc)?.has(name) ?? false;
+    const clearBinding = isCleared(anc);
+    if (clearBinding) {
+      for (const k of FIELD_BINDING_KEYS) delete local[k];
+    }
     merged = merged ? mergeBinding(merged, local, clearBinding) : local;
   }
   return merged!;

@@ -31,7 +31,7 @@
 import {deploymentTargetKey, graphDeploymentProfiles} from './deployment_target';
 import {ossie03FieldProblems} from './expression_checks';
 import {Action, allMetrics, checkedJoinSides, coversKey, Entity, expressionDialectFor, expressionForDialect, Field, FIELD_BINDING_KEYS, hasUsableKey, isFieldBound, Metric, OSSIE_SQL, ProfileEntityBinding, ProfileRelationshipBinding, ProfileSpec, Relationship, sameBinding, SemanticModel, SqlDialect} from './ir';
-import {article, cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, flavorOf, FormatVersion, googleBlockProfiles, inferMetricEntities, isRecord, joinKeyLoadWarnings, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, plural, readFieldExpression, rejectInvalidGoogleKeyEntries, SemanticModelError, skipBigQueryAggWarning, spannerDatabaseOf, tableSourceProblem, thirdPartyEntryOf, validate03KeyEntries, verifiedSourceDialects, writtenSource} from './loader';
+import {article, cloudSqlTableOf, COMMA_ADVICE, databaseOf, DEFAULT_DIALECT, DIALECT_OF_ENTRY_TYPE, DIALECT_OF_FQN_PREFIX, dialectLookupKey, entitiesWord, entityAndMetricWarnings, entityWord, expressionDocOf, flavorOf, FormatVersion, googleBlockProfiles, inferMetricEntities, isRecord, joinKeyLoadWarnings, joinLengthMessage, listed, LoadOptions, loadSemanticModels, ModelDocument, modelDocumentError, modelFileKeysAt, noSqlReason, parseExecutor, parseFieldBinding, parseFieldExpression, parseSource, plural, readFieldExpression, rejectInvalidGoogleKeyEntries, SemanticModelError, skipBigQueryAggWarning, spannerDatabaseOf, tableSourceProblem, thirdPartyEntryOf, validate03KeyEntries, verifiedSourceDialects, writtenSource, writtenVersion} from './loader';
 import {DeclaredNames, declaredName, isRegularOssieIdentifier, lowerAscii, NameLookup, QuotedMatch, unquoteOssieIdentifier, upperQuotedSpellings} from './names';
 import {ancestorsOf, declaredFieldNames, EntityFieldNames, InheritanceError, keptAncestorNames, resolveInheritance, survivingModel} from './resolve_inheritance';
 import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsReadOn, qualifiedEntitiesIn} from './sql_expr_utils';
@@ -51,6 +51,8 @@ export const PROFILE_FILE_KEYS = new Set([
   'name', 'entities', 'entities_exclude', 'relationships', 'metrics_exclude',
   'actions',
 ]);
+const VANILLA_PROFILE_KEYS = new Set(
+    [...PROFILE_FILE_KEYS].filter(k => k !== 'actions'));
 const PROFILE_ENTITY_KEYS = new Set([
   'name', 'source', 'primary_key', 'unique_keys', 'fields', 'fields_exclude',
 ]);
@@ -110,15 +112,15 @@ export interface AvailabilityReport {
  * 0.3.0 every model-level metric whose `sql` calls `AGG(entity.metric)` on an
  * excluded or dropped entity-scoped metric dropped; and every action with no
  * executor dropped. A field counts whether the entity declares or inherits it.
- * What a metric reads comes from the text `dialect` evaluates (see textsFor),
+ * What a metric reads comes from the text `dialect` evaluates (see textsOrSql),
  * while 0.3.0 `AGG(entity.metric)` dependencies always come from
  * `sql` even when a dialect entry is present (kcmd does not read `AGG` in
  * dialect entries). An omitted `dialect` is the dialect the model's sources
  * imply. When `dialect` is undefined, as when the sources are in systems of
  * different dialects or one names no system, every text counts. When it is
- * null, as when no lookup read the dialect, no text counts except for 0.3.0
- * `AGG` dependencies on `sql` and top-level metrics referencing excluded
- * entities.
+ * null, as when no lookup read the dialect, portable `sql`-only bindings still
+ * count alongside 0.3.0 `AGG` dependencies on `sql` and top-level metrics
+ * referencing excluded entities.
  * The input is never mutated. The report names each dropped block and the
  * unbound field (and AGG target, when cascaded) that stops it, so a caller can
  * state the withheld coverage. It records unread-SQL warnings only for metrics.
@@ -2194,8 +2196,15 @@ export function profileSpecOf(
         `${where} lists exclusions under 'datasets_exclude'; a profile lists ` +
         `them under 'entities_exclude'`);
   }
+  if (vanilla && doc.actions !== undefined) {
+    throw new SemanticModelError(
+        `${where} sets 'actions', which version '${opts!.version}' does not ` +
+        `support; actions require '${writtenVersion('google')}'`);
+  }
   // The profile's own name is checked against the file name below.
-  requireKeys(doc, PROFILE_FILE_KEYS, where, [], false);
+  requireKeys(
+      doc, vanilla ? VANILLA_PROFILE_KEYS : PROFILE_FILE_KEYS, where, [],
+      false);
   if (doc.name !== profileName) {
     throw new SemanticModelError(
         `${where} declares name '${doc.name ?? ''}', which does not match ` +
@@ -2429,11 +2438,19 @@ function textsFor(
 
 // Like textsFor, falling back to `f.sql` when `dialect` has no native/ANSI_SQL
 // entry so dependency and pruning checks still inspect a sql-only 0.3.0 binding.
+// When `dialect` is null (unread store dialect), portable `sql` still counts if
+// no dialect-specific or legacy entry can shadow it.
 export function textsOrSql(
     f: Parameters<typeof textsFor>[0],
     dialect: string|null|undefined): Array<{text: string; dialect: string}> {
+  if (dialect === null) {
+    return f.sql !== undefined && !(f.dialects?.length) &&
+            f.expression === undefined && f.importedExpression === undefined ?
+        [{text: f.sql, dialect: OSSIE_SQL}] :
+        [];
+  }
   const texts = textsFor(f, dialect);
-  return texts.length || dialect === null || f.sql === undefined ?
+  return texts.length || f.sql === undefined ?
       texts :
       [{text: f.sql, dialect: OSSIE_SQL}];
 }
@@ -3258,26 +3275,18 @@ export function validateProfileCompleteness(
     ...(dialect === null ? candidates : []),
     ...(baseDialect && baseDialect !== dialect ? [baseDialect] : []),
   ];
-  const metricTouchesExcluded = (m: Metric, owner?: string): boolean => {
-    if (!excludedEntityLookup) return false;
-    if (owner !== undefined) return excludedEntities.has(owner);
-    return excludedMetricReason(
-               m, m.authoredEntity ?? m.entity, [], [], false, dialect,
-               excludedEntities, excludedEntityLookup, excludedFallbackDialects,
-               baseModel, undefined, entityMetrics) !== undefined;
-  };
   // Every bound field, and every metric the profile keeps, has a text this
   // profile's database can run, checked once its sources name one database.
   // For 0.3.0 models, undeployed profiles warn instead of refusing.
+  const spannerVerified = dialect === 'SPANNER' && !(profiled.entities ?? []).some(
+      e => !e.abstract && !rejected.has(e.name) && !excludedEntities.has(e.name) &&
+          Boolean(opts.assumedDialects?.has(dialectLookupKey(writtenSource(e).trim()) ?? '')));
+  const refuses = opts.refusesMissingText ?? true;
+  const defaultRefuses = opts.defaultRefusesMissingText ?? true;
+  const missingDest = refuses ? errors : warnings;
+  const missingItems: string[] = [];
+  const deferredItems: string[] = [];
   if (dialect) {
-    const spannerVerified = dialect === 'SPANNER' && !(profiled.entities ?? []).some(
-        e => !e.abstract && !rejected.has(e.name) && !excludedEntities.has(e.name) &&
-            Boolean(opts.assumedDialects?.has(dialectLookupKey(writtenSource(e).trim()) ?? '')));
-    const refuses = opts.refusesMissingText ?? true;
-    const defaultRefuses = opts.defaultRefusesMissingText ?? true;
-    const missingDest = refuses ? errors : warnings;
-    const missingItems: string[] = [];
-    const deferredItems: string[] = [];
     for (const e of entities) {
       if (e.abstract || rejected.has(e.name) || excludedEntities.has(e.name)) {
         continue;
@@ -3310,77 +3319,11 @@ export function validateProfileCompleteness(
         }
       }
     }
-    if (profile.metricsExclude !== '*') {
-      const excludedMetrics = new Set(profile.metricsExclude ?? []);
-      const aggDependents = new Map<string, string[]>();
-      for (const mt of baseModel.metrics ?? []) {
-        if (excludedMetrics.has(mt.name) || !mt.sql ||
-            noSqlReason(mt.sql, OSSIE_SQL) !== undefined) {
-          continue;
-        }
-        for (const ref of ossieAggMetricRefs(mt.sql, entityMetrics!)) {
-          const list = aggDependents.get(ref.qualifiedName) ?? [];
-          if (!list.includes(mt.name)) list.push(mt.name);
-          aggDependents.set(ref.qualifiedName, list);
-        }
-      }
-      for (const {metric: m, owner, qualifiedName} of allMetrics(profiled)) {
-        if (excludedMetrics.has(qualifiedName) || !noTextFor(m, [dialect])) {
-          continue;
-        }
-        // On BigQuery, validateDeployments refuses AGG(source.<measure>)
-        // outright, and model-level metrics calling AGG(E.m) on one cannot
-        // deploy either, so completeness does not advise adding a BIGQUERY text.
-        if (skipBigQueryAggWarning(
-                m, owner ? 'entityMetric' : 'modelMetric', [dialect],
-                baseModel.entities, entityMetrics) ||
-            metricTouchesExcluded(m, owner?.name)) {
-          continue;
-        }
-        const deps = owner ? (aggDependents.get(qualifiedName) ?? []) : [];
-        const excludeChoice = deps.length === 0 ?
-            `add it to 'metrics_exclude'` :
-            `add it and dependent ${deps.length === 1 ? 'metric' : 'metrics'} ${
-                deps.map(d => `'${d}'`).join(', ')} to 'metrics_exclude'`;
-        // A Spanner deployment refuses any metric the profile leaves in,
-        // so a text for it, written or imported, does not pass there.
-        if (opts.deployedToSpanner) {
-          missingItems.push(metricLabel(qualifiedName));
-          missingDest.push(
-              `${at}: metric '${qualifiedName}' has no expression for ${dialect} or ` +
-              `ANSI_SQL, and this profile's sources are ${dialect}; ${
-                  excludeChoice}, since Spanner has no measures`);
-          continue;
-        }
-        const advice = dialect === 'BIGQUERY' || spannerVerified ?
-            transpileAdvice(baseModel, document, m, opts.transpileOutcomes, {
-              owner: owner && byName.get(owner.name),
-              metricName: m.name,
-              profiles: [
-                ...(baseModel.profiles ?? []),
-                ...(opts.siblingProfiles?.get(document) ?? []),
-                profile,
-              ],
-              sourceDialects: verifiedSourceDialects(opts),
-            }, dialect) :
-            undefined;
-        // Advice that ends with an error comes last.
-        const choices = advice === undefined ?
-            ['give it one', excludeChoice] :
-            advice.endsWith(`'${importCommand('--transpile', baseModel)}'`) ?
-            ['give it one', advice, excludeChoice] :
-            ['give it one', excludeChoice, advice];
-        missingItems.push(metricLabel(qualifiedName));
-        missingDest.push(
-            `${at}: metric '${qualifiedName}' has no expression for ${dialect} or ` +
-            `ANSI_SQL, and this profile's sources are ${dialect}; ${
-                choices.slice(0, -1).join(', ')}, or ${choices.at(-1)}`);
-      }
-    }
-    opts.onMissingTextChecked?.(missingItems, deferredItems);
   }
 
   const why = 'which this profile excludes';
+  const forcedExcluded = new Set<string>();
+  const exclusionErrors: string[] = [];
   if (profile.metricsExclude !== '*') {
     const metricExcluded = new Set(profile.metricsExclude ?? []);
     const unavailableTargets = [...excluded];
@@ -3390,7 +3333,8 @@ export function validateProfileCompleteness(
         for (const m of e.metrics ?? []) {
           const qName = `${e.name}.${m.name}`;
           if (metricExcluded.has(qName)) continue;
-          errors.push(
+          forcedExcluded.add(qName);
+          exclusionErrors.push(
               `${at}: metric '${qName}' belongs to excluded ${word} ` +
               `'${e.name}'; add '${qName}' to 'metrics_exclude'`);
         }
@@ -3411,7 +3355,8 @@ export function validateProfileCompleteness(
         const reached = unavailableTargets.filter(
             target => fields.some(f => target === `${e.name}.${f}`));
         if (reached.length) {
-          errors.push(
+          forcedExcluded.add(qName);
+          exclusionErrors.push(
               `${at}: metric '${qName}' reaches ${
                   reached.map(r => `'${r}', ${why}`).join('; ')}; add '${
                   qName}' to 'metrics_exclude'`);
@@ -3484,7 +3429,8 @@ export function validateProfileCompleteness(
               }
             }, entityMetrics);
         if (reason) {
-          errors.push(
+          forcedExcluded.add(m.name);
+          exclusionErrors.push(
               `${at}: metric '${m.name}' ${reason}; add '${m.name}' to ` +
               `'metrics_exclude'`);
           continue;
@@ -3513,12 +3459,86 @@ export function validateProfileCompleteness(
             q => `'${q}' via AGG, ${unavailableEntityMetrics.get(q)!}`),
       ];
       if (parts.length) {
-        errors.push(
+        forcedExcluded.add(m.name);
+        exclusionErrors.push(
             `${at}: metric '${m.name}' reaches ${parts.join('; ')}; add '${
                 m.name}' to 'metrics_exclude'`);
       }
     }
   }
+  if (dialect) {
+    if (profile.metricsExclude !== '*') {
+      const excludedMetrics = new Set(profile.metricsExclude ?? []);
+      const aggDependents = new Map<string, string[]>();
+      for (const mt of baseModel.metrics ?? []) {
+        if (excludedMetrics.has(mt.name) || !mt.sql ||
+            noSqlReason(mt.sql, OSSIE_SQL) !== undefined) {
+          continue;
+        }
+        for (const ref of ossieAggMetricRefs(mt.sql, entityMetrics!)) {
+          const list = aggDependents.get(ref.qualifiedName) ?? [];
+          if (!list.includes(mt.name)) list.push(mt.name);
+          aggDependents.set(ref.qualifiedName, list);
+        }
+      }
+      for (const {metric: m, owner, qualifiedName} of allMetrics(profiled)) {
+        if (excludedMetrics.has(qualifiedName) || !noTextFor(m, [dialect])) {
+          continue;
+        }
+        // On BigQuery, validateDeployments refuses AGG(source.<measure>)
+        // outright, and model-level metrics calling AGG(E.m) on one cannot
+        // deploy either, so completeness does not advise adding a BIGQUERY text.
+        // Metrics forced into `metrics_exclude` by profile exclusions skip
+        // missing-text advice as well.
+        if (skipBigQueryAggWarning(
+                m, owner ? 'entityMetric' : 'modelMetric', [dialect],
+                baseModel.entities, entityMetrics) ||
+            forcedExcluded.has(qualifiedName)) {
+          continue;
+        }
+        const deps = owner ? (aggDependents.get(qualifiedName) ?? []) : [];
+        const excludeChoice = deps.length === 0 ?
+            `add it to 'metrics_exclude'` :
+            `add it and dependent ${deps.length === 1 ? 'metric' : 'metrics'} ${
+                deps.map(d => `'${d}'`).join(', ')} to 'metrics_exclude'`;
+        // A Spanner deployment refuses any metric the profile leaves in,
+        // so a text for it, written or imported, does not pass there.
+        if (opts.deployedToSpanner) {
+          missingItems.push(metricLabel(qualifiedName));
+          missingDest.push(
+              `${at}: metric '${qualifiedName}' has no expression for ${dialect} or ` +
+              `ANSI_SQL, and this profile's sources are ${dialect}; ${
+                  excludeChoice}, since Spanner has no measures`);
+          continue;
+        }
+        const advice = dialect === 'BIGQUERY' || spannerVerified ?
+            transpileAdvice(baseModel, document, m, opts.transpileOutcomes, {
+              owner: owner && byName.get(owner.name),
+              metricName: m.name,
+              profiles: [
+                ...(baseModel.profiles ?? []),
+                ...(opts.siblingProfiles?.get(document) ?? []),
+                profile,
+              ],
+              sourceDialects: verifiedSourceDialects(opts),
+            }, dialect) :
+            undefined;
+        // Advice that ends with an error comes last.
+        const choices = advice === undefined ?
+            ['give it one', excludeChoice] :
+            advice.endsWith(`'${importCommand('--transpile', baseModel)}'`) ?
+            ['give it one', advice, excludeChoice] :
+            ['give it one', excludeChoice, advice];
+        missingItems.push(metricLabel(qualifiedName));
+        missingDest.push(
+            `${at}: metric '${qualifiedName}' has no expression for ${dialect} or ` +
+            `ANSI_SQL, and this profile's sources are ${dialect}; ${
+                choices.slice(0, -1).join(', ')}, or ${choices.at(-1)}`);
+      }
+    }
+    opts.onMissingTextChecked?.(missingItems, deferredItems);
+  }
+  errors.push(...exclusionErrors);
   // The fields this profile binds, whose SQL the profile writes.
   const own = new Set(profile.entities.flatMap(
       pe => (pe.fields ?? []).map(pf => fieldLabel(pe.name, pf.name))));
@@ -3909,21 +3929,25 @@ export function boundDeclaration(
     return {owner: entityName, field: bindingOn(entityName)!};
   }
   if (strippedOn(entityName)) return undefined;
+  const ancestors = ancestorsOf(entityName, byName);
+  const clearedOwners = new Set<string>();
+  for (const a of ancestors) {
+    if (!bindingOn(a.name) && strippedOn(a.name)) {
+      clearedOwners.add(a.name);
+      for (const anc of ancestorsOf(a.name, byName)) clearedOwners.add(anc.name);
+    }
+  }
   let owner: string|undefined;
   let depth = -1;
-  let cleared = false;
-  for (const a of ancestorsOf(entityName, byName)) {
-    const hasBinding = bindingOn(a.name) !== undefined;
-    const isStripped = !hasBinding && strippedOn(a.name);
-    if (!hasBinding && !isStripped) continue;
+  for (const a of ancestors) {
+    if (clearedOwners.has(a.name) || bindingOn(a.name) === undefined) continue;
     const d = ancestorsOf(a.name, byName).length;
     if (d > depth) {
       depth = d;
-      owner = hasBinding ? a.name : undefined;
-      cleared = isStripped;
+      owner = a.name;
     }
   }
-  return !cleared && owner ? {owner, field: bindingOn(owner)!} : undefined;
+  return owner ? {owner, field: bindingOn(owner)!} : undefined;
 }
 
 // The first column `entityName`'s binding of `field` reads, as written, and

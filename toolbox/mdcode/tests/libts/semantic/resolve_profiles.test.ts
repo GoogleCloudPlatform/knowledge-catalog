@@ -8,7 +8,7 @@ import {beforeAll, describe, expect, spyOn, test} from 'bun:test';
 import * as yaml from 'yaml';
 
 import {expressionProblems} from '../../../src/libts/semantic/expression_checks';
-import {Field, isFieldBound, ProfileEntityBinding, ProfileSpec, SemanticModel} from '../../../src/libts/semantic/ir';
+import {Field, isFieldBound, OSSIE_SQL, ProfileEntityBinding, ProfileSpec, SemanticModel} from '../../../src/libts/semantic/ir';
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import * as loader from '../../../src/libts/semantic/loader';
 import {entityAndMetricWarnings, fromDocument, joinKeyLoadWarnings, loadModels, loadSemanticModels, SemanticModelError} from '../../../src/libts/semantic/loader';
@@ -16,7 +16,7 @@ import {serializeModel} from '../../../src/libts/semantic/osi_converter';
 import {catalogForm} from '../../../src/libts/semantic/pull_update';
 import * as inheritance from '../../../src/libts/semantic/resolve_inheritance';
 import {resolveInheritance} from '../../../src/libts/semantic/resolve_inheritance';
-import {applyProfile, applyProfileFile, CompletenessOptions, filterExcludedMetrics, loadProfileFile, profileFieldsByEntity, profileForDocument, profileProblems, profileSpecOf, pruneUnavailable, sourcesDialect, TEST_ONLY, validateProfileCompleteness, validateProfileConsistency} from '../../../src/libts/semantic/resolve_profiles';
+import {applyProfile, applyProfileFile, boundDeclaration, CompletenessOptions, filterExcludedMetrics, loadProfileFile, profileFieldsByEntity, profileForDocument, profileProblems, profileSpecOf, pruneUnavailable, sourcesDialect, TEST_ONLY, textsOrSql, validateProfileCompleteness, validateProfileConsistency} from '../../../src/libts/semantic/resolve_profiles';
 const {applyBindings} = TEST_ONLY;
 import * as sqlUtils from '../../../src/libts/semantic/sql_expr_utils';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
@@ -6598,8 +6598,8 @@ describe('entities_exclude binding and pruning', () => {
       relationships: [],
     };
     expect(validateProfileCompleteness(model, boundChildSpec)).toEqual([
-      "profile 'ops': field 'VipAccount.status' reads column 'acct_status_col' through the expression it inherits from 'Account'; bind it in 'fields' for this profile, or leave it out in 'fields_exclude'",
       "profile 'ops': field 'VipAccount.weird' inherits an expression from 'Account' that could not be verified column-free; bind it in 'fields' for this profile, or leave it out in 'fields_exclude'",
+      "profile 'ops': field 'VipAccount.status' reads column 'acct_status_col' through the expression it inherits from 'Account'; bind it in 'fields' for this profile, or leave it out in 'fields_exclude'",
     ]);
 
     // 3. Lowercase preferred dialect (`{load: {dialect: 'bigquery'}}`) keeps
@@ -6940,5 +6940,225 @@ describe('entities_exclude binding and pruning', () => {
 
     expect(filterExcludedMetrics(model).map(m => m.name))
         .toEqual(['order_count']);
+  });
+});
+
+describe('Dec 31 profile bugbash fixes (b/602075110, b/602075135, b/602075301, b/602075343)', () => {
+  const BQ = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
+  const SP = (t: string) => `spanner.googleapis.com/projects/p/instances/i/databases/db/tables/${t}`;
+  const CSQL = (t: string) => `cloudsql.googleapis.com/projects/p/locations/us-central1/instances/i/databases/db/schemas/public/tables/${t}`;
+
+  test('diamond inheritance with excluded stripped concrete ancestor avoids false ambiguous-field (b/602075110)', () => {
+    const model = fromDocument({
+      version: '0.3.0.dev0/google',
+      name: 'crm',
+      entities: [
+        {name: 'Party', abstract: true, fields: [{name: 'id', datatype: 'String'}, {name: 'name', datatype: 'String'}]},
+        {name: 'DirectParty', extends: ['Party'], source: BQ('direct'), primary_key: ['id'], fields: [ansiField('id', 'dp_id'), ansiField('name', 'dp_name')]},
+        {name: 'ChannelParty', extends: ['Party'], primary_key: ['id'], fields: []},
+        {name: 'VipCustomer', extends: ['DirectParty', 'ChannelParty'], primary_key: ['id'], fields: []},
+      ],
+    }, {bindingOptional: true}).models[0];
+
+    const bqFld = (name: string, expression: string) =>
+        ({name, expression, dialects: [{dialect: 'BIGQUERY' as const, expression}]});
+    const rebound: ProfileSpec = {
+      name: 'p',
+      entities: [
+        {name: 'ChannelParty', source: BQ('ch'), fields: [bqFld('id', 'ch_id'), bqFld('name', "'ch'")]},
+        {name: 'VipCustomer', source: BQ('vip'), fields: [bqFld('id', 'vip_id'), bqFld('name', 'vip_name')]},
+      ],
+      entitiesExclude: ['DirectParty'],
+      relationships: [],
+    };
+    expect(validateProfileCompleteness(model, rebound)).toEqual([]);
+    const resolvedRebound = resolveInheritance(applyProfile(model, rebound)).model;
+    const vipFields = resolvedRebound.entities.find(e => e.name === 'VipCustomer')!.fields;
+    expect(vipFields.find(f => f.name === 'id')).toMatchObject({type: 'String', expression: 'vip_id'});
+
+    // Inheriting from ChannelParty (constant 'ch' and column ch_id) resolves without ambiguous-field.
+    const inherited: ProfileSpec = {
+      ...rebound,
+      entities: [rebound.entities[0], {name: 'VipCustomer', source: BQ('vip'), fields: [bqFld('id', 'vip_id')]}],
+    };
+    expect(validateProfileCompleteness(model, inherited)).toEqual([]);
+    const appliedInherited = applyProfile(model, inherited);
+    expect(boundDeclaration(appliedInherited, 'VipCustomer', 'name')?.owner).toBe('ChannelParty');
+    expect(resolveInheritance(appliedInherited).model.entities.find(e => e.name === 'VipCustomer')!
+               .fields.find(f => f.name === 'name')?.expression).toBe("'ch'");
+
+    // Deeper excluded stripped branch (depth 2) never shadows shallower active bound sibling (depth 1).
+    const deep = fromDocument({
+      version: '0.3.0.dev0/google',
+      name: 'crm',
+      entities: [
+        {name: 'Party', abstract: true, fields: [{name: 'id', datatype: 'String'}, {name: 'tier', datatype: 'String'}]},
+        {name: 'Mid', abstract: true, extends: ['Party'], fields: []},
+        {name: 'DirectParty', extends: ['Mid'], source: BQ('direct'), primary_key: ['id'], fields: [ansiField('id', 'dp_id'), ansiField('tier', 'dp_tier')]},
+        {name: 'ChannelParty', extends: ['Party'], primary_key: ['id'], fields: []},
+        {name: 'VipCustomer', extends: ['DirectParty', 'ChannelParty'], primary_key: ['id'], fields: []},
+      ],
+    }, {bindingOptional: true}).models[0];
+    const deepProfile: ProfileSpec = {
+      name: 'p',
+      entities: [
+        {name: 'ChannelParty', source: BQ('ch'), fields: [bqFld('id', 'ch_id'), bqFld('tier', 'ch_tier')]},
+        {name: 'VipCustomer', source: BQ('vip'), fields: [bqFld('id', 'vip_id')]},
+      ],
+      entitiesExclude: ['DirectParty'],
+      relationships: [],
+    };
+    expect(boundDeclaration(applyBindings(deep, deepProfile).model, 'VipCustomer', 'tier')?.owner)
+        .toBe('ChannelParty');
+    expect(validateProfileCompleteness(deep, deepProfile)).toEqual([
+      "profile 'p': field 'VipCustomer.tier' reads column 'ch_tier' through the expression it inherits from 'ChannelParty'; bind it in 'fields' for this profile, or leave it out in 'fields_exclude'",
+    ]);
+
+    // Active bound Party -> DirectParty (stripped) and Party -> ChannelParty (unbound): no fall-through to Party.
+    const activeParent = fromDocument({
+      version: '0.3.0.dev0/google',
+      name: 'crm',
+      entities: [
+        {name: 'Party', source: BQ('party'), primary_key: ['id'], fields: [ansiField('id', 'p_id'), ansiField('tier', 'p_tier')]},
+        {name: 'DirectParty', extends: ['Party'], source: BQ('direct'), primary_key: ['id'], fields: [ansiField('id', 'dp_id'), ansiField('tier', 'dp_tier')]},
+        {name: 'ChannelParty', extends: ['Party'], primary_key: ['id'], fields: []},
+        {name: 'VipCustomer', extends: ['DirectParty', 'ChannelParty'], primary_key: ['id'], fields: []},
+      ],
+    }, {bindingOptional: true}).models[0];
+    const noFallthrough: ProfileSpec = {
+      name: 'p',
+      entities: [
+        {name: 'Party', source: BQ('p_v2'), fields: [bqFld('id', 'p_id'), bqFld('tier', "'party_lit'")]},
+        {name: 'ChannelParty', source: BQ('ch'), fields: [bqFld('id', 'ch_id')], fieldsExclude: ['tier']},
+        {name: 'VipCustomer', source: BQ('vip'), fields: [bqFld('id', 'vip_id')]},
+      ],
+      entitiesExclude: ['DirectParty'],
+      relationships: [],
+    };
+    const appliedNoFall = applyBindings(activeParent, noFallthrough).model;
+    expect(boundDeclaration(appliedNoFall, 'VipCustomer', 'tier')).toBeUndefined();
+    expect(isFieldBound(resolveInheritance(appliedNoFall).model.entities.find(e => e.name === 'VipCustomer')!
+                            .fields.find(f => f.name === 'tier')!)).toBe(false);
+    expect(validateProfileCompleteness(activeParent, noFallthrough)).toEqual([
+      "profile 'p': field 'VipCustomer.tier' reads column 'dp_tier' through the expression it inherits from 'DirectParty'; bind it in 'fields' for this profile, or leave it out in 'fields_exclude'",
+    ]);
+  });
+
+  test('textsOrSql(f, null) checks portable sql-only bindings on unread Spanner and Cloud SQL while skipping shadowed dialects (b/602075135)', () => {
+    expect(textsOrSql({sql: 'o_note'}, null)).toEqual([{text: 'o_note', dialect: OSSIE_SQL}]);
+    expect(textsOrSql({sql: 'o_note', dialects: [{dialect: 'SPANNER', expression: 'sp_note'}]}, null)).toEqual([]);
+    expect(textsOrSql({sql: 'o_note', expression: 'o_note'}, null)).toEqual([]);
+    expect(textsOrSql({sql: 'o_note', importedExpression: 'o_note', importedDialect: 'POSTGRES'}, null)).toEqual([]);
+
+    const model = fromDocument({
+      version: '0.3.0.dev0/google',
+      name: 'sales',
+      entities: [{
+        name: 'orders',
+        primary_key: ['id'],
+        fields: [
+          {name: 'id', expression: sqlExpr('o_id')},
+          {name: 'note', expression: sqlExpr('o_note')},
+          {name: 'amount', expression: sqlExpr('o_amt')},
+          {name: 'shadowed', expression: {sql: 'o_sh', nonportable_dialects: [{dialect: 'SPANNER', expression: 'sp_sh'}]}},
+        ],
+        metrics: [{name: 'rev', expression: sqlExpr('SUM(amount)')}],
+      }],
+      metrics: [
+        {name: 'total_rev', expression: sqlExpr('AGG(orders.rev)')},
+        {name: 'total_amt', expression: sqlExpr('SUM(orders.amount)')},
+        {name: 'shadowed_amt', expression: {sql: 'SUM(orders.amount)', nonportable_dialects: [{dialect: 'SPANNER', expression: 'COUNT(orders.id)'}]}},
+      ],
+    }, {bindingOptional: true}).models[0];
+
+    for (const [name, source] of [['sp', SP('orders')], ['csql', CSQL('orders')]] as const) {
+      const profile: ProfileSpec = {
+        name,
+        entities: [{name: 'orders', source, fields: [{name: 'id', sql: 'id'}], fieldsExclude: ['amount']}],
+        relationships: [],
+      };
+      expect(validateProfileCompleteness(model, profile)).toEqual([
+        `profile '${name}': field 'orders.note' reads column 'o_note' through its model file expression; bind it in 'fields' for this profile, or leave it out in 'fields_exclude'`,
+        `profile '${name}': metric 'orders.rev' reaches 'orders.amount', which this profile excludes; add 'orders.rev' to 'metrics_exclude'`,
+        `profile '${name}': metric 'total_rev' reaches 'orders.rev' via AGG, which reaches excluded field 'orders.amount'; add 'total_rev' to 'metrics_exclude'`,
+        `profile '${name}': metric 'total_amt' reaches 'orders.amount', which this profile excludes; add 'total_amt' to 'metrics_exclude'`,
+      ]);
+      const {model: pruned, report} = pruneUnavailable(applyBindings(model, profile).model, name, null);
+      expect(report.droppedMetrics.map(d => d.name)).toEqual(['orders.rev', 'total_rev', 'total_amt']);
+      expect(pruned.metrics.map(m => m.name)).toEqual(['shadowed_amt']);
+    }
+  });
+
+  test.each([true, false])('skips missing-text give-it-one/--transpile advice for metrics forced into metrics_exclude (refusesMissingText=%s, b/602075301)', (refusesMissingText) => {
+    const model = fromDocument({
+      version: '0.3.0.dev0/google',
+      name: 'sales',
+      entities: [{
+        name: 'orders',
+        primary_key: ['id'],
+        fields: [
+          {name: 'id', expression: sqlExpr('o_id')},
+          {name: 'amount', expression: sqlExpr('o_amt')},
+        ],
+        metrics: [{name: 'rev', expression: sqlExpr('SUM(amount)')}],
+      }],
+      metrics: [
+        {name: 'total_rev', expression: sqlExpr('AGG(orders.rev)')},
+        {name: 'total_amt', expression: sqlExpr('SUM(orders.amount)')},
+      ],
+    }, {bindingOptional: true}).models[0];
+
+    // Case 1: orders.rev is already excluded; total_rev cascades via AGG and total_amt reads excluded amount.
+    const warnings1: string[] = [];
+    const errors1 = validateProfileCompleteness(model, {
+      name: 'p',
+      entities: [{name: 'orders', source: BQ('orders'), fields: [{name: 'id', expression: 'id', dialects: [{dialect: 'BIGQUERY', expression: 'id'}]}], fieldsExclude: ['amount']}],
+      relationships: [],
+      metricsExclude: ['orders.rev'],
+    }, warnings1, {refusesMissingText});
+    expect(errors1).toEqual([
+      "profile 'p': metric 'total_rev' reaches 'orders.rev' via AGG, which this profile excludes; add 'total_rev' to 'metrics_exclude'",
+      "profile 'p': metric 'total_amt' reaches 'orders.amount', which this profile excludes; add 'total_amt' to 'metrics_exclude'",
+    ]);
+    expect([...errors1, ...warnings1].join('\n')).not.toMatch(/give it one|--transpile|has no expression for/);
+
+    // Case 2: orders.rev is not yet excluded (reads excluded amount) and total_rev cascades from it.
+    const warnings2: string[] = [];
+    const errors2 = validateProfileCompleteness(model, {
+      name: 'p',
+      entities: [{name: 'orders', source: BQ('orders'), fields: [{name: 'id', expression: 'id', dialects: [{dialect: 'BIGQUERY', expression: 'id'}]}], fieldsExclude: ['amount']}],
+      relationships: [],
+    }, warnings2, {refusesMissingText});
+    expect(errors2).toEqual([
+      "profile 'p': metric 'orders.rev' reaches 'orders.amount', which this profile excludes; add 'orders.rev' to 'metrics_exclude'",
+      "profile 'p': metric 'total_rev' reaches 'orders.rev' via AGG, which reaches excluded field 'orders.amount'; add 'total_rev' to 'metrics_exclude'",
+      "profile 'p': metric 'total_amt' reaches 'orders.amount', which this profile excludes; add 'total_amt' to 'metrics_exclude'",
+    ]);
+    expect([...errors2, ...warnings2].join('\n')).not.toMatch(/give it one|--transpile|has no expression for/);
+  });
+
+  test('vanilla 0.3.0.dev0 GOOGLE-block profiles reject actions and omit actions from allowed keys (b/602075343)', () => {
+    for (const actions of [[], [{name: 'ghost', executor: null}]]) {
+      expect(() => profileSpecOf({name: 'p', actions}, 'p', {version: '0.3.0.dev0'}))
+          .toThrow("profile 'p' sets 'actions', which version '0.3.0.dev0' does not support; actions require '0.3.0.dev0/google'");
+    }
+    expect(() => profileSpecOf({name: 'p', bogus: 1}, 'p', {version: '0.3.0.dev0'}))
+        .toThrow(/unknown key 'bogus'/);
+    try {
+      profileSpecOf({name: 'p', bogus: 1}, 'p', {version: '0.3.0.dev0'});
+    } catch (err: any) {
+      expect(err.message).not.toContain("'actions'");
+    }
+    const vanillaWithActions = yaml.stringify({
+      version: '0.3.0.dev0',
+      name: 'shop',
+      datasets: [{name: 'orders', source: BQ('orders'), primary_key: ['id'], fields: [ansiField('id')]}],
+      nonportable_extensions: [{
+        vendor_name: 'GOOGLE',
+        data: {profiles: [{name: 'p', entities: [{name: 'orders', source: BQ('orders'), fields: [ansiField('id')]}], actions: []}]},
+      }],
+    });
+    expect(() => loadModels(vanillaWithActions))
+        .toThrow("profile 'p' sets 'actions', which version '0.3.0.dev0' does not support");
   });
 });

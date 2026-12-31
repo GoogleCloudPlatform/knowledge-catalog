@@ -1536,9 +1536,8 @@ metrics:
   - name: CloseBooks
     executor: {sql: {statements: ["UPDATE ledger SET closed = TRUE"]}}
 `;
-  // Push checks a profile without its own actions too, so a GOOGLE block
-  // profile that binds an action the vanilla model cannot declare counts as
-  // the catalog's.
+  // A vanilla model carrying a GOOGLE block profile stays byte-for-byte on
+  // pull after push.
   const ansiObj = (expression: string) =>
       ({nonportable_dialects: [{dialect: 'ANSI_SQL', expression}]});
   const BLOCK_DATA = {profiles: [{
@@ -1563,17 +1562,14 @@ metrics:
               .trimEnd()
               .replace(/^/gm, '      ') +
           '\n');
-  const WITH_BLOCK_ACTION = withBlock({profiles: [{
-    ...BLOCK_DATA.profiles[0],
-    actions: [{name: 'Refund', executor: null}],
-  }]});
+  const WITH_BLOCK_PROFILE = withBlock(BLOCK_DATA);
   for (const [flavor, files] of [
     ['Google-flavor', {'commerce.yaml': MODEL, 'commerce.profile.prod.yaml': PROFILE}],
     ['vanilla', {'commerce.yaml': VANILLA}],
     ['Google-flavor with a sql action',
      {'commerce.yaml': WITH_SQL_ACTION, 'commerce.profile.prod.yaml': PROFILE}],
-    ['vanilla with a GOOGLE block profile that binds an action',
-     {'commerce.yaml': WITH_BLOCK_ACTION}],
+    ['vanilla with a GOOGLE block profile',
+     {'commerce.yaml': WITH_BLOCK_PROFILE}],
     // Push stores a sidecar's text with LF line endings and without trailing
     // blank lines, so a sidecar that reads as the catalog's overview keeps its
     // bytes.
@@ -2897,6 +2893,26 @@ describe('a pull', () => {
     // Pull reads no Spanner table's dialect, and still checks an
     // entity-qualified profile field expression.
     ['with an entity-qualified profile field', ...QUALIFIED_FIELD,
+     'commerce.profile.prod.yaml'],
+    // Pull reads no Spanner table's dialect, and still checks portable sql-only
+    // bindings for unrestated columns (b/602075135).
+    ['with an unrestated portable sql field on unread Spanner',
+     {...SECOND_GEN,
+      entities: [{
+        name: 'Customer', dataSource: '', keys: ['id'],
+        fields: [{name: 'id', sql: 'c_id'}, {name: 'note', sql: 'c_note'}],
+      }],
+      profiles: [{
+        name: 'prod',
+        entities: [{
+          name: 'Customer', source: `${SPANNER}/customer`,
+          fields: [{name: 'id', sql: 'c_id'}],
+        }],
+        relationships: [],
+      }]},
+     "[commerce.profile.prod.yaml] profile 'prod': field 'Customer.note' " +
+         "reads column 'c_note' through its model file expression; bind it " +
+         "in 'fields' for this profile, or leave it out in 'fields_exclude'.",
      'commerce.profile.prod.yaml'],
     // The catalog lists its profiles in its own order. Push lists them by
     // name.
