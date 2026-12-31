@@ -148,10 +148,17 @@ const V2_ASPECT_TYPES = new Map([
   ['semantic-model', ['semantic-model', ...OBJECT_ASPECTS]],
   [
     'semantic-entity',
-    ['semantic-entity', 'schema', 'sql-expressions', ...OBJECT_ASPECTS]
+    [
+      'semantic-entity', 'schema', 'sql-expressions', ...OBJECT_ASPECTS,
+      'semantic-extended-metadata',
+    ],
   ],
   [
-    'semantic-metric', ['semantic-metric', 'sql-expressions', ...OBJECT_ASPECTS]
+    'semantic-metric',
+    [
+      'semantic-metric', 'sql-expressions', ...OBJECT_ASPECTS,
+      'semantic-extended-metadata',
+    ],
   ],
   ['semantic-relationship', ['semantic-relationship', ...OBJECT_ASPECTS]],
 ]);

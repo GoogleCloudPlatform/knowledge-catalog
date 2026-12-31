@@ -43,7 +43,7 @@ _MIN_CHARS = 4
 # at least this long to avoid masking common short words.
 _MIN_MULTILINE_LINE_CHARS = 8
 _USER_INFO_KEY_SUFFIXES = ("user.info", "user_info")
-_HOST_PORT_KEY_SUFFIXES = ("host_port",)
+_HOST_PORT_KEY_SUFFIXES = ("host_port", "_host", ".host")
 _JDBC_SECRET_KEY_MARKERS = (
     "PASS",
     "PWD",
@@ -81,6 +81,14 @@ _AUTH_HEADER_BASIC_RE = re.compile(
 _STANDALONE_BASIC_RE = re.compile(
     r"\b(Basic)([ \t]+)([A-Za-z0-9+/=]{4,})", re.IGNORECASE
 )
+_AUTH_HEADER_APIKEY_RE = re.compile(
+    r"(\bAuthorization['\"]?[ \t]*[:=][ \t]*['\"]?ApiKey)([ \t]+)"
+    r"[^\s'\"`,;)}\]]+",
+    re.IGNORECASE,
+)
+_STANDALONE_APIKEY_RE = re.compile(
+    r"\b(ApiKey)([ \t]+)([A-Za-z0-9+/=]{4,})", re.IGNORECASE
+)
 _GOOGLE_OAUTH_TOKEN_RE = re.compile(
     r"(?<![A-Za-z0-9])ya29\.[A-Za-z0-9._~+/-]+=*"
 )
@@ -104,7 +112,11 @@ def secret_texts(
   """
   printable = {
       profile.key_setting,
-      *profile.recipe_settings,
+      *(
+          setting
+          for setting in profile.recipe_settings
+          if not _is_host_port_key(setting)
+      ),
       *profile.printable_settings,
   }
   printable.update(rule.setting for rule in profile.recipe_rules)
@@ -189,7 +201,8 @@ def _is_user_info_key(key: Any) -> bool:
 
 def _is_host_port_key(key: Any) -> bool:
   """Returns whether `key` names a `host:port` connection setting."""
-  return str(key).lower().endswith(_HOST_PORT_KEY_SUFFIXES)
+  lower = str(key).lower()
+  return lower == "host" or lower.endswith(_HOST_PORT_KEY_SUFFIXES)
 
 
 def _collect(
@@ -203,6 +216,7 @@ def _collect(
   if isinstance(value, str):
     extras = [
         *_url_secrets(value),
+        *_url_host_port_secrets(value),
         *url_query_secrets(value),
         *_jdbc_prop_secrets(value),
         *_multiline_variants(value),
@@ -232,14 +246,99 @@ def _collect(
       )
 
 
+def _extract_host_port_parts(host_port: str) -> list[str]:
+  """Extracts `host:port`, `host`, and numeric `port` from one authority."""
+  host_port = host_port.strip()
+  if not host_port:
+    return []
+  if host_port.startswith("["):
+    host, sep, tail = host_port[1:].partition("]")
+    if not sep:
+      return []
+    if tail and not (tail.startswith(":") and tail[1:].isdigit()):
+      return []
+    port = tail[1:] if tail.startswith(":") else ""
+    return [part for part in (host_port, host, port) if part]
+  if ":" in host_port:
+    host, _, port = host_port.rpartition(":")
+    if ":" in host or not port.isdigit():
+      return []
+    return [part for part in (host_port, host, port) if part]
+  return [host_port]
+
+
+def _looks_like_hostname(host_port: str) -> bool:
+  """Returns whether `host_port` resembles a host rather than userinfo text."""
+  if host_port.startswith("["):
+    return "]" in host_port
+  host = host_port.rpartition(":")[0] if ":" in host_port else host_port
+  return "." in host or host.lower() == "localhost"
+
+
+def _url_host_port_secrets(value: str) -> Sequence[str]:
+  """Returns host:port, host, and numeric port parts from URL authorities."""
+  if "://" not in value:
+    return ()
+  secrets: list[str] = []
+  for url in _MULTI_URL_SPLIT_RE.split(value):
+    _, separator, rest = url.partition("://")
+    if not separator:
+      continue
+    authority = _AUTHORITY_END_RE.split(rest, maxsplit=1)[0].split(";", 1)[0]
+    candidates: list[str] = []
+    if "@" in authority:
+      if (
+          "," in authority
+          and len([p for p in authority.split(",") if "@" in p]) > 1
+      ):
+        for item in authority.split(","):
+          candidates.append(item.rsplit("@", 1)[1] if "@" in item else item)
+      else:
+        candidates.extend(authority.rsplit("@", 1)[1].split(","))
+      # If the password contained both an unescaped `@` and a delimiter (`/`,
+      # `?`, `#`, `;`), `authority` was cut mid-password so none of the
+      # `authority` candidates look like hostnames while the real `@host`
+      # remains in `rest[len(authority):]`. Keep the hostname check so URLs
+      # like `https://user:pass@api.internal.example/users/alice@corp.example`
+      # do not add path emails as host secrets.
+      if "@" in rest[len(authority) :] and not any(
+          _looks_like_hostname(c.strip()) for c in candidates
+      ):
+        after_at = _AUTHORITY_END_RE.split(
+            rest.rsplit("@", 1)[1], maxsplit=1
+        )[0].split(";", 1)[0]
+        if after_at:
+          candidates.extend(after_at.split(","))
+    elif "@" in rest:
+      # Unescaped `/` (or `?`/`#`/`;`) in password/token splits the authority
+      # before `@`. Always extract the real host after the last `@`, and keep
+      # `authority` only when it looks like a real hostname (e.g. an email in a
+      # URL path like `https://example.com/users/alice@corp.com`).
+      after_at = _AUTHORITY_END_RE.split(
+          rest.rsplit("@", 1)[1], maxsplit=1
+      )[0].split(";", 1)[0]
+      if after_at:
+        candidates.extend(after_at.split(","))
+      if authority and _looks_like_hostname(authority):
+        candidates.extend(authority.split(","))
+    elif authority:
+      candidates.extend(authority.split(","))
+    for candidate in candidates:
+      secrets.extend(_extract_host_port_parts(candidate))
+  return secrets
+
+
 def _host_port_secrets(value: str) -> Sequence[str]:
-  """Returns the host and numeric port parts of a `host:port` setting value."""
-  if "://" in value or ":" not in value:
+  """Returns the host and numeric port parts of a `host[:port]` setting value."""
+  if "://" in value or (":" not in value and "," not in value):
     return ()
   secrets: list[str] = []
   for item in value.split(","):
     token = item.strip()
-    if not token or ":" not in token:
+    if not token:
+      continue
+    if ":" not in token:
+      secrets.append(token)
       continue
     if token.startswith("["):
       host, sep, rest = token[1:].partition("]")
@@ -455,18 +554,20 @@ def _replace_standalone_basic(match: re.Match[str]) -> str:
 
 
 def redact_bearer_tokens(text: str) -> str:
-  """Masks HTTP Bearer/Basic auth credentials and Google OAuth tokens in `text`.
+  """Masks HTTP Bearer/Basic/ApiKey credentials and Google OAuth tokens.
 
   Args:
     text: Text that may contain HTTP authorization headers or access tokens.
 
   Returns:
-    The text with Bearer/Basic credentials and `ya29.*` tokens replaced by
-    `***`.
+    The text with Bearer/Basic/ApiKey credentials and `ya29.*` tokens replaced
+    by `***`.
   """
   text = _BEARER_TOKEN_RE.sub(rf"\1\2{MASK}", text)
   text = _AUTH_HEADER_BASIC_RE.sub(rf"\1\2{MASK}", text)
   text = _STANDALONE_BASIC_RE.sub(_replace_standalone_basic, text)
+  text = _AUTH_HEADER_APIKEY_RE.sub(rf"\1\2{MASK}", text)
+  text = _STANDALONE_APIKEY_RE.sub(_replace_standalone_basic, text)
   return _GOOGLE_OAUTH_TOKEN_RE.sub(MASK, text)
 
 

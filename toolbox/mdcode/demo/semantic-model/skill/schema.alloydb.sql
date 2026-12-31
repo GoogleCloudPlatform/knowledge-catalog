@@ -10,14 +10,16 @@
 --
 -- PostgreSQL folds an unquoted identifier to lower case, so a schema written in
 -- CamelCase would answer to names it was not written in. Everything here is
--- lower case, and the runtime double-quotes every identifier it generates, so
--- what the profile says a column is called is what reaches the database.
+-- lower case, and `kcmd skills-generate` double-quotes every identifier it
+-- generates, so what the profile says a column is called is what reaches the
+-- database.
 --
 -- Money is numeric rather than double precision, for the same reason as on the
 -- Spanner side: an order's total is an exact sum of exact amounts, and binary
 -- floating point does not keep that promise.
 --
--- Applied with `psql -f`; see the README for the command. As on the Spanner
+-- Applied with `psql -h <host> -U <user> -d semantic_skill_demo -f schema.alloydb.sql`
+-- (see section 9 of the README). As on the Spanner
 -- side, the tables exist before the model is pushed -- though on AlloyDB there
 -- is no graph to push, which is why the `alloydb` deployment in commerce.yaml
 -- targets a database and stops there.

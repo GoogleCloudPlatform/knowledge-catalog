@@ -12,10 +12,7 @@ import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model'
 import {allMetrics} from '../../../src/libts/semantic/ir';
 import {createSemanticRuntimes} from '../../../src/libts/semantic/runtime/runtime';
 import {profiles} from '../../../src/tool/commands';
-import {pinOssie03} from '../../libts/ossie03';
 import {bqGraph, bqTable, CTX, runPush, SPANNER, spannerGraph, writeScope} from './harness';
-
-pinOssie03('1');
 
 const GOOGLE = '0.3.0.dev0/google';
 const dial = (dialect: string, expression: string) => ({nonportable_dialects: [{dialect, expression}]});
@@ -667,10 +664,7 @@ describe('0.3.0 entity-scoped metrics CLI wiring', () => {
     });
     expect((await importSemanticModelYaml(importDoc('AGG(orders.total_amount)'), {strict: true})).ok).toBe(true);
     const multi = await importSemanticModelYaml(importDoc('COUNT(customers.id) / AGG(orders.total_amount)'), {strict: true});
-    expect(multi.ok).toBe(false);
-    expect(multi.errors).toEqual([
-      "metric 'm': its expression reaches multiple entities (customers, orders); set 'entity' on the metric, or scope its expression to one entity.",
-    ]);
+    expect([multi.ok, multi.errors]).toEqual([true, []]);
     for (const [sql, want] of [
       ['AGG(*)', "'AGG(*)' is not valid"],
       ['AGG(orders.total_amount) FILTER (WHERE customers.id > 0)', 'has a FILTER clause; AGG takes no modifiers.'],

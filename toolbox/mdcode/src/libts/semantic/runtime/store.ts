@@ -19,7 +19,7 @@ import {AlloyDbClient, Instance} from '../../gcp/alloydb';
 import {ApiResult} from '../../gcp/api';
 import {AlloyDbTarget, deploymentTargetError, googleDeploymentTargets, ParsedDeploymentTarget, resolveModelDeployments, tablesOutsideTarget} from '../deployment_target';
 import {ProfileSpec, SemanticModel} from '../ir';
-import {asResourceName, databaseOf, extensionsKey, flavorOf, listed, writtenSource} from '../loader';
+import {asResourceName, databaseOf, flavorOf, listed, writtenSource} from '../loader';
 import {DEFAULT_PROFILE} from '../resolve_profiles';
 
 
@@ -275,7 +275,7 @@ export function resolveStore(
   }
   if (!declared) {
     const declare = vanilla ?
-        ` In a GOOGLE ${extensionsKey(model.version)} block on the model, ` +
+        ` In a GOOGLE nonportable_extensions block on the model, ` +
             `declare a deployment in 'deployments' whose target names a ` +
             `database.` :
         ` Declare a deployment in 'deployments' whose target names a ` +

@@ -6,6 +6,7 @@ NODE TABLES (
     PROPERTIES(
       id,
       loyalty_tier,
+      city_id,
       full_name,
       email
     )
@@ -54,4 +55,4 @@ EDGE TABLES (
 );
 
 -- warnings --
--- metric 'total_cities' is not emitted: Spanner Graph has no MEASURE, so model-level metrics have no home in it
+-- metric 'total_cities' is not emitted: Spanner Graph has no MEASURE, so metrics have no home in it

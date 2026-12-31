@@ -266,6 +266,55 @@
       "required": ["name", "expression"],
       "additionalProperties": false
     },
+    "Source": {
+      "description": "A reference to a table or view, or a query. A string has a consumer-specific meaning. An object is identified by `kind`.",
+      "type": ["string", "object"],
+      "if": {
+        "type": "string"
+      },
+      "then": {
+        "minLength": 1
+      },
+      "else": {
+        "required": ["kind"],
+        "properties": {
+          "kind": {
+            "enum": ["table"],
+            "description": "What the source is. Later versions may add kinds."
+          }
+        },
+        "if": {
+          "properties": {
+            "kind": {
+              "const": "table"
+            }
+          }
+        },
+        "then": {
+          "$ref": "#/$defs/TableSource"
+        }
+      }
+    },
+    "TableSource": {
+      "type": "object",
+      "description": "A table or view",
+      "properties": {
+        "kind": {
+          "const": "table"
+        },
+        "identifier": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "description": "Name parts, outermost first; the last part names the table or view. Each part is one name as stored."
+        }
+      },
+      "required": ["kind", "identifier"],
+      "additionalProperties": false
+    },
     "Dataset": {
       "type": "object",
       "description": "Logical dataset representing a business entity (fact or dimension table)",
@@ -276,9 +325,7 @@
           "description": "Unique identifier for the dataset"
         },
         "source": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Reference to underlying physical table/view (database.schema.table) or query"
+          "$ref": "#/$defs/Source"
         },
         "primary_key": {
           "type": "array",

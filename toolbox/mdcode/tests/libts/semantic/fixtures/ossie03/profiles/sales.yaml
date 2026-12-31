@@ -1,0 +1,50 @@
+# A combined single-file model (0.3.0.dev0/google): the logical declarations
+# and an inline physical binding (the implicit `default` profile) in one file,
+# the form a model has before any profile exists. Every field is bound to a
+# column here, so the `dev` deployment uses these bindings with no profile.
+# Primary keys and join lists name declared fields (`id`, `customerId`). The
+# profiles beside it re-declare the columns each store serves:
+#   - prod:  an environment swap with the same columns in a different project/dataset.
+#   - remap: a store that renamed a column and does not carry `discount`.
+version: "0.3.0.dev0/google"
+name: sales
+deployments:
+  - name: dev
+    target: bigquery.googleapis.com/projects/acme-dev/datasets/sales/propertyGraphs/sales
+  - name: prod
+    target: bigquery.googleapis.com/projects/acme-prod/datasets/sales/propertyGraphs/sales
+    profile: prod
+  - name: remap
+    target: bigquery.googleapis.com/projects/acme-eu/datasets/sales/propertyGraphs/sales
+    profile: remap
+entities:
+  - name: Customer
+    source: bigquery.googleapis.com/projects/acme-dev/datasets/sales/tables/customers
+    primary_key: [id]
+    fields:
+      - { name: id, label: Customer ID, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: customer_id }] } }
+      - { name: name, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: customer_name }] } }
+  - name: Order
+    source: bigquery.googleapis.com/projects/acme-dev/datasets/sales/tables/orders
+    primary_key: [id]
+    fields:
+      - { name: id, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: order_id }] } }
+      - { name: customerId, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: customer_id }] } }
+      - { name: amount, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: amount }] } }
+      - { name: discount, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: discount }] } }
+relationships:
+  - name: placed_by
+    from: Order
+    to: Customer
+    from_columns: [customerId]
+    to_columns: [id]
+metrics:
+  - name: order_count
+    expression:
+      nonportable_dialects: [{ dialect: ANSI_SQL, expression: COUNT(Order.id) }]
+  - name: total_amount
+    expression:
+      nonportable_dialects: [{ dialect: ANSI_SQL, expression: SUM(Order.amount) }]
+  - name: total_discount
+    expression:
+      nonportable_dialects: [{ dialect: ANSI_SQL, expression: SUM(Order.discount) }]

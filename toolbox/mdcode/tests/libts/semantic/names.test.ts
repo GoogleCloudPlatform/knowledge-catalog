@@ -2,12 +2,12 @@
 
 import {describe, expect, test} from 'bun:test';
 
-import {declaredName, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem, qualifierCaseError} from '../../../src/libts/semantic/names';
+import {declaredName, MAX_ENTRY_DESCRIPTION, MAX_FILENAME_BYTES, NameKind, NameLookup, nameProblem, overlongFileNameError, overlongPathComponent, qualifierCaseError} from '../../../src/libts/semantic/names';
 
 const KINDS: NameKind[] =
-    ['model', 'profile', 'deployment', 'entity', 'metric', 'relationship', 'field'];
+    ['model', 'profile', 'deployment', 'entity', 'dataset', 'metric', 'relationship', 'field'];
 const WITH_HYPHEN: NameKind[] = ['model', 'profile', 'deployment'];
-const IN_SQL: NameKind[] = ['entity', 'metric', 'relationship'];
+const IN_SQL: NameKind[] = ['entity', 'dataset', 'metric', 'relationship'];
 
 describe('nameProblem', () => {
   test('each kind accepts a plain name and rejects a slash, a leading digit or a space', () => {
@@ -35,9 +35,9 @@ describe('nameProblem', () => {
     }
   });
 
-  test('a name may have 500 characters, a field name 300', () => {
+  test('a model, profile or deployment name may have 500 characters; SQL identifier names 128', () => {
     for (const kind of KINDS) {
-      const max = kind === 'field' ? 300 : 500;
+      const max = WITH_HYPHEN.includes(kind) ? 500 : 128;
       expect(nameProblem(kind, 'a'.repeat(max))).toBeUndefined();
       expect(nameProblem(kind, 'a'.repeat(max + 1)))
           .toContain(`is ${max + 1} characters long; names may be at most ${max} characters.`);
@@ -62,7 +62,7 @@ describe('nameProblem', () => {
         '^[A-Za-z][A-Za-z0-9_-]*$: a letter, then letters, digits, underscores or hyphens.');
     expect(nameProblem('field', 'order date')).toBe(
         "Field name 'order date' is not valid; names must match " +
-        '^[A-Za-z_][A-Za-z0-9_]{0,299}$: a letter or underscore, then letters, digits or ' +
+        '^[A-Za-z_][A-Za-z0-9_]{0,127}$: a letter or underscore, then letters, digits or ' +
         'underscores.');
   });
 
@@ -99,5 +99,37 @@ describe('qualifierCaseError', () => {
                'w', {qualifier: 'Orders', name: 'a', quotedQualifier: true}, ['orders']))
         .toBe("w: 'Orders.a' uses qualifier 'Orders', which differs in case from " +
               "entity 'orders'.");
+  });
+});
+
+describe('overlongFileNameError', () => {
+  test.each([
+    ['255 ASCII bytes fits', 'a'.repeat(250) + '.yaml', undefined],
+    ['256 ASCII bytes fails', 'a'.repeat(251) + '.yaml', 256],
+    ['255 UTF-8 bytes fits', '€'.repeat(85), undefined],
+    ['258 UTF-8 bytes fails', '€'.repeat(86), 258],
+    ['multi-segment overlong directory fails', `${'m'.repeat(256)}/entities/Item.overview.md`, 256],
+  ])('%s', (_, filePath, expectedBytes) => {
+    expect(MAX_FILENAME_BYTES).toBe(255);
+    expect(overlongPathComponent(filePath)?.bytes).toBe(expectedBytes);
+    const err = overlongFileNameError('m', filePath, 'short');
+    if (expectedBytes === undefined) {
+      expect(err).toBeUndefined();
+    } else {
+      expect(err).toContain(`${expectedBytes} UTF-8 bytes long`);
+      expect(err).toContain('at most 255 bytes');
+      if (filePath.includes('/')) expect(err).toContain('filename component');
+    }
+  });
+
+  test('shortens long document names and distinguishes explicit output paths', () => {
+    const longDoc = `M${'x'.repeat(250)}`;
+    const err = overlongFileNameError(longDoc, `${longDoc}.yaml`, longDoc);
+    expect(err).toContain(`(${'M' + 'x'.repeat(39)}...)`);
+    expect(err).not.toContain(longDoc);
+
+    const outErr = overlongFileNameError('m', `/tmp/${longDoc}.yaml`, undefined, 'output');
+    expect(outErr).toContain('of output path');
+    expect(outErr).not.toContain('reconstructed');
   });
 });

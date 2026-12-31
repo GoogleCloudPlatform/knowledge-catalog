@@ -48,6 +48,7 @@ import {Entry} from '../gcp/dataplex';
 
 import {Constraint, CONSTRAINT_SEVERITIES, ConstraintSeverity, SemanticModel, VIOLATION_EFFECTS, ViolationEffect} from './ir';
 import {aiContextAspectValue, aiContextFromAspect, CONSTRAINT_TYPE_ID, customAspectKey, customAspectTypeName, customEntryTypeName} from './kc_custom_types';
+import {scopedEntrySlug} from './kc_ids';
 
 // Full resource name of the constraint entry type for a destination.
 export function constraintEntryTypeName(dest: {project: string}): string {
@@ -85,11 +86,11 @@ export interface ConstraintEmitContext {
   claim(entryId: string, label: string): boolean;
 }
 
-// The entry id of one constraint: `<model>.constraints.<name>`, alongside
-// `<model>.actions.<name>`.
+// The entry id of one constraint: `<model>.constraints.<slug>`, alongside
+// `<model>.actions.<slug>`.
 export function constraintEntryId(
     modelId: string, constraintName: string): string {
-  return `${modelId}.constraints.${slug(constraintName)}`;
+  return `${modelId}.constraints.${scopedEntrySlug(constraintName)}`;
 }
 
 // The entry-id prefix a model's constraints occupy, so delete reconciliation
@@ -136,9 +137,9 @@ export function constraintEntries(
   // collision that skipped a constraint does not inflate the number.
   if (entries.length)
     warnings.push(
-        `model '${model.name}': ${entries.length} constraint(s) published as ` +
-        `${CONSTRAINT_TYPE_ID} entries (Knowledge Catalog is the only ` +
-        `system a constraint reaches).`);
+        `model '${model.name}': push publishes ${entries.length} ` +
+        `constraint(s) as ${CONSTRAINT_TYPE_ID} entries (Knowledge Catalog ` +
+        `is the only system a constraint reaches).`);
   return entries;
 }
 
@@ -295,11 +296,6 @@ function constraintAspectDataOf(entry: Entry): Record<string, any> {
 // or whitespace-only value reads as unset, the same reading readEnum gives.
 function aspectText(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
-}
-
-// Entry ids allow letters, numbers, underscores, hyphens, and periods.
-function slug(s: string): string {
-  return s.replace(/[^A-Za-z0-9_.-]/g, '_');
 }
 
 // The id segment of a full entry resource name.

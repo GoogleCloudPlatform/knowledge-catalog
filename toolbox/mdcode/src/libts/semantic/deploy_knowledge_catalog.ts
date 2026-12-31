@@ -70,13 +70,16 @@ import * as crm from '../gcp/crm';
 import {_typeRefToName, Aspect, CatalogClient, Entry, EntryLink} from '../gcp/dataplex';
 import type {OverviewSidecar} from '../layouts/semantic-model';
 
-import {modelNameOf, unsupportedSpecVersion, unsupportedVersionMessage} from './kc_converter';
+import {modelNameOf, needsStoredMetadataCheck, unsupportedSpecVersion, unsupportedStoredMetadataError, unsupportedVersionMessage} from './kc_converter';
 import {collectCustomTypes, customTypeHome, PUSH_FINISHED, PUSH_STATE_LABEL, PUSH_WRITING} from './kc_custom_types';
-import {anchorId, collectEntityNames, collectOwnedEntries, entryAspectKeys, entryId, entryTypeId, isAnchorEntry, isDependentEntry, isEntryOwner, isLinkOwner, isModelLink, KcAnchor, linkId, linkTypeId, sameLinkReferences,} from './kc_entries';
+import {anchorId, collectEntityNames, collectOwnedEntries, entryAspectKeys, entryId, entryTypeId, isAnchorEntry, isDependentEntry, isLinkOwner, isModelLink, KcAnchor, linkId, linkTypeId, sameLinkReferences,} from './kc_entries';
 import {entryIdOf} from './kc_ids';
 import {mapConcurrent, READ_CONCURRENCY, readEveryAspect, semanticAspectTypes} from './kc_read';
 import * as kcEmit from './knowledge_catalog';
 import {isOlderStoredVersion, LoadedModel, plural} from './loader';
+
+/** Flag passed to `kcmd init` when advising how to initialize this workspace. */
+export type InitFlag = '--semantic-model'|'--context-set';
 
 export interface KcDeployOptions {
   // Project that owns the destination entry group. Flag overrides are applied
@@ -86,6 +89,9 @@ export interface KcDeployOptions {
   location: string;
   // Id of the destination entry group (provisioned at `init`, not by push).
   entryGroup: string;
+  // Flag for `kcmd init` in missing-resource advice. Defaults to
+  // `'--semantic-model'`.
+  initFlag?: InitFlag;
   // Project the built-in `semantic-*` / `schema` system types are referenced
   // from. Defaults to `dataplex-types`, where these types live; overridable
   // only so hermetic tests can point at a fixture types project. The emitted
@@ -159,6 +165,43 @@ export interface KcDeployResult {
   // Links push deletes and creates again are not counted, since they exist
   // after the push. Set only by a dry run that finds something to remove.
   toRemove?: {entries: number; links: number};
+  // True once any create, update, or delete RPC to Knowledge Catalog succeeds
+  // (HTTP 200), returns an ambiguous HTTP 5xx (or retried past one), or throws
+  // a transport error during `applyKnowledgeCatalog` (leaving server state
+  // unknown), and false when only deterministic 4xx or pre-write read errors
+  // occurred.
+  mutatedCatalog?: boolean;
+  // The model anchor's `updateTime` from the last successful anchor write
+  // (or from the stored unchanged anchor when no write was needed).
+  anchorUpdateTime?: string;
+}
+
+interface WriteProgress {
+  // True once any catalog write or delete RPC succeeded (HTTP 200), returned an
+  // ambiguous HTTP 5xx (or retried past one), or threw a transport error
+  // (leaving server state unknown so callers keep `pendingPush` rather than
+  // restoring the pre-push sync record).
+  mutatedCatalog: boolean;
+  anchorUpdateTime?: string;
+}
+
+// Runs one catalog write or delete RPC and marks `progress.mutatedCatalog`
+// when it succeeds (HTTP 200), returns HTTP 5xx (or retried past one), or
+// throws a transport error.
+async function runCatalogWrite<T>(
+    progress: WriteProgress,
+    rpc: () => Promise<ApiResult<T>>): Promise<ApiResult<T>> {
+  let res: ApiResult<T>;
+  try {
+    res = await rpc();
+  } catch (err) {
+    progress.mutatedCatalog = true;
+    throw err;
+  }
+  if (isOkStatus(res) || res.status >= 500 || res.retriedServerError) {
+    progress.mutatedCatalog = true;
+  }
+  return res;
 }
 
 // Running tallies threaded through the write phase so a partial failure still
@@ -258,7 +301,10 @@ async function withPropagationRetry<T>(
  *      finds no such group. Otherwise it lists the group's entries.
  *   4. Reads the model entry the listing holds, as storedVersionError does,
  *      and fails when the read fails or the entry holds a specVersion this
- *      kcmd does not support.
+ *      kcmd does not support. When KCMD_OSSIE_0_3_KC_METADATA is off and the
+ *      stored model is 0.3.0, reads every listed relationship, entity, and
+ *      metric entry owned by the model and fails if any read fails or holds
+ *      recognized cardinality or semantic-extended-metadata.
  *   5. Fails if an unrecognized model's anchor entry is present without
  *      `--force-remove`.
  *   6. Verifies that every custom entry type and aspect type required by the
@@ -333,16 +379,27 @@ export async function applyKnowledgeCatalog(
       ...counts,
       plan: prepared.plan,
       details: planned.error,
+      mutatedCatalog: false,
     };
   }
   const {writePlans, foreign, plan} = planned;
-  const result: ResultBuilder = (success, details) =>
-      ({success, warnings, ...counts, plan, ...(details ? {details} : {})});
+  const progress: WriteProgress = {mutatedCatalog: false};
+  const result: ResultBuilder = (success, details) => ({
+    success,
+    warnings,
+    ...counts,
+    plan,
+    mutatedCatalog: progress.mutatedCatalog,
+    ...(progress.anchorUpdateTime ?
+            {anchorUpdateTime: progress.anchorUpdateTime} :
+            {}),
+    ...(details ? {details} : {}),
+  });
 
   if (foreign.length) {
     // A thrown error is reported like a failed delete.
     const removed =
-        await removeForeignModels(cat, opts, foreign, isScopeProject)
+        await removeForeignModels(cat, opts, foreign, isScopeProject, progress)
             .catch((err: any) => ({
                      deleted: 0,
                      unlinked: 0,
@@ -359,7 +416,7 @@ export async function applyKnowledgeCatalog(
   // leave out what the step that threw had already written.
   const written =
       await writeEmittedModels(
-          cat, opts, emitted, writePlans, counts, isScopeProject)
+          cat, opts, emitted, writePlans, counts, isScopeProject, progress)
           .catch((err: any): WriteModelsOutcome =>
                      ({error: thrownMessage(err)}));
   if (written.error) return result(false, written.error);
@@ -409,7 +466,9 @@ export async function deployEmittedModels(
  *      finds no such group. Otherwise it lists the group's entries.
  *   3. Reads the model entry the listing holds, as storedVersionError does,
  *      and fails when the read fails or the entry holds a specVersion this
- *      kcmd does not support.
+ *      kcmd does not support. When KCMD_OSSIE_0_3_KC_METADATA is off and the
+ *      stored model is 0.3.0, checks every owned listed relationship, entity,
+ *      and metric entry for stored cardinality or semantic-extended-metadata.
  *   4. Validates that the listing contains no foreign models unless
  *      `--force-remove` is set. When it refuses them, it reads each foreign
  *      model entry to name a version this kcmd does not support.
@@ -458,12 +517,19 @@ async function preflightEmittedModels(
   if (listing.error) return {result: result(false, listing.error)};
   const existing = listing.entries;
 
-  // 3. Check the version of the model entry the listing holds.
+  // 3. Check the stored model version, and check stored 0.3.0 relationships,
+  //    entities, and metrics for unsupported metadata before any dry-run plan
+  //    or catalog write.
   const listedModel = listedModelEntry(model.resources, existing);
   if (listedModel) {
-    const error = await storedVersionError(
+    const stored = await storedVersionError(
         cat, opts, model.resources.entries[0], listedModel);
-    if (error) return {result: result(false, error)};
+    if (stored.error) return {result: result(false, stored.error)};
+    if (stored.anchor) {
+      const metadataError = await storedUnsupportedMetadataError(
+          cat, opts, model.resources, existing, stored.anchor);
+      if (metadataError) return {result: result(false, metadataError)};
+    }
   }
 
   // 4. Refuse foreign models unless `--force-remove` is set.
@@ -543,11 +609,12 @@ export function oneModelPerEntryGroupMessage(
 
 /** The error for a push or pull of an entry group that does not exist. */
 export function missingEntryGroupMessage(
-    opts: Pick<KcDeployOptions, 'project'|'location'|'entryGroup'>): string {
-  const {project, location, entryGroup} = opts;
+    opts: Pick<KcDeployOptions, 'project'|'location'|'entryGroup'|'initFlag'>):
+    string {
+  const {project, location, entryGroup, initFlag = '--semantic-model'} = opts;
   return `entry group '${entryGroup}' does not exist in location ` +
       `'${location}' of project '${project}'; run 'kcmd init ` +
-      `--semantic-model ${project}.${location}.${entryGroup}' to create it, ` +
+      `${initFlag} ${project}.${location}.${entryGroup}' to create it, ` +
       `or correct the scope in catalog.yaml.`;
 }
 
@@ -632,6 +699,8 @@ export function checkCatalogAspects(
 }
 
 // Why push cannot write what `model` emits, or undefined when it can.
+// While KCMD_OSSIE_0_3_KC_METADATA is off, unstorable 0.3.0 constructs are
+// checked before aspect sizes.
 function emittedAspectsError(model: EmittedModel): string|undefined {
   if (model.unstorableError) return model.unstorableError;
   for (const entry of model.resources.entries) {
@@ -704,9 +773,12 @@ async function validateCustomTypes(
  * project. Returns the error to report, or undefined when every one exists.
  */
 async function checkCustomTypes(
-    cat: CatalogClient, dest: {project: string},
+    cat: CatalogClient,
+    dest: Pick<KcDeployOptions, 'project'|'location'|'entryGroup'|'initFlag'>,
     typeIds: readonly string[]): Promise<string|undefined> {
   const home = customTypeHome(dest);
+  const initFlag = dest.initFlag ?? '--semantic-model';
+  const scopeId = `${dest.project}.${dest.location}.${dest.entryGroup}`;
   for (const typeId of typeIds) {
     // A read that throws gives its message.
     const [entryTypeRes, aspectTypeRes] = await Promise.all([
@@ -718,7 +790,7 @@ async function checkCustomTypes(
     if ([entryTypeRes, aspectTypeRes].some(
             res => typeof res !== 'string' && isNotFoundStatus(res))) {
       return `Custom type '${typeId}' not found in project ` +
-          `'${dest.project}'; run 'kcmd init --semantic-model' first.`;
+          `'${dest.project}'; run 'kcmd init ${initFlag} ${scopeId}' first.`;
     }
     // The error for a read of the `kind` type that threw or failed.
     const failure = (kind: string, res: ApiResult<unknown>|string) => {
@@ -1135,7 +1207,7 @@ async function readModelEntry(
 /**
  * Reads the model entry the catalog holds, and returns the error that stops
  * the push when the read fails or the entry holds a specVersion this kcmd
- * does not support. Returns undefined otherwise.
+ * does not support. Otherwise returns the stored model anchor.
  *
  * `emitted` is the model entry push writes, and the read uses its name.
  * `stored` is the catalog's entry at that name, as the listing gives it. When
@@ -1144,17 +1216,72 @@ async function readModelEntry(
  */
 async function storedVersionError(
     cat: CatalogClient, opts: KcDeployOptions, emitted: Entry,
-    stored: Entry): Promise<string|undefined> {
+    stored: Entry): Promise<{anchor?: Entry; error?: string}> {
   const model = modelNameOf(emitted);
   const type = isAnchorEntry(stored) ? stored.entryType : emitted.entryType;
   const read = await readModelEntry(cat, opts, emitted, type);
   if (typeof read === 'string' || !isOkStatus(read) || !read.result) {
-    return `push could not read the stored model entry of '${
-               model}' in entry group '${opts.entryGroup}', so it cannot ` +
-        `check the model's version and wrote nothing for it: ${
-               typeof read === 'string' ? read : errText(read)}`;
+    return {
+      error: `push could not read the stored model entry of '${
+                 model}' in entry group '${opts.entryGroup}', so it cannot ` +
+          `check the model's version and wrote nothing for it: ${
+                 typeof read === 'string' ? read : errText(read)}`,
+    };
   }
-  return unsupportedVersionMessage('push', model, opts.entryGroup, read.result);
+  const error =
+      unsupportedVersionMessage('push', model, opts.entryGroup, read.result);
+  return error ? {error} : {anchor: read.result};
+}
+
+const STORED_METADATA_CHECKS = new Map<
+    string, {aspect: string; noun: string; what: string}>([
+  ['semantic-relationship', {aspect: '/aspectTypes/semantic-relationship', noun: 'relationship', what: 'stored cardinality'}],
+  ['semantic-entity', {aspect: '/aspectTypes/semantic-extended-metadata', noun: 'entity', what: 'stored extended metadata'}],
+  ['semantic-metric', {aspect: '/aspectTypes/semantic-extended-metadata', noun: 'metric', what: 'stored extended metadata'}],
+]);
+
+/**
+ * Checks every listed relationship, entity, and metric entry owned by
+ * `resources` when pushing over a stored 0.3.0 model with
+ * `KCMD_OSSIE_0_3_KC_METADATA` off. Fails closed when any read fails or holds
+ * recognized `cardinality` or `semantic-extended-metadata`.
+ */
+async function storedUnsupportedMetadataError(
+    cat: CatalogClient, opts: KcDeployOptions, resources: kcEmit.KcResources,
+    existing: readonly Entry[], storedAnchor: Entry): Promise<string|undefined> {
+  if (!needsStoredMetadataCheck(storedAnchor)) return undefined;
+  const targets = collectOwnedEntries(resources, existing)
+      .filter(e => STORED_METADATA_CHECKS.has(entryTypeId(e)))
+      .sort((a, b) => entryId(a) < entryId(b) ? -1 : entryId(a) > entryId(b) ? 1 : 0);
+  if (!targets.length) return undefined;
+  const model = modelNameOf(resources.entries[0]);
+  const reads = await mapConcurrent(targets, READ_CONCURRENCY, entry => {
+    const check = STORED_METADATA_CHECKS.get(entryTypeId(entry))!;
+    const aspects = semanticAspectTypes(entry.entryType)?.filter(
+        t => t.endsWith(check.aspect)) ?? [];
+    // Call lookupEntry directly: preflight only reads the root relationship
+    // aspect or checks whether any semantic-extended-metadata aspect is
+    // attached, so the first 100 returned suffice without readEveryAspect's
+    // extra RPCs when schema is omitted.
+    return cat.lookupEntry(
+               opts.project, opts.location, entry.name, {aspects},
+               {keepSourceResource: true})
+        .catch((err: any) => thrownMessage(err));
+  });
+  for (let i = 0; i < targets.length; i++) {
+    const read = reads[i];
+    if (typeof read === 'string' || !isOkStatus(read) || !read.result) {
+      const check = STORED_METADATA_CHECKS.get(entryTypeId(targets[i]))!;
+      return `push could not read the stored ${check.noun} entry '${
+                 entryId(targets[i])}' of '${model}' in entry group '${
+                 opts.entryGroup}', so it cannot check ${check.what} ` +
+          `and wrote nothing for it: ${
+                 typeof read === 'string' ? read : errText(read)}`;
+    }
+    const error = unsupportedStoredMetadataError(storedAnchor, read.result);
+    if (error) return error;
+  }
+  return undefined;
 }
 
 /**
@@ -1179,16 +1306,21 @@ async function storedVersionError(
 async function writeEmittedModels(
     cat: CatalogClient, opts: KcDeployOptions, emitted: EmittedModel[],
     writePlans: WritePlan[], counts: Counts,
-    isScopeProject: ProjectMatcher): Promise<WriteModelsOutcome> {
+    isScopeProject: ProjectMatcher,
+    progress: WriteProgress): Promise<WriteModelsOutcome> {
   for (const [i, {model, resources}] of emitted.entries()) {
     const plan = writePlans[i];
     counts.unchangedEntries += plan.unchanged;
     if (isNothingToWrite(resources, plan)) {
       counts.unchangedLinks += resources.entryLinks.length;
+      if (plan.storedAnchor?.updateTime) {
+        progress.anchorUpdateTime = plan.storedAnchor.updateTime;
+      }
       continue;
     }
 
-    const entries = await writeEntries(cat, opts, resources.entries, plan);
+    const entries =
+        await writeEntries(cat, opts, resources.entries, plan, progress);
     counts.created += entries.created;
     counts.updated += entries.updated;
     if (entries.error) return {error: `Model '${model}': ${entries.error}`};
@@ -1207,7 +1339,7 @@ async function writeEmittedModels(
                 ]),
                 blocked);
     const orphanedLinkDeletions =
-        await deleteEntryLinks(cat, opts, orphanedLinks);
+        await deleteEntryLinks(cat, opts, orphanedLinks, progress);
     counts.unlinked += orphanedLinkDeletions.deleted.length;
     deletedLinks.push(...orphanedLinkDeletions.deleted);
     if (orphanedLinkDeletions.error) {
@@ -1218,7 +1350,7 @@ async function writeEmittedModels(
       };
     }
     const staleLinkDeletions =
-        await deleteEntryLinks(cat, opts, staleLinks.links);
+        await deleteEntryLinks(cat, opts, staleLinks.links, progress);
     deletedLinks.push(...staleLinkDeletions.deleted);
     if (staleLinkDeletions.error) {
       const {linkId, message} = staleLinkDeletions.error;
@@ -1230,8 +1362,8 @@ async function writeEmittedModels(
 
     // Links reference this model's entity entries, so they follow the entries
     // above (both endpoints must exist first).
-    const links =
-        await writeEntryLinks(cat, opts, resources, staleLinks.current);
+    const links = await writeEntryLinks(
+        cat, opts, resources, staleLinks.current, progress);
     counts.linked += links.linked;
     counts.unchangedLinks += links.unchanged;
     deletedLinks.push(...links.deleted);
@@ -1244,7 +1376,7 @@ async function writeEmittedModels(
 
     // Finally, delete any entry this model owns but no longer emits.
     const deleted = await deleteOrphanedEntries(
-        cat, opts, plan.orphanedEntries, isScopeProject);
+        cat, opts, plan.orphanedEntries, isScopeProject, progress);
     counts.deleted += deleted.deleted;
     if (deleted.error) {
       const {entryId, message} = deleted.error;
@@ -1256,13 +1388,15 @@ async function writeEmittedModels(
 
     if (resources.entries.length) {
       const anchor = resources.entries[0];
-      const error = await setPushState(cat, opts, anchor, PUSH_FINISHED);
-      if (error) {
+      const finished =
+          await setPushState(cat, opts, anchor, PUSH_FINISHED, undefined, progress);
+      if (finished.error) {
         return {
           error: `Model '${model}': ${
-              pushStateError(anchor, PUSH_FINISHED, error)}`,
+              pushStateError(anchor, PUSH_FINISHED, finished.error)}`,
         };
       }
+      progress.anchorUpdateTime = finished.updateTime;
     }
   }
   return {};
@@ -1270,30 +1404,34 @@ async function writeEmittedModels(
 
 /**
  * Sets the push-state label of the model entry `anchor` to `state`, and
- * returns the error when that fails. The update names only the entrySource and
- * sends back the one `stored` holds, the model entry as read for the plan.
- * Without `stored`, it reads the entry first and sends back the entrySource
- * the entry holds then, so what another writer set during the push stays.
+ * returns the error when that fails or the updated `updateTime` when it
+ * succeeds. The update names only the entrySource and sends back the one
+ * `stored` holds, the model entry as read for the plan. Without `stored`, it
+ * reads the entry first and sends back the entrySource the entry holds then,
+ * so what another writer set during the push stays.
  */
 async function setPushState(
     cat: CatalogClient, opts: KcDeployOptions, anchor: Entry, state: string,
-    stored?: Entry): Promise<string|undefined> {
+    stored: Entry|undefined,
+    progress: WriteProgress): Promise<{error?: string; updateTime?: string}> {
   try {
     let held = stored;
     if (!held) {
       const read = await cat.getEntry(
           opts.project, opts.location, opts.entryGroup, entryId(anchor),
           undefined, {keepSourceResource: true});
-      if (!isOkStatus(read)) return errText(read);
+      if (!isOkStatus(read)) return {error: errText(read)};
       held = read.result;
     }
     const {name, entryType} = anchor;
     const entrySource = withPushState(held?.entrySource, state);
-    const res =
-        await cat.updateEntry({name, entryType, entrySource}, ['entry_source']);
-    return isOkStatus(res) ? undefined : errText(res);
+    const res = await runCatalogWrite(
+        progress,
+        () => cat.updateEntry({name, entryType, entrySource}, ['entry_source']));
+    if (!isOkStatus(res)) return {error: errText(res)};
+    return {updateTime: res.result?.updateTime};
   } catch (err: any) {
-    return thrownMessage(err);
+    return {error: thrownMessage(err)};
   }
 }
 
@@ -1359,8 +1497,8 @@ function findOrphanedEntries(
   // An emitter that produced no entries has no anchor and owns nothing.
   if (!resources.entries.length) return [];
   const emittedIds = new Set(resources.entries.map(entryId));
-  return existing.filter(
-      e => isEntryOwner(resources, e) && !emittedIds.has(entryId(e)));
+  return collectOwnedEntries(resources, existing)
+      .filter(e => !emittedIds.has(entryId(e)));
 }
 
 /**
@@ -1370,12 +1508,14 @@ function findOrphanedEntries(
  */
 async function deleteEntries(
     cat: CatalogClient, opts: KcDeployOptions,
-    entries: Iterable<Entry>): Promise<ReconcileOutcome> {
+    entries: Iterable<Entry>,
+    progress: WriteProgress): Promise<ReconcileOutcome> {
   let deleted = 0;
   for (const entry of entries) {
     const id = entryId(entry);
-    const res =
-        await cat.deleteEntry(opts.project, opts.location, opts.entryGroup, id);
+    const res = await runCatalogWrite(
+        progress,
+        () => cat.deleteEntry(opts.project, opts.location, opts.entryGroup, id));
     // A 404 means it is already gone -- reconciliation's goal is met.
     if (isOkStatus(res) || isNotFoundStatus(res)) {
       deleted++;
@@ -1533,14 +1673,17 @@ function scopeProjectMatcher(
  */
 async function deleteEntryLinks(
     cat: CatalogClient, opts: KcDeployOptions,
-    links: Iterable<EntryLink>): Promise<LinkReconcileOutcome> {
+    links: Iterable<EntryLink>,
+    progress: WriteProgress): Promise<LinkReconcileOutcome> {
   const deleted: EntryLink[] = [];
   for (const link of links) {
     const id = linkId(link);
     let del: ApiResult<EntryLink>;
     try {
-      del = await cat.deleteEntryLink(
-          opts.project, opts.location, opts.entryGroup, id);
+      del = await runCatalogWrite(
+          progress,
+          () => cat.deleteEntryLink(
+              opts.project, opts.location, opts.entryGroup, id));
     } catch (err: any) {
       return {deleted, error: {linkId: id, message: thrownMessage(err)}};
     }
@@ -1733,7 +1876,8 @@ interface CascadeDeleteOutcome extends ReconcileOutcome {
 async function deleteCascadeAware(
     cat: CatalogClient, opts: KcDeployOptions, entries: readonly Entry[],
     deletedById: Map<string, string|undefined>,
-    isScopeProject: ProjectMatcher): Promise<CascadeDeleteOutcome> {
+    isScopeProject: ProjectMatcher,
+    progress: WriteProgress): Promise<CascadeDeleteOutcome> {
   const {cascaded, leftovers} = await partitionCascadedEntries(
       entries, deletedById, opts, isScopeProject);
   let remaining = leftovers;
@@ -1742,8 +1886,9 @@ async function deleteCascadeAware(
     const idx = await pickRootIndex(remaining, opts, isScopeProject);
     const [entry] = remaining.splice(idx, 1);
     const id = entryId(entry);
-    const res =
-        await cat.deleteEntry(opts.project, opts.location, opts.entryGroup, id);
+    const res = await runCatalogWrite(
+        progress,
+        () => cat.deleteEntry(opts.project, opts.location, opts.entryGroup, id));
     if (!isOkStatus(res) && !isNotFoundStatus(res)) {
       return {deleted, cascaded, error: {entryId: id, message: errText(res)}};
     }
@@ -1761,7 +1906,8 @@ async function deleteCascadeAware(
 // deletes any survivors (or all pending entries if listing fails).
 async function settleCascadedEntries(
     cat: CatalogClient, opts: KcDeployOptions,
-    cascaded: readonly Entry[]): Promise<ReconcileOutcome> {
+    cascaded: readonly Entry[],
+    progress: WriteProgress): Promise<ReconcileOutcome> {
   if (!cascaded.length) return {deleted: 0};
   const pending = new Map(cascaded.map(e => [entryId(e), e]));
   const tries = Math.max(1, opts.propagationTries ?? CASCADE_WAIT_TRIES);
@@ -1782,7 +1928,7 @@ async function settleCascadedEntries(
   }
   const vanished = cascaded.length - pending.size;
   if (!pending.size) return {deleted: vanished};
-  const cleanup = await deleteEntries(cat, opts, pending.values());
+  const cleanup = await deleteEntries(cat, opts, pending.values(), progress);
   const deleted = vanished + cleanup.deleted;
   return cleanup.error ? {deleted, error: cleanup.error} : {deleted};
 }
@@ -1792,12 +1938,14 @@ async function settleCascadedEntries(
 // explicitly deleting survivors.
 async function deleteOrphanedEntries(
     cat: CatalogClient, opts: KcDeployOptions, entries: readonly Entry[],
-    isScopeProject: ProjectMatcher): Promise<ReconcileOutcome> {
+    isScopeProject: ProjectMatcher,
+    progress: WriteProgress): Promise<ReconcileOutcome> {
   const deletedById = new Map<string, string|undefined>();
   const primary = await deleteCascadeAware(
-      cat, opts, entries, deletedById, isScopeProject);
+      cat, opts, entries, deletedById, isScopeProject, progress);
   if (primary.error) return {deleted: primary.deleted, error: primary.error};
-  const settled = await settleCascadedEntries(cat, opts, primary.cascaded);
+  const settled =
+      await settleCascadedEntries(cat, opts, primary.cascaded, progress);
   const deleted = primary.deleted + settled.deleted;
   return settled.error ? {deleted, error: settled.error} : {deleted};
 }
@@ -1815,7 +1963,8 @@ async function deleteOrphanedEntries(
  */
 async function removeForeignModels(
     cat: CatalogClient, opts: KcDeployOptions,
-    foreign: readonly ForeignModel[], isScopeProject: ProjectMatcher):
+    foreign: readonly ForeignModel[], isScopeProject: ProjectMatcher,
+    progress: WriteProgress):
     Promise<{deleted: number; unlinked: number; error?: string}> {
   let deleted = 0;
   let unlinked = 0;
@@ -1833,11 +1982,11 @@ async function removeForeignModels(
     const foreignAnchorId = model.anchorId;
     const anchorEntries = model.entries.filter(isAnchorEntry);
     const anchors = await deleteCascadeAware(
-        cat, opts, anchorEntries, deletedById, isScopeProject);
+        cat, opts, anchorEntries, deletedById, isScopeProject, progress);
     deleted += anchors.deleted;
     if (anchors.error) return entryFailure(anchors.error, foreignAnchorId);
 
-    const links = await deleteEntryLinks(cat, opts, model.links);
+    const links = await deleteEntryLinks(cat, opts, model.links, progress);
     unlinked += links.deleted.length;
     if (links.error) {
       const {linkId, message} = links.error;
@@ -1851,7 +2000,7 @@ async function removeForeignModels(
 
     const childEntries = model.entries.filter(e => !isAnchorEntry(e));
     const children = await deleteCascadeAware(
-        cat, opts, childEntries, deletedById, isScopeProject);
+        cat, opts, childEntries, deletedById, isScopeProject, progress);
     deleted += children.deleted;
     if (children.error) return entryFailure(children.error, foreignAnchorId);
 
@@ -1860,7 +2009,8 @@ async function removeForeignModels(
       anchorByEntryId.set(entryId(entry), foreignAnchorId);
     }
   }
-  const settled = await settleCascadedEntries(cat, opts, allCascaded);
+  const settled =
+      await settleCascadedEntries(cat, opts, allCascaded, progress);
   deleted += settled.deleted;
   if (settled.error) {
     const ownerAnchor =
@@ -1896,9 +2046,9 @@ interface EntriesOutcome {
  */
 async function writeEntries(
     cat: CatalogClient, opts: KcDeployOptions, entries: Entry[],
-    plan: WritePlan): Promise<EntriesOutcome> {
+    plan: WritePlan, progress: WriteProgress): Promise<EntriesOutcome> {
   if (!entries.length) return {created: 0, updated: 0};
-  const write = (e: Entry) => writeEntry(cat, opts, e, plan.sources);
+  const write = (e: Entry) => writeEntry(cat, opts, e, plan.sources, progress);
   const [anchor] = entries;
   const writes = new Set(plan.writes);
 
@@ -1910,21 +2060,23 @@ async function writeEntries(
     if (anchorRes.error) {
       return {created: 0, updated: 0, error: anchorRes.error};
     }
+    progress.anchorUpdateTime = anchorRes.updateTime;
     if (anchorRes.updated) {
       updated++;
     } else {
       created++;
     }
   } else {
-    const error = await setPushState(
-        cat, opts, anchor, PUSH_WRITING, plan.storedAnchor);
-    if (error) {
+    const marked = await setPushState(
+        cat, opts, anchor, PUSH_WRITING, plan.storedAnchor, progress);
+    if (marked.error) {
       return {
         created: 0,
         updated: 0,
-        error: pushStateError(anchor, PUSH_WRITING, error),
+        error: pushStateError(anchor, PUSH_WRITING, marked.error),
       };
     }
+    progress.anchorUpdateTime = marked.updateTime;
   }
 
   const children = plan.writes.filter(e => e !== anchor);
@@ -1981,7 +2133,8 @@ interface LinksOutcome {
  */
 async function writeEntryLinks(
     cat: CatalogClient, opts: KcDeployOptions, resources: kcEmit.KcResources,
-    current: ReadonlyMap<string, EntryLink>): Promise<LinksOutcome> {
+    current: ReadonlyMap<string, EntryLink>,
+    progress: WriteProgress): Promise<LinksOutcome> {
   const entryLinks = resources.entryLinks;
   const written = new Set<string>();
   const blocked = new Set<string>();
@@ -1990,7 +2143,7 @@ async function writeEntryLinks(
     return {linked: 0, unchanged: 0, written, blocked, deleted};
   }
   const settled = await Promise.allSettled(
-      entryLinks.map(l => writeEntryLink(cat, opts, l, current)));
+      entryLinks.map(l => writeEntryLink(cat, opts, l, current, progress)));
   const res = await Promise.all(settled.map((s, i): LinkWriteOutcome |
                                               Promise<LinkWriteOutcome> => {
     if (s.status === 'rejected') {
@@ -2026,6 +2179,7 @@ async function writeEntryLinks(
 
 interface WriteOutcome {
   updated?: boolean;  // true when the resource already existed and was updated
+  updateTime?: string;
   error?: string;
 }
 
@@ -2054,16 +2208,21 @@ interface LinkWriteOutcome {
  */
 async function writeEntryLink(
     cat: CatalogClient, opts: KcDeployOptions, link: EntryLink,
-    current: ReadonlyMap<string, EntryLink>): Promise<LinkWriteOutcome> {
+    current: ReadonlyMap<string, EntryLink>,
+    progress: WriteProgress): Promise<LinkWriteOutcome> {
   const id = linkId(link);
   const found = current.get(id);
   if (found) {
     if (holdsAspects(found.aspects, link.aspects)) return {unchanged: true};
-    return linkOutcome(link, await updateEntryLink(cat, link));
+    return linkOutcome(link, await updateEntryLink(cat, link, progress));
   }
-  const res = await cat.createEntryLink(
-      opts.project, opts.location, opts.entryGroup, id, link);
-  if (!isExistsStatus(res)) return linkOutcome(link, res);
+  const res = await runCatalogWrite(
+      progress,
+      () => cat.createEntryLink(
+          opts.project, opts.location, opts.entryGroup, id, link));
+  if (!isExistsStatus(res)) {
+    return linkOutcome(link, res);
+  }
 
   // The lookup did not return a link under this ID, so read it.
   const read = await readEmittedLink(cat, link);
@@ -2076,9 +2235,9 @@ async function writeEntryLink(
   // The update patches only the aspects, and a link's references are
   // immutable. A link whose endpoints changed is deleted and created again.
   if (isStaleLink(read.existing, link)) {
-    return replaceEntryLink(cat, opts, read.existing, link);
+    return replaceEntryLink(cat, opts, read.existing, link, progress);
   }
-  return linkOutcome(link, await updateEntryLink(cat, link));
+  return linkOutcome(link, await updateEntryLink(cat, link, progress));
 }
 
 interface ReadLinkOutcome {
@@ -2121,16 +2280,20 @@ function linkOutcome(
  */
 async function replaceEntryLink(
     cat: CatalogClient, opts: KcDeployOptions, existingLink: EntryLink,
-    link: EntryLink): Promise<LinkWriteOutcome> {
+    link: EntryLink, progress: WriteProgress): Promise<LinkWriteOutcome> {
   const id = linkId(link);
-  const del = await cat.deleteEntryLink(
-      opts.project, opts.location, opts.entryGroup, id);
+  const del = await runCatalogWrite(
+      progress,
+      () => cat.deleteEntryLink(
+          opts.project, opts.location, opts.entryGroup, id));
   if (!isOkStatus(del) && !isNotFoundStatus(del)) {
     return {error: `entry link '${id}': ${errText(del)}`};
   }
   try {
-    const recreated = await cat.createEntryLink(
-        opts.project, opts.location, opts.entryGroup, id, link);
+    const recreated = await runCatalogWrite(
+        progress,
+        () => cat.createEntryLink(
+            opts.project, opts.location, opts.entryGroup, id, link));
     return {...linkOutcome(link, recreated), deleted: existingLink};
   } catch (err: any) {
     return {
@@ -2173,11 +2336,15 @@ function keyWithoutProject(key: string): string {
  * such as a reference link, has nothing to update.
  */
 async function updateEntryLink(
-    cat: CatalogClient, link: EntryLink): Promise<ApiResult<EntryLink>> {
-  if (!link.aspects) return {status: 200};
-  return cat.updateEntryLink(
-      {name: link.name, aspects: link.aspects} as EntryLink,
-      Object.keys(link.aspects));
+    cat: CatalogClient, link: EntryLink,
+    progress: WriteProgress): Promise<ApiResult<EntryLink>> {
+  const aspects = link.aspects;
+  if (!aspects) return {status: 200};
+  const res = await runCatalogWrite(
+      progress,
+      () => cat.updateEntryLink(
+          {name: link.name, aspects} as EntryLink, Object.keys(aspects)));
+  return res;
 }
 
 /**
@@ -2237,11 +2404,14 @@ async function blockedOutcome(
  */
 async function writeEntry(
     cat: CatalogClient, opts: KcDeployOptions, entry: Entry,
-    sources: ReadonlyMap<string, Entry['entrySource']>): Promise<WriteOutcome> {
+    sources: ReadonlyMap<string, Entry['entrySource']>,
+    progress: WriteProgress): Promise<WriteOutcome> {
   const id = entryId(entry);
-  const res = await createEntry(cat, opts, id, entry);
+  const res = await createEntry(cat, opts, id, entry, progress);
   if (isExistsStatus(res)) {
-    if (sources.has(id)) return updateEntry(cat, opts, entry, sources.get(id));
+    if (sources.has(id)) {
+      return updateEntry(cat, opts, entry, sources.get(id), progress);
+    }
     const read = await cat.getEntry(
         opts.project, opts.location, opts.entryGroup, id, undefined,
         {keepSourceResource: true});
@@ -2249,10 +2419,10 @@ async function writeEntry(
       return {error: `entry '${id}': reading it before the update: ${
                   errText(read)}`};
     }
-    return updateEntry(cat, opts, entry, read.result?.entrySource);
+    return updateEntry(cat, opts, entry, read.result?.entrySource, progress);
   }
   if (!isOkStatus(res)) return {error: `entry '${id}': ${errText(res)}`};
-  return {};
+  return {updateTime: res.result?.updateTime};
 }
 
 // The entrySource fields another writer may set, which an update keeps.
@@ -2277,16 +2447,19 @@ const KEPT_SOURCE_FIELDS =
  */
 async function updateEntry(
     cat: CatalogClient, opts: KcDeployOptions, entry: Entry,
-    source?: Entry['entrySource']): Promise<WriteOutcome> {
+    source: Entry['entrySource']|undefined,
+    progress: WriteProgress): Promise<WriteOutcome> {
   entry = updateBody(entry, source);
   const aspectKeys = entryAspectKeys(entry, opts);
-  const upd = await cat.updateEntry(
-      entry, ['entry_source', 'aspects'], [...aspectKeys],
-      /* deleteMissingAspects= */ true);
+  const upd = await runCatalogWrite(
+      progress,
+      () => cat.updateEntry(
+          entry, ['entry_source', 'aspects'], [...aspectKeys],
+          /* deleteMissingAspects= */ true));
   if (!isOkStatus(upd)) {
     return {error: `entry '${entryId(entry)}': ${errText(upd)}`};
   }
-  return {updated: true};
+  return {updated: true, updateTime: upd.result?.updateTime};
 }
 
 /**
@@ -2381,11 +2554,13 @@ function sendsNamedAspects(
  */
 async function createEntry(
     cat: CatalogClient, opts: KcDeployOptions, id: string,
-    entry: Entry): Promise<ApiResult<Entry>> {
+    entry: Entry, progress: WriteProgress): Promise<ApiResult<Entry>> {
   return withPropagationRetry(
       opts,
-      () => cat.createEntry(
-          opts.project, opts.location, opts.entryGroup, id, entry),
+      () => runCatalogWrite(
+          progress,
+          () => cat.createEntry(
+              opts.project, opts.location, opts.entryGroup, id, entry)),
       res => !isOkStatus(res) && !isExistsStatus(res) &&
           isPropagationError(res));
 }

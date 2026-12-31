@@ -22,4 +22,4 @@ EDGE TABLES (
 );
 
 -- warnings --
--- metric 'range' is not emitted: Spanner Graph has no MEASURE, so model-level metrics have no home in it
+-- metric 'range' is not emitted: Spanner Graph has no MEASURE, so metrics have no home in it

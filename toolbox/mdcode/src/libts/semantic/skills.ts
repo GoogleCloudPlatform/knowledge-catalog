@@ -28,11 +28,11 @@
  * same wherever it is deployed, because an executor is a physical binding that
  * a profile supplies. So every `references/` page is a fact about the model
  * and nothing else, and everything that reads the binding lives in `SKILL.md`:
- * the store, the executor kinds, which actions this deployment cannot run and
- * why, and the command line to try one with, all gathered under "Running an
- * action", plus the snippet under "Finding a record" that reads the store
- * directly, which needs the store's kind and its coordinates. Point this at a
- * different profile and those move and the reference pages do not.
+ * the store, the executor kinds, and which actions this deployment cannot run
+ * and why, gathered under "Running an action", plus the snippet under
+ * "Finding a record" that reads the store directly, which needs the store's
+ * kind and its coordinates. Point this at a different profile and those move
+ * and the reference pages do not.
  *
  * Keeping that true takes some discipline: whether an action is RUNNABLE is a
  * binding fact wearing a logical name, and putting `tool.unavailable` on the
@@ -246,7 +246,7 @@ function skillDocument(
       // description would put its instructions -- or the literal "Calling this
       // will not work" -- into the column a client scans to pick a page.
       const summary = firstLine(actionFor(tool, model)?.description ?? '');
-      out.push(`| \`${cell(tool.actionName)}\` | ${
+      out.push(`| ${codeCell(tool.actionName)} | ${
           cell(summary || `Runs ${tool.actionName}.`)} | \`${
           paths.get(tool.actionName)}\` |`);
     }
@@ -342,18 +342,14 @@ function truncate(text: string, max: number): string {
   return `${(space > max * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
 
-// What a key that matches nothing costs, which is the question an agent has
-// once it is told to go and find one. Every argument is a scalar, so there is
-// no resolve step to get it wrong in: a wrong key reaches the statement. This
-// runtime performs the writes of a `sql` executor itself and refuses one that
-// reports no rows, rolling the transaction back; the kinds that hand the write
-// to another system cannot say what that system does, so they do not say it.
-const KEY_MATCHES_NOTHING =
-    ' A key that matches no record costs you the call rather than the data: ' +
-    'a statement that writes no rows fails the action and rolls the whole ' +
-    'transaction back, so nothing is half-applied and nothing is silently ' +
-    'skipped. Guessing a key is therefore safe to be wrong about, and not ' +
-    'safe to be right about by accident.';
+// Every argument is a scalar, so a wrong key reaches the write statement.
+// No in-repo runner executes `sql` actions or rolls back empty matches; the
+// caller or host verifies keys before writing and handles zero-row writes.
+const SQL_KEY_GUIDANCE =
+    ' For a `sql` action, the caller or host executes the statements against ' +
+    'the store. Verify the key before writing, and roll back the transaction ' +
+    'if a statement matches no rows so a multi-statement action never ' +
+    'commits partially.';
 
 // What this skill does not offer, said once rather than discovered per call.
 //
@@ -370,18 +366,15 @@ function readSideSection(
   const out: string[] = [];
   out.push('## Finding a record');
   out.push('');
-  // The last sentence is a promise about how a write fails, and only the
-  // `sql` kind is executed by this runtime and can be promised. It is dropped
-  // rather than the section with it: the instruction above still tells an
-  // agent never to invent an identifier, and saying where a key comes from is
-  // the answer to that whichever kind performs the write.
-  const performedHere =
+  // Only a `sql` executor runs DML statements directly against the store, so
+  // only models with a `sql` action get the SQL transaction guidance.
+  const hasSqlExecutor =
       distinctKinds(runtime.model.actions ?? []).includes('sql');
   out.push(
       'This skill offers writes, not reads. When you are given a name or a ' +
       'description where an action wants a key, the key has to come from ' +
       'somewhere else: ask the caller, or read the store directly.' +
-      (performedHere ? KEY_MATCHES_NOTHING : ''));
+      (hasSqlExecutor ? SQL_KEY_GUIDANCE : ''));
   out.push('');
   if (runtime.store?.kind === 'spanner') {
     const s = runtime.store;
@@ -446,7 +439,7 @@ function readableSchema(runtime: SemanticRuntime): string[] {
     out.push(`${entity.name} -> table ${table}`);
     for (const field of fields) {
       const says = field.description?.trim();
-      out.push(`  column ${dialect.quote(field.column)} (${field.type}) = ${
+      out.push(`  column ${field.quoted} (${field.type}) = ${
           entity.name}.${field.name}${
           says ? `. ${says.replace(/\s+/g, ' ')}` : ''}`);
     }
@@ -533,11 +526,10 @@ function runningSection(
 }
 
 /**
- * What the runtime guarantees about a call, which is what an agent has to know
- * to report one honestly.
+ * The call protocol and outcome states an agent or host must follow to report
+ * a call honestly.
  *
- * Constant text, and deliberately so: these are facts about how actions run,
- * not about this model. An agent that treats a refusal as a retry, or a
+ * Constant text across models: an agent that treats a refusal as a retry, or a
  * warning as nothing, gets them wrong in the same way against every model.
  */
 function outcomeSection(actions: ActionTool[]): string[] {
@@ -545,25 +537,25 @@ function outcomeSection(actions: ActionTool[]): string[] {
   return [
     '## What happens when you call one',
     '',
-    'Every rule is settled before the write opens a transaction. So a ' +
-        'refusal leaves the store exactly as it was, and no rule ever sees ' +
-        'the write it gates. There is nothing to undo after a refusal.',
+    'Check every rule before opening a write transaction. When a rule ' +
+        'requires refusing or escalating the call, stop without writing so ' +
+        'the store stays unchanged.',
     '',
-    'A call comes back in one of three states, and they are not two:',
+    'Report every call in one of three states:',
     '',
     '- **Applied.** The write landed. Say what changed.',
     '- **Refused.** The write did not happen, and the reason says why. ' +
-        'Repeat the reason plainly. If it says a person has to decide, say ' +
-        'so and stop -- you cannot approve it yourself, and rephrasing the ' +
-        'request to get past a rule is the one thing you must not do.',
-    '- **Unknown.** The statements ran and the commit could not report its ' +
+        'Repeat the reason plainly. If a person must decide, say so and ' +
+        'stop. Never approve an escalation yourself or rephrase the request ' +
+        'to get past a rule.',
+    '- **Unknown.** The write ran and the commit could not report its ' +
         'outcome. The write may or may not have landed. Do not retry: say ' +
         'that the outcome is unknown and what to check.',
     '',
     'A call can also come back applied **and** carry warnings. That means ' +
-        'the change landed and a rule still went unmet, or went unchecked. ' +
-        'Report both. Reporting only the success tells the caller the write ' +
-        'met every rule the model states, which is the one thing it did not.',
+        'the change landed and an advisory rule went unmet, or went ' +
+        'unchecked. Report both the change and the warnings so the caller ' +
+        'knows which rules did not hold.',
     '',
   ];
 }
@@ -630,16 +622,15 @@ function referenceDocument(
         hasDefault ? ' Default |' : ''} What to pass |`);
     out.push(`| --- | --- | --- |${hasDefault ? ' --- |' : ''} --- |`);
     for (const p of tool.parameters) {
-      // Escaped like every other cell: a default is an arbitrary YAML value,
-      // and a pipe in one shifts every column after it by one for the rest of
-      // the row -- on the page the skill tells an agent to read before calling.
+      // Render defaults as inline code without collapsing spaces, escaping
+      // pipes and choosing a backtick fence longer than any run in the value.
       const def = hasDefault ?
           ` ${
               p.default === undefined ?
                   '' :
-                  `\`${cell(JSON.stringify(p.default))}\``} |` :
+                  codeCell(JSON.stringify(p.default))} |` :
           '';
-      out.push(`| \`${cell(p.name)}\` | ${cell(p.type ?? 'no type')} | ${
+      out.push(`| ${codeCell(p.name)} | ${cell(p.type ?? 'no type')} | ${
           p.required ? 'yes' : 'no'} |${def} ${cell(p.description)} |`);
     }
   } else {
@@ -661,14 +652,11 @@ function referenceDocument(
 }
 
 /**
- * The rules, including the ones that do not stop the call.
+ * The rules, including advisory ones that do not stop the call.
  *
- * `toolDescription` names only the gating rules, and is right to: telling a
- * caller it is "gated" by a rule that lets every write through is a claim the
- * runtime does not honour. A reference page is the other audience. Someone
- * reading it wants to know what will be said about the call as well as what
- * will stop it, so an advisory rule appears here and is marked as advisory --
- * which is the same honesty in a place that has room for the distinction.
+ * A reference page lists every guard on the action, marking advisory (`warn`)
+ * rules explicitly so a caller or host knows which rules block a write and
+ * which report warnings.
  */
 function rulesSection(action: Action, model: SemanticModel): string[] {
   const byName = new Map((model.constraints ?? []).map(c => [c.name, c]));
@@ -681,8 +669,9 @@ function rulesSection(action: Action, model: SemanticModel): string[] {
   out.push('## Rules that apply to this call');
   out.push('');
   out.push(
-      'Each is settled before anything is written, from the attempted call ' +
-      'and, where the rule is about something on record, the record.');
+      'Check each rule before writing. If a rule depends on stored data, ' +
+      'obtain that data before deciding; do not treat a rule as passed when ' +
+      'the required data is missing.');
   out.push('');
   for (const rule of rules) {
     const advisory = rule.onViolation === 'warn';
@@ -726,11 +715,11 @@ function affectsRow(a: AffectedConcept): string {
   // Concept and field names are unconstrained strings, and a pipe in one
   // splits the row even inside backticks -- every column after it shifts by
   // one, on a page the skill tells an agent to read before calling.
-  const op = a.operation ? `\`${cell(a.operation)}\`` : 'unspecified';
+  const op = a.operation ? codeCell(a.operation) : 'unspecified';
   const fields = a.fields?.length ?
-      a.fields.map(f => `\`${cell(f)}\``).join(', ') :
+      a.fields.map(codeCell).join(', ') :
       (a.operation === 'delete' ? 'the whole record' : 'unspecified');
-  return `| \`${cell(a.concept)}\` | ${op} | ${fields} |`;
+  return `| ${codeCell(a.concept)} | ${op} | ${fields} |`;
 }
 
 
@@ -785,6 +774,26 @@ function collapse(text: string): string {
 /** Markdown reads a newline inside a table cell as the end of the row. */
 function cell(text: string): string {
   return collapse(text).replace(/\|/g, '\\|');
+}
+
+/**
+ * Formats an inline code span for a Markdown table cell. Preserves consecutive
+ * spaces, escapes pipes, and picks a backtick fence longer than any backtick
+ * run in `text` (CommonMark 6.1).
+ */
+function codeCell(text: string): string {
+  const content = text.replace(/\r\n?|\n/g, ' ').replace(/\|/g, '\\|');
+  let maxRun = 0;
+  for (const run of content.match(/`+/g) ?? []) {
+    if (run.length > maxRun) maxRun = run.length;
+  }
+  const fence = '`'.repeat(maxRun + 1);
+  const pad = content.startsWith('`') || content.endsWith('`') ||
+          ((content.startsWith(' ') || content.endsWith(' ')) &&
+           /[^ ]/.test(content)) ?
+      ' ' :
+      '';
+  return `${fence}${pad}${content}${pad}${fence}`;
 }
 
 /** Keeps the author's paragraphs and drops their line wrapping. */

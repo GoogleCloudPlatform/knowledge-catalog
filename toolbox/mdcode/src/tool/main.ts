@@ -7,7 +7,7 @@ import * as cac from 'cac';
 import * as yaml from 'yaml';
 
 import pkg from '../../package.json';
-import {ossie03Enabled} from '../libts/semantic/ir';
+import {parseRawCliArgs, withRawStringOptions} from './cli_args';
 import * as commands from './commands';
 import * as mcp from './mcp';
 
@@ -26,7 +26,9 @@ const ENABLE_SEMANTIC =
     __KCMD_ENABLE_SEMANTIC__ :
     true;
 const UNSUPPORTED_SEMANTIC_SCOPE_MESSAGE =
-    'catalog.yaml names a semantic-model scope, which this version of kcmd does not support.';
+    'catalog.yaml names a semantic-model scope, which this version of kcmd ' +
+    'does not support. Build `dist/kcmd` from source with `npm run build`, ' +
+    'or install the semantic package built by `npm run pack:semantic`.';
 
 function assertScopeSupported(basePath = '.'): void {
   if (ENABLE_SEMANTIC) return;
@@ -97,12 +99,20 @@ initCmd.option('--pull', 'Optionally pull catalog entries during initialization'
         '--format <format>',
         'How the workspace stores entries on disk, recorded in catalog.yaml for pull and push. Only `okf` (an OKF bundle under bundle/) is accepted; omit for the scope\'s default layout')
     .action((options) => run(async () => {
+      const merged = withRawStringOptions(options, process.argv.slice(2), {
+        strings: [
+          'entry-group', 'kb', 'format',
+          ...(ENABLE_SEMANTIC ? ['semantic-model', 'context-set'] : []),
+        ],
+        repeated: ['bigquery-dataset'],
+        booleans: ['pull'],
+      });
       // Fail before commands.init(), whose error message lists --semantic-model.
-      if (!ENABLE_SEMANTIC && !options.entryGroup && !options.bigqueryDataset &&
-          !options.kb) {
+      if (!ENABLE_SEMANTIC && !merged.entryGroup && !merged.bigqueryDataset &&
+          !merged.kb) {
         throw new Error('Must provide --entry-group, --bigquery-dataset, or --kb');
       }
-      return commands.init(options);
+      return commands.init(merged);
     }));
 
 
@@ -157,9 +167,7 @@ if (ENABLE_SEMANTIC) {
           'Print each pushed destination\'s generated artifact in its native format (BigQuery/Spanner Graph SQL DDL, Knowledge Catalog entry plan); semantic-model push only')
       .option(
           '--transpile',
-          ossie03Enabled() ?
-              'No longer supported on push; use kcmd import --transpile to translate SQL dialects in a model and each profile whose tables are all in BigQuery or BigLake, or, in a 0.3.0 model, all in Spanner GoogleSQL' :
-              'No longer supported on push; use kcmd import --transpile to translate SQL dialects in a model and each profile whose tables are all in BigQuery or BigLake')
+          'No longer supported on push; use kcmd import --transpile to translate SQL dialects in a model and each profile whose tables are all in BigQuery or BigLake, or all in Spanner GoogleSQL')
       .option(
           '--profile [name]',
           'No longer supported on push; declare a deployment with profile: prod under deployments: and run kcmd push --deployment <name>')
@@ -179,17 +187,35 @@ if (ENABLE_SEMANTIC) {
 pushCmd.action((options) => run(async () => {
   assertScopeSupported();
   const args = process.argv.slice(2);
+  const raw = parseRawCliArgs(args, {
+    strings: ['propagation-timeout'],
+    ...(ENABLE_SEMANTIC ? {optionalStrings: ['profile']} : {}),
+    booleans: [
+      'force', 'dry-run', 'validate-only',
+      ...(ENABLE_SEMANTIC ?
+              [
+                'force-remove', 'emit-expressions', 'skip-source-check', 'kc',
+                'print', 'transpile', 'all-profiles',
+              ] :
+              []),
+    ],
+  });
+  const propagationTimeout =
+      typeof raw.options.propagationTimeout === 'string' ?
+      raw.options.propagationTimeout :
+      options.propagationTimeout;
+  if (!ENABLE_SEMANTIC) {
+    return commands.push({...options, propagationTimeout});
+  }
   const deployment = commands.typedDeployment(args);
   // cac gives a bare --profile, or --profile= with no value, the same true
   // it gives an absent one, so read whether it was typed, as for
   // --deployment.
-  const end = args.indexOf('--');
-  const typed = end < 0 ? args : args.slice(0, end);
-  const profile = options.profile === true &&
-          typed.some(a => a === '--profile' || a.startsWith('--profile=')) ?
-      '' :
-      options.profile;
-  return commands.push({...options, deployment, profile});
+  const rawProfile = raw.options.profile;
+  const profile = rawProfile === true ? '' :
+      typeof rawProfile === 'string' || rawProfile === false ? rawProfile :
+                                                               options.profile;
+  return commands.push({...options, deployment, profile, propagationTimeout});
 }));
 
 
@@ -203,21 +229,31 @@ if (ENABLE_SEMANTIC) {
       .option(
           '--print-store',
           'Print only the store the profile deploys to, on one line and nothing else, for a script to read: project/instance/database for Spanner, and the backend named ahead of the path for any other store')
-      .action((options) => run(() => commands.profiles(options)));
+      .action((options) => run(() => commands.profiles(withRawStringOptions(
+          options, process.argv.slice(2), {
+            optionalStrings: ['profile'],
+            booleans: ['print-store'],
+          }))));
 
 
   cli.command(
          'owl <action> <file>',
-         'OWL ontology tools (action: import a .ttl ontology into an OSI model)')
+         'OWL ontology tools (action: import a .ttl ontology into an Ossie model)')
       .option(
           '--out <path>',
-          'Write the generated OSI document to this path instead of the semantic-model layout dir')
+          'Write the generated Ossie document to this path instead of the semantic-model layout dir')
       .option(
           '--compact',
           'Emit compact flow YAML (primary_key: [id], inline field/relationship maps) instead of the default block layout')
-      .action(
-          (action, file, options) =>
-              run(() => commands.owl(action, file, options)));
+      .action((action, file, options) => run(() => {
+        const raw = parseRawCliArgs(process.argv.slice(2), {
+          strings: ['out'],
+          booleans: ['compact'],
+        });
+        return commands.owl(
+            raw.args[1] ?? String(action), raw.args[2] ?? String(file),
+            {...options, ...raw.options});
+      }));
 
 
   cli.command(
@@ -232,13 +268,18 @@ if (ENABLE_SEMANTIC) {
           'GCP resource name of the database whose tables complete each bare table name, such as bigquery.googleapis.com/projects/p/datasets/d, or the Knowledge Catalog entry group projects/p/locations/l/entryGroups/g whose table entries complete them by fullyQualifiedName')
       .option(
           '--transpile',
-          ossie03Enabled() ?
-              'Add a BigQuery translation beside SQL in another dialect when it can translate the text, and in a 0.3.0 model a Spanner GoogleSQL translation of each \'sql\' text too; the model file gets both, and each GOOGLE block profile or profile file the import writes gets the BigQuery one when all its tables are in BigQuery or BigLake, and the Spanner one when they are all in Spanner GoogleSQL; off by default' :
-              'Add a BigQuery translation beside SQL in another dialect when it can translate the text, in the model file and in each GOOGLE block profile or profile file the import writes, when all the profile\'s tables are in BigQuery or BigLake; off by default')
+          'Add a BigQuery translation beside SQL in another dialect when it can translate the text, and a Spanner GoogleSQL translation of each \'sql\' text too; the model file gets both, and each GOOGLE block profile or profile file the import writes gets the BigQuery one when all its tables are in BigQuery or BigLake, and the Spanner one when they are all in Spanner GoogleSQL; off by default')
       .option(
           '--out <path>',
           'A .yaml file to write the one output file to, or a directory to write each output file into; defaults to the semantic-model layout')
-      .action((file, options) => run(() => commands.importModel(file, options)));
+      .action((file, options) => run(() => {
+        const raw = parseRawCliArgs(process.argv.slice(2), {
+          strings: ['input', 'flavor', 'source-prefix', 'out'],
+          booleans: ['transpile'],
+        });
+        return commands.importModel(
+            raw.args[1] ?? String(file), {...options, ...raw.options});
+      }));
 
 
   cli.command(
@@ -256,21 +297,38 @@ if (ENABLE_SEMANTIC) {
       .option(
           '--force',
           'Replace a skill that is already there, including deleting a reference file for an action the model no longer declares')
-      .action((options) => run(() => commands.skillsGenerate(options)));
+      .action((options) => run(() => commands.skillsGenerate(withRawStringOptions(
+          options, process.argv.slice(2), {
+            strings: ['out', 'name'],
+            optionalStrings: ['profile'],
+            booleans: ['force'],
+          }))));
 }
 
 
 cli.command('mcp', 'Run the Model Context Protocol (MCP) server')
     .option('--path <path>', 'Path to the catalog snapshot root directory')
     .action(async (options) => {
+      let merged: Record<string, any>;
       try {
-        assertScopeSupported(options.path ?? '.');
+        merged = withRawStringOptions(
+            options, process.argv.slice(2), {strings: ['path']});
+      } catch (err: any) {
+        console.error('Error:', err.message || err);
+        process.exit(1);
+      }
+      if (merged.path === '') {
+        console.error('Error: --path requires a non-empty path.');
+        process.exit(1);
+      }
+      try {
+        assertScopeSupported(merged.path ?? '.');
       } catch (err: any) {
         console.error('Error:', err.message || err);
         process.exit(1);
       }
       try {
-        await mcp.startServer(options.path);
+        await mcp.startServer(merged.path);
       } catch (err: any) {
         console.error('Error starting MCP server:', err.message || err);
         process.exit(1);
@@ -323,7 +381,10 @@ if (!cli.matchedCommand && (cli.options.help || cli.options.version) &&
 
 if (!cli.matchedCommand) {
   if (cli.args.length > 0) {
-    console.error(`Error: Unknown command '${cli.args[0]}'`);
+    const rawCommand =
+        parseRawCliArgs(process.argv.slice(2), {}).args[0] ??
+        String(cli.args[0]);
+    console.error(`Error: Unknown command '${rawCommand}'`);
   }
 
   // cac has already printed usage if it was `--help` that got us here, and a

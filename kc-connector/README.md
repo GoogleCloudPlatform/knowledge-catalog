@@ -22,12 +22,16 @@ To change the connector or to add a source, see
 | :-- | :-- |
 | `abs` | [Azure Blob Storage](docs/abs.md) |
 | `aerospike` | [Aerospike](docs/aerospike.md) |
+| `azure-data-factory` | [Azure Data Factory](docs/azure-data-factory.md) |
 | `cassandra` | [Cassandra](docs/cassandra.md) |
 | `cockroachdb` | [CockroachDB](docs/cockroachdb.md) |
 | `cube` | [Cube](docs/cube.md) |
 | `db2` | [IBM Db2](docs/db2.md) |
 | `delta-lake` | [Delta Lake](docs/delta-lake.md) |
 | `dlt` | [dlt](docs/dlt.md) |
+| `dynamodb` | [Amazon DynamoDB](docs/dynamodb.md) |
+| `elasticsearch` | [Elasticsearch](docs/elasticsearch.md) |
+| `fivetran` | [Fivetran](docs/fivetran.md) |
 | `flink` | [Apache Flink](docs/flink.md) |
 | `glue` | [AWS Glue Data Catalog](docs/glue.md) |
 | `grafana` | [Grafana](docs/grafana.md) |
@@ -35,19 +39,24 @@ To change the connector or to add a source, see
 | `hive` | [Apache Hive](docs/hive.md) |
 | `hive-metastore` | [Hive Metastore](docs/hive-metastore.md) |
 | `iceberg` | [Apache Iceberg](docs/iceberg.md) |
+| `informatica` | [Informatica Cloud](docs/informatica.md) |
 | `informix` | [Informix](docs/informix.md) |
 | `kafka` | [Kafka](docs/kafka.md) |
 | `kinesis` | [Amazon Kinesis](docs/kinesis.md) |
 | `mariadb` | [MariaDB](docs/mariadb.md) |
 | `metabase` | [Metabase](docs/metabase.md) |
 | `mongodb` | [MongoDB](docs/mongodb.md) |
+| `neo4j` | [Neo4j](docs/neo4j.md) |
 | `nifi` | [Apache NiFi](docs/nifi.md) |
 | `pulsar` | [Apache Pulsar](docs/pulsar.md) |
+| `redshift` | [Amazon Redshift](docs/redshift.md) |
 | `s3` | [Amazon S3](docs/s3.md) |
 | `superset` | [Apache Superset](docs/superset.md) |
 | `tableau` | [Tableau](docs/tableau.md) |
+| `teradata` | [Teradata](docs/teradata.md) |
 | `tidb` | [TiDB](docs/tidb.md) |
 | `timescaledb` | [TimescaleDB](docs/timescaledb.md) |
+| `vertica` | [Vertica](docs/vertica.md) |
 
 In the commands on this page, replace `SOURCE_NAME` with the value of the
 **Source name** column, written exactly as shown there. The source name is also
@@ -58,7 +67,9 @@ the `source.type` in the source's recipe.
 The Knowledge Catalog API, `gcloud` commands, and IAM permissions use the name
 `dataplex`. Before you run the connector, do the following:
 
-*   Install Python 3.11 or later.
+*   Install Python 3.11 or later (3.11.5 or later when using
+    `uv sync --frozen` or extras that require a newer Python patch release; see
+    your source's page).
 *   Make sure that the machine can reach the source system and Google Cloud.
 *   Enable the required Google Cloud APIs in the target project:
     *   Knowledge Catalog API (`dataplex.googleapis.com`)

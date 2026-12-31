@@ -34,7 +34,8 @@
 import {Entry} from '../gcp/dataplex';
 
 import {Action, ActionParameter, AffectedConcept, AiContext, CONCEPT_OPERATIONS, ConceptOperation, DATA_TYPES, Executor, SemanticModel} from './ir';
-import {ACTION_TYPE_ID, customAspectKey, customAspectTypeName, customEntryTypeName} from './kc_custom_types';
+import {ACTION_TYPE_ID, aiContextAspectValue, aiContextFromAspect, customAspectKey, customAspectTypeName, customEntryTypeName} from './kc_custom_types';
+import {scopedEntrySlug} from './kc_ids';
 
 // Full resource name of the action entry type for a destination.
 export function actionEntryTypeName(dest: {project: string}): string {
@@ -71,9 +72,9 @@ export interface ActionEmitContext {
   claim(entryId: string, label: string): boolean;
 }
 
-// The entry id of one action: `<model>.actions.<name>`.
+// The entry id of one action: `<model>.actions.<slug>`.
 export function actionEntryId(modelId: string, actionName: string): string {
-  return `${modelId}.actions.${slug(actionName)}`;
+  return `${modelId}.actions.${scopedEntrySlug(actionName)}`;
 }
 
 // The entry-id prefix a model's actions occupy, so delete reconciliation
@@ -119,7 +120,7 @@ export function actionEntries(
   // Counted from what was emitted rather than from the model, so a name
   // collision that skipped an action does not inflate the number.
   if (entries.length) warnings.push(
-      `model '${model.name}': ${entries.length} action(s) published as ` +
+      `model '${model.name}': push publishes ${entries.length} action(s) as ` +
       `${ACTION_TYPE_ID} entries (Knowledge Catalog is the only system an ` +
       `action reaches).`);
   return entries;
@@ -140,7 +141,9 @@ function actionAspectData(action: Action): Record<string, any> {
           type: p.type,
           concept: p.concept,
           field: p.field,
+          label: p.label || undefined,
           description: p.description,
+          aiContext: aiContextAspectValue(p.aiContext),
           required: p.required,
           default: p.default !== undefined ? JSON.stringify(p.default) :
                                              undefined,
@@ -329,6 +332,13 @@ function readParameter(
   if (typeof p?.description === 'string' && p.description !== '') {
     param.description = p.description;
   }
+  if (typeof p?.label === 'string' && p.label !== '') {
+    param.label = p.label;
+  }
+  const aiContext = aiContextFromAspect(p?.aiContext);
+  if (aiContext) {
+    param.aiContext = aiContext;
+  }
   if (typeof p?.required === 'boolean') {
     param.required = p.required;
   }
@@ -458,11 +468,6 @@ function actionAspectDataOf(entry: Entry): Record<string, any> {
     }
   }
   return {};
-}
-
-// Entry ids allow letters, numbers, underscores, hyphens, and periods.
-function slug(s: string): string {
-  return s.replace(/[^A-Za-z0-9_.-]/g, '_');
 }
 
 // The id segment of a full entry resource name.

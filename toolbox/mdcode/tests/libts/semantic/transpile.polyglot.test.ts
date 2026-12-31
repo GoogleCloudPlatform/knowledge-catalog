@@ -80,7 +80,6 @@ describe('polyglotTranspiler (mechanism invariants)', () => {
         const {model, warnings} = await transpileModel(ordersModel([{
           name: 'd',
           dialects: [{dialect: 'SQLSERVER', expression: 'COALESCE(orders.d, 0)'}],
-          stringForm: false,
         }]));
         expect(model.entities[0].fields[0].dialects).toEqual([
           {dialect: 'SQLSERVER', expression: 'COALESCE(orders.d, 0)'},
@@ -571,7 +570,7 @@ describe('polyglotTranspiler (transformations)', () => {
 
   test('leaves a field it refuses without a BIGQUERY entry, with a warning', async () => {
     const field = (name: string, expression: string): Field =>
-        ({name, dialects: [{dialect: 'POSTGRES', expression}], stringForm: false});
+        ({name, dialects: [{dialect: 'POSTGRES', expression}]});
     const {model, warnings} = await transpileModel(ordersModel([
       field('month', "DATE_TRUNC('month', orders.d)"),
       field('label', "TO_CHAR(orders.d, 'YYYY-MM')"),

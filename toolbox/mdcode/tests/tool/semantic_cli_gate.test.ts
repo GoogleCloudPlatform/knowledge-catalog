@@ -17,7 +17,10 @@ import pkg from '../../package.json';
 const ROOT = path.resolve(__dirname, '..', '..');
 const CLI_JS = path.join(ROOT, 'build', 'ts', 'kcmd', 'cli.js');
 const UNSUPPORTED_SEMANTIC_SCOPE_ERROR =
-    'Error: catalog.yaml names a semantic-model scope, which this version of kcmd does not support.';
+    'Error: catalog.yaml names a semantic-model scope, which this version of ' +
+    'kcmd does not support. Build `dist/kcmd` from source with ' +
+    '`npm run build`, or install the semantic package built by ' +
+    '`npm run pack:semantic`.';
 
 let tmpDir: string;
 let fakeBinDir: string;
@@ -204,5 +207,25 @@ describe('gated kcmd CLI (--define __KCMD_ENABLE_SEMANTIC__=false)', () => {
           cmd === 'mcp' ? 'Error starting MCP server:' :
                           "Manifest error: layout 'unknown-layout'");
     }
+  }, 30000);
+
+  test('preserves numeric and empty raw CLI strings in the gated bundle', () => {
+    const initRes = runGated(
+        ['init', '--entry-group', '007', '--format', '007']);
+    expect(initRes.code).toBe(1);
+    expect(initRes.stderr).toContain("unknown --format '007'");
+
+    const timeoutRes = runGated(['push', '--propagation-timeout', '']);
+    expect(timeoutRes.code).toBe(1);
+    expect(timeoutRes.stderr).toContain(
+        "'--propagation-timeout' must be a non-negative number of seconds.");
+
+    const mcpRes = runGated(['mcp', '--path', '']);
+    expect(mcpRes.code).toBe(1);
+    expect(mcpRes.stderr).toContain('--path requires a non-empty path');
+
+    const unknownRes = runGated(['--help', '007']);
+    expect(unknownRes.code).toBe(1);
+    expect(unknownRes.stderr).toContain("Unknown command '007'");
   }, 30000);
 });

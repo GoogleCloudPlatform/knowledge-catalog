@@ -24,10 +24,7 @@ import {convertOwlToOsi} from '../../../src/libts/semantic/converters/owl/conver
 import {isTimeDimension} from '../../../src/libts/semantic/ir';
 import {loadModels, loadSemanticModels} from '../../../src/libts/semantic/loader';
 import {localChecks} from '../../../src/libts/semantic/validate';
-import {owl} from '../../../src/tool/commands';
-import {pinOssie03, withOssie03} from '../ossie03';
-
-pinOssie03('0');
+import {owl, profiles} from '../../../src/tool/commands';
 
 const FIXTURES = path.join(__dirname, 'fixtures', 'owl');
 
@@ -74,14 +71,8 @@ const PREFIXES = `
   @prefix ex:   <http://example.com/x#> .
 `;
 
-
 describe('sales ontology matches the user-guide CUJ', () => {
   const ttl = readFixture('sales.owl.ttl');
-
-  test('produces exactly the documented OSI (golden)', () => {
-    const {yaml} = convertOwlToOsi(ttl, 'sales');
-    expect(yaml).toEqual(readFixture('sales.osi.golden.yaml'));
-  });
 
   test('reports the documented conversion counts', () => {
     const {stats, warnings} = convertOwlToOsi(ttl, 'sales');
@@ -126,7 +117,6 @@ describe('sales ontology matches the user-guide CUJ', () => {
   });
 });
 
-
 describe('the OWL import is a purely logical model', () => {
   const ttl = readFixture('sales.owl.ttl');
 
@@ -140,17 +130,19 @@ describe('the OWL import is a purely logical model', () => {
   test('the emitted document has no source, expression, or join columns', () => {
     const {yaml: text} = convertOwlToOsi(ttl, 'sales');
     const doc = yaml.parse(text);
-    for (const model of doc.semantic_model ?? []) {
-      for (const ds of model.entities ?? []) {
-        expect(ds).not.toHaveProperty('source');
-        for (const f of ds.fields ?? []) {
-          expect(f).not.toHaveProperty('expression');
-        }
+    expect(doc.version).toBe('0.3.0.dev0/google');
+    expect(doc.semantic_model).toBeUndefined();
+    expect(doc.entities?.length).toBeGreaterThan(0);
+    expect(doc.relationships?.length).toBeGreaterThan(0);
+    for (const ds of doc.entities) {
+      expect(ds).not.toHaveProperty('source');
+      for (const f of ds.fields ?? []) {
+        expect(f).not.toHaveProperty('expression');
       }
-      for (const rel of model.relationships ?? []) {
-        expect(rel).not.toHaveProperty('from_columns');
-        expect(rel).not.toHaveProperty('to_columns');
-      }
+    }
+    for (const rel of doc.relationships) {
+      expect(rel).not.toHaveProperty('from_columns');
+      expect(rel).not.toHaveProperty('to_columns');
     }
   });
 
@@ -164,7 +156,6 @@ describe('the OWL import is a purely logical model', () => {
   });
 });
 
-
 describe('sales-advanced is the user-guide unified advanced example', () => {
   // The one ontology the guide's advanced sections slice from: the same sales
   // cast as sales.owl.ttl, extended with a class hierarchy and every carriage
@@ -172,11 +163,6 @@ describe('sales-advanced is the user-guide unified advanced example', () => {
   // the converter emits. (The exhaustive per-construct edge cases live in the
   // hierarchy/carriage fixtures below, which the guide does not show.)
   const ttl = readFixture('sales-advanced.owl.ttl');
-
-  test('produces exactly the documented OSI (golden)', () => {
-    const {yaml} = convertOwlToOsi(ttl, 'sales');
-    expect(yaml).toEqual(readFixture('sales-advanced.osi.golden.yaml'));
-  });
 
   test('warns only about the self-referential referredBy', () => {
     const {stats, warnings} = convertOwlToOsi(ttl, 'sales');
@@ -217,14 +203,8 @@ describe('sales-advanced is the user-guide unified advanced example', () => {
       });
 });
 
-
 describe('org ontology exercises datatypes, keys, and binding', () => {
   const ttl = readFixture('org.owl.ttl');
-
-  test('produces exactly the documented OSI (golden)', () => {
-    const {yaml} = convertOwlToOsi(ttl, 'org');
-    expect(yaml).toEqual(readFixture('org.osi.golden.yaml'));
-  });
 
   test('warns only about the self-referential reportsTo', () => {
     expect(convertOwlToOsi(ttl, 'org').warnings)
@@ -290,14 +270,8 @@ describe('org ontology exercises datatypes, keys, and binding', () => {
   });
 });
 
-
 describe('class hierarchies map rdfs:subClassOf to entity extends', () => {
   const ttl = readFixture('hierarchy.owl.ttl');
-
-  test('produces exactly the documented OSI (golden)', () => {
-    const {yaml} = convertOwlToOsi(ttl, 'hierarchy');
-    expect(yaml).toEqual(readFixture('hierarchy.osi.golden.yaml'));
-  });
 
   test(
       'the generated OSI reloads through the loader with extends intact',
@@ -441,8 +415,7 @@ describe('class hierarchies map rdfs:subClassOf to entity extends', () => {
   });
 });
 
-
-describe('import leaves out each object property push would reject', () => {
+describe('import leaves out non-leaf, self-referencing, and opposite-direction object properties', () => {
   test('a class with subclasses, a class to itself, the reverse of an edge', () => {
     const ttl = `${PREFIXES}
       ex:Person a owl:Class .
@@ -487,7 +460,6 @@ describe('import leaves out each object property push would reject', () => {
     await expectPushAccepts(convertOwlToOsi(readFixture(file), 'model').yaml);
   });
 });
-
 
 describe('datatype mapping (rdfs:range xsd:* -> DataType)', () => {
   // The documented xsd -> OSI table. Widths collapse (every integer ->
@@ -547,7 +519,6 @@ describe('datatype mapping (rdfs:range xsd:* -> DataType)', () => {
     expect(isTimeDimension(fields.find(f => f.name === 'qty')!)).toBe(false);
   });
 });
-
 
 describe('keys and edge binding', () => {
   // owl:hasKey names the class's key properties -> primary_key (grain).
@@ -666,15 +637,15 @@ describe('keys and edge binding', () => {
         expect(loadOwl(ttl).entities[0].keys).toEqual([]);
         expect(warnings.some(
                    w => w.includes(`'http://example.com/x#ghost'`) &&
-                       w.includes('primary_key')))
+                       w.includes('dropping that entire key')))
             .toBe(true);
       });
 
   // A key property matches by full IRI, so foaf:id never selects the field
   // written for ex:id.
   const keyDropped = (iri: string) => `class 'Person' owl:hasKey names ` +
-      `'${iri}' which is not a datatype property on the class; dropping the ` +
-      `entire primary_key (keeping only the remaining columns would change ` +
+      `'${iri}' which is not a datatype property on the class; dropping that ` +
+      `entire key (keeping only the remaining columns would change ` +
       `the entity's grain).`;
   test.each([
     ['foaf:id',
@@ -753,8 +724,153 @@ describe('keys and edge binding', () => {
         .toBe(true);
     expect(warnings.some(w => w.includes('no usable owl:hasKey'))).toBe(true);
   });
-});
 
+  // Multiple owl:hasKey axioms are independent keys (OWL 2 section 9.5): the
+  // first valid axiom becomes primary_key and each additional distinct axiom
+  // becomes a unique_keys entry, deduplicated by canonical field set against
+  // primary_key, earlier unique_keys, and inverse-functional properties.
+  test.each([
+    [
+      'two independent single-column keys stay separate',
+      'owl:hasKey ( ex:id ) ; owl:hasKey ( ex:email )',
+      '',
+      ['id'],
+      [['email']],
+    ],
+    [
+      'single primary key plus composite unique key',
+      'owl:hasKey ( ex:id ) ; owl:hasKey ( ex:orgId ex:empNo )',
+      '',
+      ['id'],
+      [['orgId', 'empNo']],
+    ],
+    [
+      'reordered duplicate of primary_key is deduplicated',
+      'owl:hasKey ( ex:orgId ex:empNo ) ; owl:hasKey ( ex:empNo ex:orgId )',
+      '',
+      ['orgId', 'empNo'],
+      undefined,
+    ],
+    [
+      'reordered duplicate of unique_keys entry is deduplicated',
+      'owl:hasKey ( ex:id ) ; owl:hasKey ( ex:orgId ex:empNo ) ; owl:hasKey ( ex:empNo ex:orgId )',
+      '',
+      ['id'],
+      [['orgId', 'empNo']],
+    ],
+    [
+      'repeated IRI inside one hasKey is deduplicated',
+      'owl:hasKey ( ex:id ex:id )',
+      '',
+      ['id'],
+      undefined,
+    ],
+    [
+      'empty hasKey list before a valid key is ignored',
+      'owl:hasKey () ; owl:hasKey ( ex:id )',
+      '',
+      ['id'],
+      undefined,
+    ],
+    [
+      'empty hasKey list after a valid key is ignored',
+      'owl:hasKey ( ex:id ) ; owl:hasKey ()',
+      '',
+      ['id'],
+      undefined,
+    ],
+    [
+      'IFP covered by second owl:hasKey is not duplicated',
+      'owl:hasKey ( ex:id ) ; owl:hasKey ( ex:email )',
+      'ex:email a owl:InverseFunctionalProperty .',
+      ['id'],
+      [['email']],
+    ],
+    [
+      'single-column IFP that is part of a composite primary_key stays in unique_keys',
+      'owl:hasKey ( ex:orgId ex:empNo )',
+      'ex:empNo a owl:InverseFunctionalProperty .',
+      ['orgId', 'empNo'],
+      [['empNo']],
+    ],
+    [
+      'IFP distinct from multiple owl:hasKey axioms is appended',
+      'owl:hasKey ( ex:id ) ; owl:hasKey ( ex:orgId ex:empNo )',
+      'ex:email a owl:InverseFunctionalProperty .',
+      ['id'],
+      [['orgId', 'empNo'], ['email']],
+    ],
+  ])('multiple owl:hasKey: %s', async (_, keyAxioms, extraTriples, expectedKeys, expectedUnique) => {
+    const ttl = `${PREFIXES}
+      ex:Person a owl:Class ; ${keyAxioms} .
+      ex:id    a owl:DatatypeProperty ; rdfs:domain ex:Person ; rdfs:range xsd:string .
+      ex:email a owl:DatatypeProperty ; rdfs:domain ex:Person ; rdfs:range xsd:string .
+      ex:orgId a owl:DatatypeProperty ; rdfs:domain ex:Person ; rdfs:range xsd:string .
+      ex:empNo a owl:DatatypeProperty ; rdfs:domain ex:Person ; rdfs:range xsd:integer .
+      ${extraTriples}
+    `;
+    const {yaml: text, warnings} = convertOwlToOsi(ttl, 'x');
+    expect(warnings).toEqual([]);
+    const person = load(text).models[0].entities[0];
+    expect(person.keys).toEqual(expectedKeys);
+    expect(person.uniqueKeys).toEqual(expectedUnique);
+    await expectPushAccepts(text);
+  });
+
+  // A broken owl:hasKey axiom drops only that key and does not break another
+  // valid owl:hasKey axiom or IFP promotion on the same class.
+  test.each([
+    [
+      'valid first key survives a broken second key',
+      'owl:hasKey ( ex:id ) ; owl:hasKey ( ex:email ex:ghost )',
+      '',
+      ['id'],
+      undefined,
+      [keyDropped('http://example.com/x#ghost')],
+    ],
+    [
+      'valid second key becomes primary_key when first key is broken',
+      'owl:hasKey ( ex:email ex:ghost ) ; owl:hasKey ( ex:id )',
+      '',
+      ['id'],
+      undefined,
+      [keyDropped('http://example.com/x#ghost')],
+    ],
+    [
+      'key naming an object property is dropped without breaking a valid key',
+      'owl:hasKey ( ex:id ) ; owl:hasKey ( ex:worksFor )',
+      'ex:Org a owl:Class . ex:worksFor a owl:ObjectProperty ; rdfs:domain ex:Person ; rdfs:range ex:Org .',
+      ['id'],
+      undefined,
+      [keyDropped('http://example.com/x#worksFor')],
+    ],
+    [
+      'two broken keys still allow lone IFP promotion',
+      'owl:hasKey ( ex:ghost1 ) ; owl:hasKey ( ex:ghost2 )',
+      'ex:email a owl:InverseFunctionalProperty .',
+      ['email'],
+      undefined,
+      [
+        keyDropped('http://example.com/x#ghost1'),
+        keyDropped('http://example.com/x#ghost2'),
+        expect.stringContaining('no usable owl:hasKey'),
+      ],
+    ],
+  ])('independent broken owl:hasKey: %s', async (_, keyAxioms, extraTriples, expectedKeys, expectedUnique, expectedWarnings) => {
+    const ttl = `${PREFIXES}
+      ex:Person a owl:Class ; ${keyAxioms} .
+      ex:id    a owl:DatatypeProperty ; rdfs:domain ex:Person ; rdfs:range xsd:string .
+      ex:email a owl:DatatypeProperty ; rdfs:domain ex:Person ; rdfs:range xsd:string .
+      ${extraTriples}
+    `;
+    const {yaml: text, warnings} = convertOwlToOsi(ttl, 'x');
+    expect(warnings).toEqual(expectedWarnings);
+    const person = load(text).models[0].entities[0];
+    expect(person.keys).toEqual(expectedKeys);
+    expect(person.uniqueKeys).toEqual(expectedUnique);
+    await expectPushAccepts(text);
+  });
+});
 
 describe('converted counts and provenance', () => {
   // The CLI summary counts what was actually converted, not source triples: a
@@ -804,7 +920,6 @@ describe('converted counts and provenance', () => {
         expect(description).not.toContain('sales#');
       });
 });
-
 
 describe('ai_context enrichment', () => {
   // skos:example on a term -> ai_context.examples.
@@ -863,7 +978,6 @@ describe('ai_context enrichment', () => {
   });
 });
 
-
 describe('multi-domain properties', () => {
   // A datatype property with more than one rdfs:domain becomes a field on
   // each domain entity.
@@ -883,7 +997,6 @@ describe('multi-domain properties', () => {
         .toBe(true);
   });
 });
-
 
 describe('mapping table rules (labels, comments, skips)', () => {
   // A datatype property's rdfs:label is a display name -> the field `label`
@@ -977,6 +1090,104 @@ describe('mapping table rules (labels, comments, skips)', () => {
           rdfs:label "Customer" ; skos:altLabel "customer" ; skos:altLabel "Buyer" .
     `;
     expect(loadOwl(ttl).entities[0].aiContext?.synonyms).toEqual(['Buyer']);
+  });
+
+  // Multilingual labels and unit/currency/qualifier suffixes carry information
+  // beyond the term name and are preserved across ontology, class, field, and
+  // relationship slots, while ASCII spacing/casing/underscore/hyphen variants
+  // remain redundant.
+  test('preserves multilingual and symbol-qualified labels across all slots', async () => {
+    const ttl = `${PREFIXES}
+      <http://example.com/x> a owl:Ontology ;
+          rdfs:label "x"@en ;
+          rdfs:label "売上"@ja .
+      ex:Customer a owl:Class ;
+          rdfs:label "Customer"@en ;
+          rdfs:label "顧客"@ja ;
+          skos:altLabel "Customer (VIP)" .
+      ex:Order a owl:Class ;
+          rdfs:label "Цена"@ru ;
+          skos:altLabel "العنوان"@ar .
+      ex:orderId a owl:DatatypeProperty ;
+          rdfs:domain ex:Order ; rdfs:range xsd:string ;
+          rdfs:label "order_id" ;
+          skos:altLabel "order-id" ;
+          skos:altLabel "Order ID" .
+      ex:price a owl:DatatypeProperty ;
+          rdfs:domain ex:Order ; rdfs:range xsd:decimal ;
+          rdfs:label "Price 円" ;
+          skos:altLabel "価格"@ja .
+      ex:amount a owl:DatatypeProperty ;
+          rdfs:domain ex:Order ; rdfs:range xsd:decimal ;
+          rdfs:label "Amount $" .
+      ex:rate a owl:DatatypeProperty ;
+          rdfs:domain ex:Order ; rdfs:range xsd:decimal ;
+          rdfs:label "Rate %" .
+      ex:cafe a owl:DatatypeProperty ;
+          rdfs:domain ex:Customer ; rdfs:range xsd:string ;
+          rdfs:label "Café" .
+      ex:placedBy a owl:ObjectProperty ;
+          rdfs:domain ex:Order ; rdfs:range ex:Customer ;
+          rdfs:label "placed by"@en ;
+          rdfs:label "注文者"@ja .
+    `;
+    const {yaml: text, warnings} = convertOwlToOsi(ttl, 'x');
+    expect(warnings).toEqual([]);
+    const model = load(text).models[0];
+    expect(model.aiContext?.synonyms).toEqual(['売上']);
+
+    const customer = model.entities.find(e => e.name === 'Customer')!;
+    expect(customer.aiContext?.synonyms).toEqual(['顧客', 'Customer (VIP)']);
+    expect(customer.fields.find(f => f.name === 'cafe')!.label).toBe('Café');
+
+    const order = model.entities.find(e => e.name === 'Order')!;
+    expect(order.aiContext?.synonyms).toEqual(['Цена', 'العنوان']);
+    const orderId = order.fields.find(f => f.name === 'orderId')!;
+    expect(orderId.label).toBeUndefined();
+    expect(orderId.aiContext).toBeUndefined();
+    const price = order.fields.find(f => f.name === 'price')!;
+    expect(price.label).toBe('Price 円');
+    expect(price.aiContext?.synonyms).toEqual(['価格']);
+    expect(order.fields.find(f => f.name === 'amount')!.label).toBe('Amount $');
+    expect(order.fields.find(f => f.name === 'rate')!.label).toBe('Rate %');
+
+    const placedBy = model.relationships.find(r => r.name === 'placedBy')!;
+    expect(placedBy.aiContext?.synonyms).toEqual(['注文者']);
+    await expectPushAccepts(text);
+  });
+
+  // Valid underscore-only field names drop exact duplicates while preserving
+  // distinct separator-only and Unicode labels; accented and parenthesized
+  // multilingual labels stay distinct from plain ASCII names.
+  test('handles underscore-only field names, NFD/NFC accents, and parenthesized multilingual labels', async () => {
+    const ttl = `${PREFIXES}
+      ex:Customer a owl:Class ;
+          rdfs:label "Customer" ;
+          skos:altLabel "Customer (日本語)" .
+      ex:_ a owl:DatatypeProperty ;
+          rdfs:domain ex:Customer ; rdfs:range xsd:string ;
+          rdfs:label "_" ;
+          skos:altLabel "_" ;
+          skos:altLabel "顧客" ;
+          skos:altLabel "---" ;
+          skos:altLabel " " .
+      ex:cafe a owl:DatatypeProperty ;
+          rdfs:domain ex:Customer ; rdfs:range xsd:string ;
+          rdfs:label "Cafe\u0301" .
+      ex:caf a owl:DatatypeProperty ;
+          rdfs:domain ex:Customer ; rdfs:range xsd:string ;
+          rdfs:label "Caf\u00e9" .
+    `;
+    const {yaml: text, warnings} = convertOwlToOsi(ttl, 'x');
+    expect(warnings).toEqual([]);
+    const customer = load(text).models[0].entities[0];
+    expect(customer.aiContext?.synonyms).toEqual(['Customer (日本語)']);
+    const underscore = customer.fields.find(f => f.name === '_')!;
+    expect(underscore.label).toBeUndefined();
+    expect(underscore.aiContext?.synonyms).toEqual(['顧客', '---', ' ']);
+    expect(customer.fields.find(f => f.name === 'cafe')!.label).toBe('Cafe\u0301');
+    expect(customer.fields.find(f => f.name === 'caf')!.label).toBe('Caf\u00e9');
+    await expectPushAccepts(text);
   });
 
   // A domain that names something not declared as an owl:Class cannot host a
@@ -1098,27 +1309,26 @@ describe('mapping table rules (labels, comments, skips)', () => {
   });
 });
 
-
 // The carriage fixture exercises every non-native OWL construct. The importer
 // is import-only: it maps the native constructs and DROPS the rest, so the
-// fixture's golden shows only native mappings, with no custom_extensions
-// carrier anywhere.
+// fixture's golden shows only native mappings, with no extension carrier
+// (`nonportable_extensions` or `custom_extensions`) anywhere.
 describe('the carriage fixture imports only its native constructs', () => {
-  test('produces exactly the documented OSI (golden)', () => {
+  test('drops non-native constructs without warnings or extension carriers in 0.3.0', () => {
     const {yaml, warnings, stats} =
         convertOwlToOsi(readFixture('carriage.owl.ttl'), 'carriage');
-    expect(yaml).toEqual(readFixture('carriage.osi.golden.yaml'));
+    expect(yaml).toEqual(readFixture('carriage.osi03.golden.yaml'));
     // Dropping a non-native construct is never a warning. Each object
     // property runs from Person to itself, so it is not imported.
     expect(warnings).toEqual(Array(3).fill(expect.stringContaining('itself')));
     expect(stats).toEqual({classes: 3, datatypeProperties: 3, objectProperties: 0});
     // Stays schema-valid and loadable (a logical model, under bindingOptional).
     expect(() => load(yaml)).not.toThrow();
-    // No custom_extensions carrier anywhere in the output.
+    // No extension carrier anywhere in the output.
+    expect(yaml).not.toContain('nonportable_extensions');
     expect(yaml).not.toContain('custom_extensions');
   });
 });
-
 
 // Every OWL construct with no native OSI home is DROPPED -- not carried in a
 // GOOGLE custom extension, as an earlier version did. The term it hangs off
@@ -1176,7 +1386,6 @@ describe('non-native OWL constructs are dropped (import-only)', () => {
   });
 });
 
-
 describe('the --compact flag controls layout only', () => {
   const ttl = readFixture('sales.owl.ttl');
 
@@ -1199,7 +1408,6 @@ describe('the --compact flag controls layout only', () => {
     expect(block).toMatch(/- name: customerId\n\s+datatype: String/);
   });
 });
-
 
 describe('the owl import handler wires --compact through to the serializer', () => {
   // Covers the CLI seam commands.ts owns -- OwlImportOptions.compact ->
@@ -1227,7 +1435,6 @@ describe('the owl import handler wires --compact through to the serializer', () 
     expect(yaml.parse(compact)).toEqual(yaml.parse(block));
   });
 });
-
 
 describe('the owl import handler writes only a model that loads', () => {
   // The model name comes from the file name and the other names from the
@@ -1257,7 +1464,6 @@ describe('the owl import handler writes only a model that loads', () => {
     expect(await owl('import', ok, {out})).toBe(0);
   });
 });
-
 
 describe('the owl import handler writes into the workspace without --out', () => {
   test('a semantic-model workspace gets the model in its entry group folder, which holds one model', async () => {
@@ -1294,6 +1500,24 @@ describe('the owl import handler writes into the workspace without --out', () =>
       expect(fs.readdirSync(path.dirname(written))).toEqual(['sales.yaml']);
       expect(await owl('import', 'shop.owl.ttl', {out: 'shop.yaml'})).toBe(0);
       expect(fs.existsSync('shop.yaml')).toBe(true);
+
+      // When the existing model has sibling profiles and overview sidecars,
+      // owl import names all of them so following the advice leaves profiles clean.
+      const profile = path.join('catalog', 'EntryGroups', 'sales', 'sales.profile.prod.yaml');
+      const overview = path.join('catalog', 'EntryGroups', 'sales', 'sales.overview.md');
+      fs.writeFileSync(profile, 'name: prod\n');
+      fs.writeFileSync(overview, 'Sales overview.\n');
+      errors.length = 0;
+      expect(await owl('import', 'shop.owl.ttl', {})).toBe(1);
+      expect(errors).toEqual([expect.stringContaining(
+          `Error: the entry group already holds another model's files (${written}, ${profile}, ${overview}), and an entry group holds one model; remove them if this model replaces it`)]);
+
+      for (const f of [written, profile, overview]) fs.rmSync(f);
+      errors.length = 0;
+      expect(await owl('import', 'shop.owl.ttl', {})).toBe(0);
+      expect(errors).toEqual([]);
+      expect(await profiles({})).toBe(0);
+      expect(errors).toEqual([]);
     } finally {
       process.chdir(cwd);
       mock.restore();
@@ -1301,7 +1525,6 @@ describe('the owl import handler writes into the workspace without --out', () =>
     }
   });
 });
-
 
 describe('0.3.0 OWL goldens: every fixture converts, reloads, and imports cleanly', () => {
   const OWL_FIXTURES: Array<[string, string]> = [
@@ -1315,23 +1538,23 @@ describe('0.3.0 OWL goldens: every fixture converts, reloads, and imports cleanl
   for (const [fixture, modelName] of OWL_FIXTURES) {
     test(`${fixture}.owl.ttl matches its 0.3.0 golden and imports with exit 0`, async () => {
       const ttl = readFixture(`${fixture}.owl.ttl`);
-      const actual = withOssie03('1', () => convertOwlToOsi(ttl, modelName).yaml);
+      const actual = convertOwlToOsi(ttl, modelName).yaml;
       const goldenPath = path.join(FIXTURES, `${fixture}.osi03.golden.yaml`);
       if (process.env.UPDATE_GOLDENS) {
         fs.writeFileSync(goldenPath, actual);
         return;
       }
       expect(actual).toBe(fs.readFileSync(goldenPath, 'utf8'));
-      const loaded = withOssie03('1', () => load(actual).models[0]);
+      const loaded = load(actual).models[0];
       expect(loaded.version).toBe('0.3.0.dev0/google');
-      await withOssie03('1', () => expectPushAccepts(actual));
+      await expectPushAccepts(actual);
 
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'owl-03-'));
       try {
         const src = path.join(dir, `${modelName}.owl.ttl`);
         const out = path.join(dir, `${modelName}.yaml`);
         fs.writeFileSync(src, ttl);
-        expect(await withOssie03('1', () => owl('import', src, {out}))).toBe(0);
+        expect(await owl('import', src, {out})).toBe(0);
         expect(fs.readFileSync(out, 'utf8')).toBe(actual);
       } finally {
         fs.rmSync(dir, {recursive: true, force: true});

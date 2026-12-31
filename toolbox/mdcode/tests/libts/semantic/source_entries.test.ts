@@ -10,7 +10,7 @@ import {BigQueryClient} from '../../../src/libts/gcp/bigquery';
 import {CatalogClient} from '../../../src/libts/gcp/dataplex';
 import {SpannerClient} from '../../../src/libts/gcp/spanner';
 import {Entity, ProfileSpec} from '../../../src/libts/semantic/ir';
-import {sourceEntryErrors, SourceReaders} from '../../../src/libts/semantic/source_entries';
+import {hasCheckedSources, sourceEntryErrors, SourceReaders} from '../../../src/libts/semantic/source_entries';
 import {DATAPLEX_OFF, entryDenied, entryInvalid, FEDERATED_CATALOG, HIVE_CATALOG, INVALID_TABLE_ID, invalidHiveId, MULTI_REGION_GCS_CATALOG, NAM22_CONFIG, NAM3_CONFIG, NAM3_INSTANCE, NOT_FOUND, NOT_ICEBERG, P, REGIONAL_CATALOG, REGIONAL_CONFIG, REGIONAL_INSTANCE, spannerDenied, US_TABLE} from '../gcp/location_responses';
 
 const BIGQUERY = `bigquery.googleapis.com/projects/${P}/datasets/kcmd_demo/tables/orders`;
@@ -500,6 +500,20 @@ describe('sourceEntryErrors', () => {
           .toEqual(messages);
     });
   }
+
+  test('hasCheckedSources detects whether any concrete inline or profile source needs a lookup', () => {
+    const cloudSql =
+        `cloudsql.googleapis.com/projects/${P}/locations/us-central1/instances/shop/databases/sales/tables/orders`;
+    const thirdParty =
+        `projects/${P}/locations/us/entryGroups/sf/entries/acct.db.public.orders`;
+    expect(hasCheckedSources(model([{...entity('orders', BIGQUERY), abstract: true}]))).toBe(false);
+    expect(hasCheckedSources(model([entity('orders', cloudSql)]))).toBe(false);
+    expect(hasCheckedSources(model([entity('orders', thirdParty)]))).toBe(false);
+    expect(hasCheckedSources(model([entity('orders', '')]))).toBe(false);
+    expect(hasCheckedSources(model(
+        [entity('orders', '')], [profile('prod', [['orders', BIGQUERY]])]))).toBe(true);
+    expect(hasCheckedSources(model([entity('orders', BIGQUERY)]))).toBe(true);
+  });
 
   test('the GCP clients provide the reads', () => {
     // Compile-time check: each client fits its reader.

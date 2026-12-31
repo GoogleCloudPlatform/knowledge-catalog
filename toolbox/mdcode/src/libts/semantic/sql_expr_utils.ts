@@ -8,16 +8,13 @@
 // pull reader, and transpiler. The graph generators read them with the parser
 // too: `measureEntities` places a measure, `measureAggregates` finds its
 // aggregates, `withoutQualifier` makes an expression table-local,
-// `fieldsNamed` finds the sibling fields it names and `withSiblingsSpliced`
-// puts their SQL in their place, and `requalified` moves an inherited
-// expression onto the entity inheriting it. Each matches an entity or field
-// name as declaredName does.
+// `fieldsNamed` finds the fields a metric names and `withSiblingsSpliced`
+// puts their SQL in their place, and `requalified` renames a qualifier in an
+// expression. Each matches an entity or field name as declaredName does.
 //
 
-import {Field, fieldBinding, isOssie03Version, OSSIE_SQL, ossie03Enabled} from './ir';
+import {Field, fieldBinding, isOssie03Version, OSSIE_SQL} from './ir';
 import {DeclaredNames, declaredName, QuotedMatch, upperAscii} from './names';
-import {OSSIE_RESERVED} from './ossie_parser';
-import {isSimpleIdentifier, quoteIfReserved} from './sql_identifiers';
 import {SqlColumn, sqlColumns, SqlColumnsOptions, sqlExpressionTree, SqlToken, sqlTokens, withoutComments} from './sql_parser';
 
 /**
@@ -26,9 +23,9 @@ import {SqlColumn, sqlColumns, SqlColumnsOptions, sqlExpressionTree, SqlToken, s
  * 0.3.0, `OSSIE_SQL_2026` returns `'upper'` (Ossie expression_language.md),
  * `BIGQUERY` and `SPANNER` return `'anyCase'` (GoogleSQL identifiers compare
  * case-insensitively even when backtick-quoted), and `ANSI_SQL` and all other
- * dialects keep kcmd's 0.2.0dev `'exact'` matching: `ANSI_SQL` entries are
- * engine-independent and engines disagree on quoted case, so kcmd does not
- * vary `ANSI_SQL` matching by `impliedDialect`.
+ * dialects use `'exact'` matching: `ANSI_SQL` entries are engine-independent
+ * and engines disagree on quoted case, so kcmd does not vary `ANSI_SQL`
+ * matching by `impliedDialect`.
  */
 export function entryQuotedMatch(
     version: string|undefined, dialect: string): QuotedMatch {
@@ -123,9 +120,8 @@ export function withoutQualifier(
 
 // `expression`, BigQuery SQL on `qualifier`'s table, as withoutQualifier gives
 // it, except that each `<qualifier>.<field>` whose field `siblings` holds is
-// replaced, whole, by the SQL it maps to, as given. The graph generators put
-// the SQL of each sibling field an expression names in its place so (see
-// graph_ddl.fieldSql).
+// replaced, whole, by the SQL it maps to, as given. Metric lowering replaces
+// each referenced field with its SQL this way.
 export function withSiblingsSpliced(
     expression: string, qualifier: string,
     siblings: ReadonlyMap<string, string>,
@@ -304,38 +300,6 @@ export function bareFieldsSpliced<T>(
   return {sql: out + chars.slice(end).join('')};
 }
 
-// The error for a field of `owner` that names itself. `cycle` starts at that
-// field and runs through the fields it names back to it, and `where` follows
-// the field's name, as ` in model 'm' (doc)` does. The graph renders a field
-// that names a sibling field from that sibling's own SQL (see
-// graph_ddl.fieldSql), so a field that reaches itself has none. The advice
-// writes the column as a text in `dialect` writes it. `word` is what the
-// message calls an entity, as entityWord gives it.
-export function selfReferenceMessage(
-    owner: string, cycle: string[], where = '', dialect?: string,
-    word: 'entity'|'dataset' = 'entity'): string {
-  const [field, ...through] = cycle;
-  return `field '${owner}.${field}'${where} names itself` +
-      (through.length ?
-           ` through ${through.map(n => `'${owner}.${n}'`).join(', ')}` :
-           '') +
-      `; a field expression may name other fields of its ${word}, but not ` +
-      `itself, directly or through other fields` +
-      (through.length ? '' :
-                        `; to read the column of that name, write it ` +
-               `without the qualifier: '${columnIn(field, dialect)}'`);
-}
-
-// The column `name` as a text in `dialect` writes it. An OSSIE_SQL_2026 text
-// writes it in double quotes when Ossie reserves it or it is not a simple
-// identifier. A text in any other dialect writes it as quoteIfReserved does.
-function columnIn(name: string, dialect?: string): string {
-  if (dialect !== OSSIE_SQL) return quoteIfReserved(name);
-  return OSSIE_RESERVED.has(name.toUpperCase()) || !isSimpleIdentifier(name) ?
-      `"${name.replace(/"/g, '""')}"` :
-      name;
-}
-
 // `expression` with each `<from>.` qualifier it writes before a column (see
 // qualifiersIn) renamed `<to>.`, quoted as it was written. The rest of the
 // text stays as written. The text is read in `dialect`, as withoutQualifier
@@ -447,9 +411,7 @@ export function columnReferences(
     opts?: SqlColumnsOptions): ReadonlyArray<SqlColumn>|undefined {
   const upperDialect = dialect.toUpperCase();
   const key = `${opts?.includePath ? 'p\0' : ''}${upperDialect}\0${
-      opts?.bareGoogleSql ? '1' : '0'}${
-      upperDialect === OSSIE_SQL ? `\0${ossie03Enabled() ? '1' : '0'}` : ''}\0${
-      expression}`;
+      opts?.bareGoogleSql ? '1' : '0'}\0${expression}`;
   if (COLUMN_CACHE.has(key)) return COLUMN_CACHE.get(key);
   const cols = sqlColumns(expression, dialect, opts);
   if (COLUMN_CACHE.size >= MAX_COLUMN_CACHE_SIZE) {

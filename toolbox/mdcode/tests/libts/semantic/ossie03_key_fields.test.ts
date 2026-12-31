@@ -1,20 +1,18 @@
 // Unit tests for Apache Ossie 0.3.0 key and join field semantics (b/591942817 PR 1):
-// identifier rules, load validation, model/profile key & join checks, deployments, KC, and flag-off parity.
+// identifier rules, load validation, model/profile key & join checks, deployments, and KC.
 
 import {beforeAll, describe, expect, test} from 'bun:test';
 
 import {expressionProblems} from '../../../src/libts/semantic/expression_checks';
-import {Entity, ProfileSpec, SemanticModel} from '../../../src/libts/semantic/ir';
+import {ProfileSpec, SemanticModel} from '../../../src/libts/semantic/ir';
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
-import {loadModels, modelUniqueKeyWarnings} from '../../../src/libts/semantic/loader';
+import {loadModels} from '../../../src/libts/semantic/loader';
 import {isRegularOssieIdentifier, keyEntryIdentity, unquoteOssieIdentifier, upperQuotedSpellings} from '../../../src/libts/semantic/names';
 import {serializeModelFiles} from '../../../src/libts/semantic/osi_converter';
 import {applyProfile, loadProfileFile, profileProblems, validateProfileCompleteness, validateProfileConsistency} from '../../../src/libts/semantic/resolve_profiles';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {inlineBindingWarnings, validateDeployments, validatePushRequirements} from '../../../src/libts/semantic/validate';
-import {pinOssie03, withOssie03} from '../../libts/ossie03';
 
-pinOssie03('1');
 beforeAll(async () => { await loadSqlEngine(); });
 
 const BQ_ORDERS = 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders';
@@ -735,77 +733,5 @@ describe('0.3.0 recovery advice consistency', () => {
       relationships: [],
     });
     expect(errs.some(e => e.includes('depends on'))).toBe(false);
-  });
-});
-
-describe('flag-off (KCMD_OSSIE_0_3=0) parity spot checks', () => {
-  test('0.2.0dev keeps physical column keys/joins, profile key/join requirements, KC lacksKeys, and osi_converter', () => {
-    withOssie03('0', () => {
-      const m02 = loadModels(JSON.stringify({
-        version: '0.2.0.dev0/google',
-        semantic_model: [{
-          name: 'retail',
-          entities: [
-            {name: 'orders', source: BQ_ORDERS, primary_key: ['`o id`'],
-              fields: [{name: 'id', expression: 'o_id'}]},
-            {name: 'customers', source: BQ_CUSTOMERS, primary_key: ['c_id'],
-              fields: [{name: 'id', expression: 'c_id'}]},
-          ],
-          relationships: [{name: 'r', from: 'orders', to: 'customers',
-            from_columns: ['o_cid'], to_columns: ['c_id']}],
-        }],
-      })).models[0];
-      expect(validatePushRequirements([{document: 'retail.yaml', model: m02}])).toEqual([]);
-      expect(modelUniqueKeyWarnings(m02)).toEqual([]);
-
-      // 0.2.0dev empty profile from_columns says 'lists no column'.
-      expect(() => loadProfileFile(
-          `name: prod\nrelationships:\n  - {name: r, from_columns: [], to_columns: [c_id]}\n`, 'prod'))
-          .toThrow("lists no column");
-
-      // 0.2.0dev profile omitting keys and joins is told to state them.
-      const compErrs = validateProfileCompleteness(m02, {
-        name: 'prod',
-        entities: [
-          {name: 'orders', source: BQ_ORDERS_PROD, fields: [{name: 'id', expression: 'p_id'}]},
-          {name: 'customers', source: BQ_CUSTOMERS_PROD, fields: [{name: 'id', expression: 'p_id'}]},
-        ],
-        relationships: [],
-      });
-      expect(compErrs.some(e => e.includes('has no primary_key in this profile'))).toBe(true);
-      expect(compErrs.some(e => e.includes('has no join columns in this profile'))).toBe(true);
-
-      // 0.2.0dev KC lacksKeys honors profile keys and keeps 'or in a profile'.
-      const keyless02: SemanticModel = {
-        ...m02,
-        entities: [{...(m02.entities[0] as Entity), keys: []}],
-        relationships: [],
-      };
-      expect(generateCatalogResources(keyless02, {project: 'p', location: 'us', entryGroup: 'g'}).warnings.join('\n'))
-          .toContain('in the model file or in a profile');
-      const withProfKey: SemanticModel = {
-        ...keyless02,
-        profiles: [{name: 'prod', entities: [{name: 'orders', source: BQ_ORDERS_PROD, primaryKey: ['o_id']}], relationships: []}],
-      };
-      expect(generateCatalogResources(withProfKey, {project: 'p', location: 'us', entryGroup: 'g'}).warnings
-          .some(w => w.includes('no keys declared'))).toBe(false);
-
-      // 0.2.0dev osi_converter keeps fields_exclude advice on expressionless profile field.
-      const ser = serializeModelFiles({
-        ...m02,
-        profiles: [{name: 'prod', entities: [{name: 'orders', source: BQ_ORDERS_PROD, fields: [{name: 'id'}]}], relationships: []}],
-      });
-      expect(ser.warnings).toContain(
-          "profile 'prod': entity 'orders': field 'id': no expression; the profile file will not load until it is set or the field is listed in 'fields_exclude'.");
-
-      // 0.2.0dev blank field expression still keeps 'or remove \'expression\' to leave the field unbound'.
-      expect(() => loadModels(JSON.stringify({
-        version: '0.2.0.dev0/google',
-        semantic_model: [{
-          name: 'retail',
-          entities: [{name: 'orders', source: BQ_ORDERS, primary_key: ['o_id'], fields: [{name: 'id', expression: '   '}]}],
-        }],
-      }))).toThrow("write the field's SQL, or remove 'expression' to leave the field unbound");
-    });
   });
 });

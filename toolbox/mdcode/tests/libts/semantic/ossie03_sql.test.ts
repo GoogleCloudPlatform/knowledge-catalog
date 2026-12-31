@@ -8,18 +8,15 @@ import {beforeAll, describe, expect, spyOn, test} from 'bun:test';
 
 import {expressionProblems} from '../../../src/libts/semantic/expression_checks';
 import {ProfileSpec} from '../../../src/libts/semantic/ir';
-import {fromDocument, loadModels} from '../../../src/libts/semantic/loader';
+import {loadModels} from '../../../src/libts/semantic/loader';
 import {upperOssie} from '../../../src/libts/semantic/names';
-import {ossieNodes, parseOssie, tokenizeOssie} from '../../../src/libts/semantic/ossie_parser';
+import {ossieNodes, parseOssie} from '../../../src/libts/semantic/ossie_parser';
 import * as ossieParser from '../../../src/libts/semantic/ossie_parser';
 import {ossieToBigQuery} from '../../../src/libts/semantic/ossie_translate';
 import {applyProfile, loadProfileFile, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
-import {columnReferences} from '../../../src/libts/semantic/sql_expr_utils';
 import {changesInWords, holdsOssieSqlError, loadSqlEngine, validateOssieSql, windowFunctionsWithoutRule} from '../../../src/libts/semantic/sql_parser';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
-import {pinOssie03, withOssie03} from '../ossie03';
 
-pinOssie03('1');
 beforeAll(loadSqlEngine);
 
 const BQ_TABLE = 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders';
@@ -93,15 +90,6 @@ describe('0.3.0 sql is read as Ossie\'s grammar reads it', () => {
     expect('ok' in validateOssieSql('NOT x = y', {isField: true})).toBe(true);
   });
 
-  test('reads ASCII texts the same way with the 0.3 flag on and off', () => {
-    for (const sql of [
-      'FIRST_VALUE(x IGNORE NULLS) OVER (ORDER BY y)', 'x = NOT y', 'a * NOT b + c',
-      'SUM(x) OVER (ORDER BY y)', "first_name || ' ' || last_name", 't."n\u00FAmero" + 1',
-    ]) {
-      expect(withOssie03('1', () => parseOssie(sql))).toEqual(withOssie03('0', () => parseOssie(sql)));
-    }
-  });
-
   test('ossieToBigQuery refuses null treatment, which the parser does not read', () => {
     for (const sql of [
       'FIRST_VALUE(x IGNORE NULLS) OVER (ORDER BY y)',
@@ -114,9 +102,8 @@ describe('0.3.0 sql is read as Ossie\'s grammar reads it', () => {
   });
 });
 
-// An unquoted name follows OssieExpression.g4:253 (`[\p{L}_][\p{L}\p{Mn}\p{Mc}\p{Nd}_$]*`)
-// under KCMD_OSSIE_0_3=1, and SQL:2003 5.2 SR 24/26/27/33 for case-normal form and reserved-word
-// folding. With the flag off, regular identifiers stay ASCII.
+// An unquoted name follows OssieExpression.g4:253 (`[\p{L}_][\p{L}\p{Mn}\p{Mc}\p{Nd}_$]*`),
+// and SQL:2003 5.2 SR 24/26/27/33 for case-normal form and reserved-word folding.
 describe('0.3.0 sql names follow the grammar', () => {
   const NAME_128 = 'a'.repeat(128);
   const NAME_129 = 'b'.repeat(129);
@@ -186,16 +173,15 @@ describe('0.3.0 sql names follow the grammar', () => {
     expect(validatePushRequirements([{document: 'retail.yaml', model: fixedModel}])).toEqual([]);
   });
 
-  test('advises a date-part name instead of quoting when DATEADD date part folds to a reserved word', () => {
-    const want = `'sql' gives DATEADD the unquoted name ca\u017Fe as its date part, whose upper-case form 'CASE' is ` +
-        `a reserved word; write the part as a name, such as day`;
+  test('refuses DATEADD when its date part folds to a reserved word', () => {
+    const want = `'sql' gives DATEADD the date part ca\u017Fe, which is not an OSSIE_SQL_2026 date part for ` +
+        `DATEADD; write engine-specific SQL in a 'nonportable_dialects' entry, such as BIGQUERY`;
     for (const [sql, isField, fixed] of [
       ['DATEADD(ca\u017Fe, 1, d)', true, 'DATEADD(day, 1, d)'],
       ['MAX(DATEADD(ca\u017Fe, 1, orders.d))', false, 'MAX(DATEADD(day, 1, orders.d))'],
     ] as Array<[string, boolean, string]>) {
       const check = validateOssieSql(sql, {isField});
       expect(check).toEqual({error: want});
-      expect('error' in check && check.error.includes('quote it as')).toBe(false);
       expect('error' in check && holdsOssieSqlError(check.error)).toBe(true);
       expect(validateOssieSql(fixed, {isField})).toMatchObject({ok: true});
     }
@@ -254,76 +240,6 @@ describe('0.3.0 sql names follow the grammar', () => {
     expect(validateOssieSql('""""', {isField: true})).toMatchObject({ok: true});
     expect(parseOssie('""""')).toMatchObject({
       tree: {kind: 'reference', parts: [{name: '"', quoted: true}]},
-    });
-  });
-
-  test('flag off: refuses a name outside ASCII as before (flag-off parity with main)', () => {
-    withOssie03('0', () => {
-      expect(parseOssie('n\u00FAmero + 1')).toEqual({
-        error: {offset: 1, message: `line 1, column 2: expected a token, found '\u00FA'`},
-      });
-      expect('error' in tokenizeOssie('caf\u00E9_total')).toBe(true);
-    });
-    for (const sql of ['t.n\u00FAmero + 1', '\u017Fku + 1', 't.ca\u017Fe + 1']) {
-      expect([sql, 'error' in withOssie03('0', () => parseOssie(sql))]).toEqual([sql, true]);
-      expect([sql, 'tree' in parseOssie(sql)]).toEqual([sql, true]);
-    }
-    for (const sql of ['a\u00B7b', 't."n\u00FAmero"']) {
-      expect([sql, withOssie03('0', () => parseOssie(sql))]).toEqual([sql, parseOssie(sql)]);
-    }
-  });
-
-  test('COLUMN_CACHE partitions OSSIE_SQL_2026 by KCMD_OSSIE_0_3 in both toggle directions', () => {
-    const v02ModelWith = (sql: string) => JSON.stringify({
-      version: '0.2.0.dev0',
-      semantic_model: [{
-        name: 'retail',
-        datasets: [{
-          name: 'orders',
-          source: BQ_TABLE,
-          primary_key: ['id'],
-          fields: [{name: 'id', expression: {dialects: [{dialect: 'ANSI_SQL', expression: 'o_id'}]}}],
-        }],
-        metrics: [{name: 'm', expression: {dialects: [{dialect: 'OSSIE_SQL_2026', expression: sql}]}}],
-      }],
-    });
-
-    // Direction 1: 0 -> 1 on the exact same Unicode expression.
-    const expr01 = 'COUNT(order\u017F.cache_gro\u00DFe_01)';
-    withOssie03('0', () => {
-      expect(columnReferences(expr01, 'OSSIE_SQL_2026')).toBeUndefined();
-      const loaded0 = loadModels(v02ModelWith(expr01));
-      expect(loaded0.models[0].metrics[0].entity).toBeUndefined();
-      expect(loaded0.warnings.some(w => w.includes("set 'entity'"))).toBe(true);
-    });
-    withOssie03('1', () => {
-      expect(columnReferences(expr01, 'OSSIE_SQL_2026')).toEqual([
-        {qualifier: 'order\u017F', name: 'cache_gro\u00DFe_01'},
-      ]);
-      const loaded = loadModels(modelWith(
-          [{name: 'cache_grosse_01', expression: {sql: 'c'}}],
-          [{name: 'm', expression: {sql: expr01}}]));
-      expect(loaded.models[0].metrics[0].entity).toBe('orders');
-      expect(loaded.warnings.some(w => w.includes("set 'entity'"))).toBe(false);
-    });
-
-    // Direction 2: 1 -> 0 on the exact same Unicode expression.
-    const expr10 = 'SUM(order\u017F.cache_gro\u00DFe_10)';
-    withOssie03('1', () => {
-      const loaded = loadModels(modelWith(
-          [{name: 'cache_grosse_10', expression: {sql: 'c'}}],
-          [{name: 'm', expression: {sql: expr10}}]));
-      expect(loaded.models[0].metrics[0].entity).toBe('orders');
-      expect(loaded.warnings.some(w => w.includes("set 'entity'"))).toBe(false);
-      expect(columnReferences(expr10, 'OSSIE_SQL_2026')).toEqual([
-        {qualifier: 'order\u017F', name: 'cache_gro\u00DFe_10'},
-      ]);
-    });
-    withOssie03('0', () => {
-      expect(columnReferences(expr10, 'OSSIE_SQL_2026')).toBeUndefined();
-      const loaded0 = loadModels(v02ModelWith(expr10));
-      expect(loaded0.models[0].metrics[0].entity).toBeUndefined();
-      expect(loaded0.warnings.some(w => w.includes("set 'entity'"))).toBe(true);
     });
   });
 
@@ -416,8 +332,6 @@ describe('0.3.0 sql calls only the functions, types and date parts the spec list
       'AVG(x) OVER (ORDER BY d ROWS BETWEEN 6 PRECEDING AND CURRENT ROW)',
     ],
     'names in any case': ['sum(x)', 'Sum(x)', 'coalesce(a, 0) + Abs(b)', 'zeroifnull(x)'],
-    // The spec's "Not Supported in Expressions" table names EXISTS_IN as the way to filter on a subquery.
-    'EXISTS_IN': ['EXISTS_IN(x)', 'EXISTS_IN(a, b, c)', 'exists_in()'],
     // POSITION is written with IN, and CHARINDEX is its comma form.
     'POSITION and CHARINDEX': [
       "POSITION('a' IN s)", "POSITION('a' IN s) + 1", "SUM(POSITION('a' IN s)) OVER (ORDER BY d)",
@@ -455,12 +369,79 @@ describe('0.3.0 sql calls only the functions, types and date parts the spec list
       }
     }
     for (const part of truncationParts) {
-      for (const sql of [`DATE_TRUNC('${part}', d)`, `DATEDIFF(${part}, a, b)`]) {
+      for (const sql of [`DATE_TRUNC('${part}', d)`, `DATEDIFF(${part}, a, b)`, `DATEADD(${part}, 1, d)`]) {
         expect(validateOssieSql(sql, {isField: true})).toMatchObject({ok: true});
       }
     }
-    // The spec lists no parts for DATEADD, so only its form is checked.
-    expect(validateOssieSql('DATEADD(fortnight, 1, d)', {isField: true})).toMatchObject({ok: true});
+    for (const bad of ['millisecond', 'fortnight', 'amount']) {
+      expect(validateOssieSql(`DATEADD(${bad}, 1, d)`, {isField: true})).toEqual({
+        error: notInOssie(`gives DATEADD the date part ${bad}, which is not an OSSIE_SQL_2026 date part for DATEADD`),
+      });
+    }
+    expect(validateOssieSql(`DATEADD('fortnight', 1, d)`, {isField: true})).toEqual({
+      error: `'sql' gives DATEADD the date part 'fortnight' as a string; write the part as a name, such as day`,
+    });
+    expect(validateOssieSql(`DATEADD("fortnight", 1, d)`, {isField: true})).toEqual({
+      error: `'sql' gives DATEADD the quoted name "fortnight" as its date part, which reads as a column; ` +
+          `write the part as a name, such as day`,
+    });
+    for (const [sql, written] of [['EXISTS_IN()', 'EXISTS_IN'], ['EXISTS_IN(a)', 'EXISTS_IN'],
+        ['exists_in(1, 2)', 'exists_in']] as const) {
+      expect(validateOssieSql(sql, {isField: true})).toEqual({
+        error: notInOssie(`calls ${written}, which OSSIE_SQL_2026 gives no signature yet`),
+      });
+    }
+    expect(validateOssieSql('"EXISTS_IN"()', {isField: true})).toEqual({
+      error: notInOssie('calls "EXISTS_IN", which is not an OSSIE_SQL_2026 function'),
+    });
+  });
+
+  test('checks literal percentile fractions against 0 to 1 using exact decimal value', () => {
+    const calls = [
+      (p: string) => [`PERCENTILE_CONT`, `PERCENTILE_CONT(${p}) WITHIN GROUP (ORDER BY x)`],
+      (p: string) => [`PERCENTILE_CONT`, `PERCENTILE_CONT(${p}) WITHIN GROUP (ORDER BY x) OVER ()`],
+      (p: string) => [`PERCENTILE_DISC`, `PERCENTILE_DISC(${p}) WITHIN GROUP (ORDER BY x)`],
+      (p: string) => [`PERCENTILE_DISC`, `PERCENTILE_DISC(${p}) WITHIN GROUP (ORDER BY x) OVER (PARTITION BY k)`],
+      (p: string) => [`APPROX_PERCENTILE`, `APPROX_PERCENTILE(x, ${p})`],
+      (p: string) => [`APPROX_PERCENTILE`, `APPROX_PERCENTILE(x, ${p}) OVER ()`],
+    ];
+    for (const p of [
+      '0', '0.0', '0.', '-0', '-0.0', '(-0)', '- -0', '0e999999', '-0e-999999',
+      '1', '1.0', '1.', '(+1)', '10e-1', '0.1e1', '.1e+1', '1e+0', '0.5', '.5',
+      '1e-1', '1e-400', '1e-99999999999999999999', '1000000000000000000000e-21',
+      '- -0.1', '-(-0.1)', '0.99999999999999999999', 'p', '1 / 4', 'CAST(2 AS DOUBLE)',
+    ]) {
+      for (const mk of calls) {
+        const [, sql] = mk(p);
+        expect([sql, validateOssieSql(sql, {isField: false})]).toMatchObject([sql, {ok: true}]);
+      }
+    }
+    for (const p of [
+      '-0.1', '-1', '-1e-400', '-1e-99999999999999999999', '(-0.1)', '+-0.1', '-+0.1',
+      '-(+0.1)', '1.0000001', '1.00000000000000001', '1.5', '(+1.5)', '- -1.5', '2',
+      '95', '1e+1', '1e99999999999999999999', '1000000000000000000001e-21',
+    ]) {
+      for (const mk of calls) {
+        const [fn, sql] = mk(p);
+        const res = validateOssieSql(sql, {isField: false});
+        expect(res, sql).toEqual({
+          error: `'sql' calls ${fn} with the fraction ${p}, which is outside 0 to 1; ` +
+              `write a fraction between 0 and 1, inclusive`,
+        });
+        expect('error' in res && holdsOssieSqlError(res.error), sql).toBe(true);
+      }
+    }
+    expect(validateOssieSql('approx_percentile(x, /* c */ 1.5)', {isField: false})).toEqual({
+      error: `'sql' calls approx_percentile with the fraction 1.5, which is outside 0 to 1; ` +
+          `write a fraction between 0 and 1, inclusive`,
+    });
+    expect(validateOssieSql('APPROX_PERCENTILE(BAD_FN(x), 1.5)', {isField: false})).toEqual({
+      error: notInOssie('calls BAD_FN, which is not an OSSIE_SQL_2026 function'),
+    });
+    expect(validateOssieSql('PERCENTILE_CONT(1.5) WITHIN GROUP (ORDER BY BAD_FN(x))', {isField: false})).toEqual({
+      error: `'sql' calls PERCENTILE_CONT with the fraction 1.5, which is outside 0 to 1; ` +
+          `write a fraction between 0 and 1, inclusive`,
+    });
   });
 
   const SAFE_DIVIDE = notInOssie(`calls SAFE_DIVIDE, which is not an OSSIE_SQL_2026 function`);
@@ -600,23 +581,6 @@ describe('0.3.0 sql calls only the functions, types and date parts the spec list
     expect(validateProfileCompleteness(base, inMemory))
         .toEqual([`profile 'prod': entity 'orders': field 'id': ${SAFE_DIVIDE}`]);
   });
-
-  test('flag off: a 0.2.0 OSSIE_SQL_2026 entry may call any function, type and part as before', () => {
-    withOssie03('0', () => {
-      const sql = 'SAFE_DIVIDE(d.a, CAST(d.b AS INT64)) + EXTRACT(ISOWEEK FROM d.c)';
-      const {models} = fromDocument({
-        version: '0.2.0.dev0',
-        semantic_model: [{
-          name: 'm',
-          datasets: [{
-            name: 'd', source: BQ_TABLE, primary_key: ['id'],
-            fields: [{name: 'f', expression: {dialects: [{dialect: 'OSSIE_SQL_2026', expression: sql}]}}],
-          }],
-        }],
-      });
-      expect(models[0].entities[0].fields[0].dialects).toEqual([{dialect: 'OSSIE_SQL_2026', expression: sql}]);
-    });
-  });
 });
 
 // expression_language.md writes each function's calls, each CAST type's
@@ -673,12 +637,6 @@ describe('0.3.0 sql writes calls, types and date parts as the spec writes them',
     ['ROW_NUMBER() FILTER (WHERE y > 0) OVER (ORDER BY d)', true,
      shape('ROW_NUMBER', 'with FILTER', 'ROW_NUMBER() OVER (...)')],
     ['UPPER(x) OVER ()', true, shape('UPPER', 'with OVER', 'UPPER(str)')],
-    // EXISTS_IN takes any arguments, and the modifier rules hold for it as for any call.
-    ['EXISTS_IN(x) OVER ()', true, shape('EXISTS_IN', 'with OVER', 'EXISTS_IN(...)')],
-    ['EXISTS_IN(x) FILTER (WHERE y > 0)', true, shape('EXISTS_IN', 'with FILTER', 'EXISTS_IN(...)')],
-    ['EXISTS_IN(*)', true, shape('EXISTS_IN', 'with *', 'EXISTS_IN(...)')],
-    ['EXISTS_IN(DISTINCT x)', false, shape('EXISTS_IN', 'with DISTINCT', 'EXISTS_IN(...)')],
-    ['EXISTS_IN(x) WITHIN GROUP (ORDER BY y)', false, shape('EXISTS_IN', 'with WITHIN GROUP', 'EXISTS_IN(...)')],
   ];
   for (const [sql, isField, error] of shapeRows) {
     test(`refuses ${sql}`, () => {
@@ -693,7 +651,7 @@ describe('0.3.0 sql writes calls, types and date parts as the spec writes them',
       'COUNT(*) FILTER (WHERE y > 0)', 'MEDIAN(x) FILTER (WHERE y > 0)', 'SUM(x) OVER (ORDER BY d)',
       'PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x DESC)', "TO_DATE(s, 'YYYY')", 'TO_DATE(s)',
       'CONCAT(a, b, c, d)', 'GREATEST(a, b)', 'LAG(x, 1, NULL) OVER (ORDER BY d)', 'LAG(x) OVER (ORDER BY d)',
-      'LEAD(x, 1) OVER (ORDER BY d)', 'EXISTS_IN()', 'EXISTS_IN(a, b, c)',
+      'LEAD(x, 1) OVER (ORDER BY d)',
     ]) {
       expect(validateOssieSql(sql, {isField: false})).toMatchObject({ok: true});
     }
@@ -1128,29 +1086,12 @@ describe('0.3.0 sql takes the typed literal values SQL:2003 Core takes', () => {
       error: badDateRange('DATE', "DATE '2024-13-01'", 'whose month 13 is outside 01 to 12'),
     });
   });
-
-  test('flag off: a 0.2.0 OSSIE_SQL_2026 entry keeps typed literal strings unchecked', () => {
-    withOssie03('0', () => {
-      const sql = "DATE '2024-13-01' + TIME '10:30:00.123+15:00' + TIMESTAMP '2024-01-15T10:30:00'";
-      const {models} = fromDocument({
-        version: '0.2.0.dev0',
-        semantic_model: [{
-          name: 'm',
-          datasets: [{
-            name: 'd', source: BQ_TABLE, primary_key: ['id'],
-            fields: [{name: 'f', expression: {dialects: [{dialect: 'OSSIE_SQL_2026', expression: sql}]}}],
-          }],
-        }],
-      });
-      expect(models[0].entities[0].fields[0].dialects).toEqual([{dialect: 'OSSIE_SQL_2026', expression: sql}]);
-    });
-  });
 });
 
 // An unquoted name takes only the grammar's characters (see '0.3.0 sql names follow the grammar'), so U+00B7, a
-// format character, a separator or a combining mark in one is a syntax error. With the 0.3 flag, the parser's
-// message shows one that prints as nothing, looks like a space or joins the quote before it by its code point. A
-// quoted name may hold any character, as on main.
+// format character, a separator or a combining mark in one is a syntax error. The parser's message shows one that
+// prints as nothing, looks like a space or joins the quote before it by its code point. A quoted name may hold any
+// character.
 describe('0.3.0 sql syntax errors show an invisible character by its code point', () => {
   test('gives the syntax error, showing a character that prints as nothing by its code point', () => {
     for (const [sql, found] of [
@@ -1212,72 +1153,12 @@ describe('0.3.0 sql syntax errors show an invisible character by its code point'
     ]) {
       expect([sql, validateOssieSql(sql, {isField: true})]).toEqual([sql, {error: unexpected(found)}]);
     }
-    // Flag off leaves unexpected token output and UTF-16 slicing unchanged.
-    withOssie03('0', () => {
-      for (const [sql, found] of [
-        ['1 "a\u202Eb"', `'"a\u202Eb"'`],
-        ['1 "a\u00A0b"', `'"a\u00A0b"'`],
-        ['1 "a\u200Bb"', `'"a\u200Bb"'`],
-        ['1 "a\u2028b"', `'"a\u2028b"'`],
-        ["1 'a\u202Eb'", `''a\u202Eb''`],
-        ['1 "\u0301"', `'"\u0301"'`],
-        ['1 "a\nb"', `'"a\nb"'`],
-        ['1 "a\rb"', `'"a\rb"'`],
-        ['1 "a\tb"', `'"a\tb"'`],
-        ['1 "a\u0000b"', `'"a\u0000b"'`],
-        ['1 "a\u{E0001}b"', `'"a\u{E0001}b"'`],
-        [`1 ${exact40Emoji}`, `'${exact40Emoji.slice(0, 37)}...'`],
-        [`1 ${keepEmoji}`, `'${keepEmoji.slice(0, 37)}...'`],
-      ]) {
-        expect([sql, parseOssie(sql)]).toEqual([sql, {
-          error: {offset: 2, message: `line 1, column 3: expected an operator or the end of the text, found ${found}`},
-        }]);
-      }
-    });
   });
 
-  test('takes a quoted name that holds one, as before', () => {
+  test('takes a quoted name that holds one', () => {
     for (const sql of ['"a\u200Bb" + 1', '"c\u202Ex" + 1', '"c_y\uFEFF" + 1', '"a·b" + 1']) {
       expect([sql, validateOssieSql(sql, {isField: true})]).toMatchObject([sql, {ok: true}]);
     }
-  });
-
-  test('flag off: refuses U+00B7 and a format character in a name as before', () => {
-    withOssie03('0', () => {
-      expect(parseOssie('a·b')).toEqual({error: {offset: 1, message: `line 1, column 2: expected a token, found '·'`}});
-      expect(parseOssie('c_x\u202E')).toEqual({
-        error: {offset: 3, message: `line 1, column 4: expected a token, found '\u202E'`},
-      });
-      for (const [sql, at, found] of [
-        ['a\u00A0+ b', 'column 2', '\u00A0'], ['x\u2028+ 1', 'column 2', '\u2028'], ['x + \u0301y', 'column 5', '\u0301'],
-      ]) {
-        expect([sql, parseOssie(sql)])
-            .toMatchObject([sql, {error: {message: `line 1, ${at}: expected a token, found '${found}'`}}]);
-      }
-    });
-  });
-
-  test('flag off: a 0.2.0 message shows a format character in a quoted name as before', () => {
-    withOssie03('0', () => {
-      const {models} = fromDocument({
-        version: '0.2.0.dev0',
-        semantic_model: [{
-          name: 'm',
-          datasets: [{
-            name: 'd', source: BQ_TABLE, primary_key: ['id'],
-            fields: [{name: 'id', expression: {dialects: [{dialect: 'OSSIE_SQL_2026', expression: 'id'}]}}],
-          }],
-          metrics: [{
-            name: 'n',
-            expression: {dialects: [{dialect: 'OSSIE_SQL_2026', expression: 'COUNT(d."x\u200B")'}]},
-          }],
-        }],
-      });
-      expect(expressionProblems(models[0], 'm.yaml').map(p => p.problem)).toEqual([
-        `metric 'n' in model 'm' (m.yaml): expression references 'd.x\u200B', but dataset 'd' has no field ` +
-        `'x\u200B'; metric expressions must reference declared fields, not physical columns.`,
-      ]);
-    });
   });
 });
 
@@ -2129,6 +2010,10 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
       ["COUNT(orders.id) FILTER (WHERE TIME '10:30:00+14:01' = orders.id)", false],
       ["COUNT(orders.id) FILTER (WHERE TIMESTAMP '2024-01-15T10:30:00' = orders.id)", false],
       ["COUNT(orders.id) FILTER (WHERE TIMESTAMP_NTZ '2024-01-15 24:00:00' = orders.id)", false],
+      ['APPROX_PERCENTILE(o_x, 1.5) OVER ()', true],
+      ['PERCENTILE_CONT(1.5) WITHIN GROUP (ORDER BY orders.id)', false],
+      ['EXISTS_IN()', true],
+      ['DATEADD(millisecond, 1, o_d)', true],
     ];
     for (const [sql, isField] of rows) {
       const checked = validateOssieSql(sql, {isField});
@@ -2151,25 +2036,6 @@ describe('0.3.0 sql aggregates hold no aggregate or window function', () => {
             .toEqual([sql, [`metric 'm' in model 'retail' (retail.yaml): ${problem}.`]]);
       }
     }
-  });
-
-  test('flag off: a 0.2.0 OSSIE_SQL_2026 entry keeps any window, frame, nesting and CAST parameters as before', () => {
-    withOssie03('0', () => {
-      const sql = 'SUM(SUM(d.a)) + RANK() OVER () + SUM(d.b) OVER (ROWS BETWEEN CURRENT ROW AND 1 PRECEDING) + ' +
-          'CAST(d.c AS VARCHAR(0)) + COUNT(DISTINCT d.a) OVER (ORDER BY d.b) + PERCENT_RANK() OVER () + ' +
-          'SUM(d.a) OVER (PARTITION BY ROW_NUMBER() OVER (ORDER BY d.b)) + NTILE(+4) OVER (ORDER BY d.b)';
-      const {models} = fromDocument({
-        version: '0.2.0.dev0',
-        semantic_model: [{
-          name: 'm',
-          datasets: [{
-            name: 'd', source: BQ_TABLE, primary_key: ['id'],
-            fields: [{name: 'f', expression: {dialects: [{dialect: 'OSSIE_SQL_2026', expression: sql}]}}],
-          }],
-        }],
-      });
-      expect(models[0].entities[0].fields[0].dialects).toEqual([{dialect: 'OSSIE_SQL_2026', expression: sql}]);
-    });
   });
 });
 
@@ -2318,9 +2184,9 @@ describe('0.3.0 sql advice loads when a text has several problems', () => {
     const realParse = ossieParser.parseOssie;
     const sample = 'SUM(c_x) OVER (ORDER BY c_a, c_b RANGE BETWEEN 1 FOLLOWING AND 1 PRECEDING)';
     const {node, name} = call(sample);
-    const spy = spyOn(ossieParser, 'parseOssie').mockImplementation((text, showPoints) =>
+    const spy = spyOn(ossieParser, 'parseOssie').mockImplementation(text =>
         text.startsWith('SUM(1) OVER (ORDER BY 1 ') ? {error: {offset: 0, message: 'rejected'}} :
-                                                     realParse(text, showPoints));
+                                                     realParse(text));
     try {
       expect(changesInWords(node, name, sample)).toEqual(['only its first ORDER BY key', 'a valid frame']);
       expect(changesInWords(node, name, sample, {checkingAdvice: true})).toEqual([
@@ -2334,8 +2200,8 @@ describe('0.3.0 sql advice loads when a text has several problems', () => {
       spy.mockRestore();
     }
     const rejectWhen = (pred: (text: string) => boolean, run: () => void) => {
-      const s = spyOn(ossieParser, 'parseOssie').mockImplementation((text, showPoints) =>
-          pred(text) ? {error: {offset: 0, message: 'rejected'}} : realParse(text, showPoints));
+      const s = spyOn(ossieParser, 'parseOssie').mockImplementation(text =>
+          pred(text) ? {error: {offset: 0, message: 'rejected'}} : realParse(text));
       try {
         run();
       } finally {
@@ -3001,31 +2867,6 @@ describe('0.3.0 key uniqueness and non-empty rules', () => {
       expect(errors.filter(e => e.includes(key))).toEqual([expected]);
     });
   }
-  test('flag off: an in-memory 0.2.0 profile with an empty primary_key is told to state its keys', () => {
-    withOssie03('0', () => {
-      const baseModel = loadModels(JSON.stringify({
-        version: '0.2.0.dev0',
-        semantic_model: [{
-          name: 'retail',
-          datasets: [{name: 'orders', source: BQ_TABLE, primary_key: ['id'],
-            fields: [{name: 'id', expression: {dialects: [{dialect: 'BIGQUERY', expression: 'o_id'}]}}]}],
-        }],
-      })).models[0];
-      const errors = validateProfileCompleteness(
-          baseModel, {name: 'prod', entities: [{name: 'orders', source: BQ_TABLE, primaryKey: []}], relationships: []});
-      expect(errors.filter(e => e.includes('primary_key'))).toEqual([
-        "profile 'prod': dataset 'orders' has no primary_key in this profile; the model file's keys are columns of " +
-        "its own table, so state this profile's keys",
-      ]);
-    });
-  });
-
-  test('a 0.2.0 profile file still takes an empty primary_key or unique_keys', () => {
-    const cleared = withOssie03('0', () => loadProfileFile(
-        profileFile('    primary_key: []\n    unique_keys: []\n'), 'prod'));
-    expect(cleared.entities[0].primaryKey).toEqual([]);
-    expect(cleared.entities[0].uniqueKeys).toEqual([]);
-  });
 
   test('warns on duplicate unique_keys sets in any order or case, not on a unique key equal to primary_key', () => {
     const dup = loadModels(modelWith([], [], {

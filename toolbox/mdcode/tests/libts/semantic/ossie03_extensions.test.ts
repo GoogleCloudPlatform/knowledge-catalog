@@ -1,6 +1,6 @@
 // Tests for 0.3.0 `nonportable_extensions` loading, vanilla GOOGLE mapping
 // blocks, block data checks, serialization, catalog emission, pull's read of
-// stored blocks, and import integration under KCMD_OSSIE_0_3=1.
+// stored blocks, and import integration.
 
 import {beforeAll, describe, expect, test} from 'bun:test';
 import * as yaml from 'yaml';
@@ -12,9 +12,7 @@ import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_ca
 import {googleBlockProfiles, loadModels} from '../../../src/libts/semantic/loader';
 import {serializeModelFiles} from '../../../src/libts/semantic/osi_converter';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
-import {pinOssie03, withOssie03} from '../ossie03';
 
-pinOssie03('1');
 beforeAll(loadSqlEngine);
 
 const GOOGLE = '0.3.0.dev0/google';
@@ -414,18 +412,9 @@ describe('0.3.0 nonportable_extensions load and round-trip', () => {
 });
 
 describe('0.3.0 serialization, catalog emission, stored block reads, and import', () => {
-  const OLD = '0.2.0.dev0/google';
   const stored = (version: string, more: Partial<SemanticModel>): SemanticModel => ({
     name: 'm', version: version as SemanticModel['version'], relationships: [], metrics: [],
     entities: [{name: 'orders', dataSource: '', keys: [], fields: []}], ...more,
-  });
-
-  test('serializer keeps a 0.2.0.dev0 JSON string and an empty vendor unchanged', () => {
-    const out = serializeModelFiles(
-        stored(OLD, {customExtensions: [{vendorName: '', data: '{"a": 1}'}]}), {logical: true});
-    expect(yaml.parse(out.files[0].content).semantic_model[0].custom_extensions)
-        .toEqual([{vendor_name: '', data: '{"a": 1}'}]);
-    expect(out.warnings.filter(w => w.startsWith("model 'm':"))).toEqual([]);
   });
 
   // Pull reads a stored 0.3.0 record's JSON text back into the mapping. A
@@ -575,23 +564,14 @@ describe('0.3.0 serialization, catalog emission, stored block reads, and import'
         .toEqual([{vendor_name: 'DBT', data: {n: '12345678901234567890', d: '2024-01-01'}}]);
   });
 
-  test.each([
-    ['0', '0.2.0.dev0 mapping GOOGLE data', yaml.stringify({
-      version: '0.2.0.dev0', semantic_model: [{
-        name: 'm',
-        custom_extensions: [{vendor_name: 'GOOGLE', data: {deployments: [{name: 'bad name!'}]}}],
-        datasets: [{name: 'orders', source: table('orders'), primary_key: ['id'], fields: [
-          {name: 'id', expression: {dialects: [{dialect: 'BIGQUERY', expression: 'o_id'}]}}]}],
-      }],
-    }), "model 'm': 'data' of entry 1 of 'custom_extensions' is a mapping; it takes a string"],
-    ['1', '0.3.0 JSON-string GOOGLE data', yaml.stringify(model(VANILLA, {model: {
+  test('import delegates 0.3.0 JSON-string GOOGLE data to loader error', async () => {
+    const text = yaml.stringify(model(VANILLA, {model: {
       nonportable_extensions: [{vendor_name: 'GOOGLE', data: '{"deployments": [{"name": "bad name!"}]}'}],
-    }})),
-     "model 'm': 'data' of entry 1 of 'nonportable_extensions' is '{\"deployments\": [{\"name\": " +
-         "\"bad name!\"}]}'; it takes a mapping"],
-  ])('flag %s: import delegates %s to loader error', (flag, _, text, error) =>
-      withOssie03(flag, async () => {
-        expect((await importSemanticModelYaml(text, {strict: true, flavor: 'ossie'})).errors)
-            .toEqual([LOAD_ERROR + error]);
-      }));
+    }}));
+    expect((await importSemanticModelYaml(text, {strict: true, flavor: 'ossie'})).errors)
+        .toEqual([
+          LOAD_ERROR + "model 'm': 'data' of entry 1 of 'nonportable_extensions' is " +
+          "'{\"deployments\": [{\"name\": \"bad name!\"}]}'; it takes a mapping",
+        ]);
+  });
 });

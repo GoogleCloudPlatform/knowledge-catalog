@@ -9,7 +9,7 @@ Create an order for a customer
 | Name | Type | Required | What to pass |
 | --- | --- | --- | --- |
 | `customer` | integer | yes | The customer's account number. |
-| `quantity` | integer | yes | The quantity, as a whole number. |
+| `quantity` | integer | yes | Number of units to order. |
 
 ## How to call it
 
@@ -17,7 +17,7 @@ Resolve the buyer to a customer before calling.
 
 ## Rules that apply to this call
 
-Each is settled before anything is written, from the attempted call and, where the rule is about something on record, the record.
+Check each rule before writing. If a rule depends on stored data, obtain that data before deciding; do not treat a rule as passed when the required data is missing.
 
 ### OrderWithinCustomerCredit
 

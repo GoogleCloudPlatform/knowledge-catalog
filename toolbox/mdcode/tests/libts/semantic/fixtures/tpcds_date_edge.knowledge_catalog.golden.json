@@ -11,7 +11,7 @@
         "dataplex-types.global.semantic-model": {
           "aspectType": "projects/dataplex-types/locations/global/aspectTypes/semantic-model",
           "data": {
-            "specVersion": "0.2.0.dev0"
+            "specVersion": "0.3.0.dev0"
           }
         }
       }
@@ -80,6 +80,15 @@
                 }
               },
               {
+                "name": "ss_sold_date_sk",
+                "dataType": "Opaque",
+                "metadataType": "OTHER",
+                "semantic": "DIMENSION",
+                "annotations": {
+                  "is_time": "false"
+                }
+              },
+              {
                 "name": "ss_quantity",
                 "description": "Quantity of items sold",
                 "dataType": "Opaque",
@@ -129,6 +138,11 @@
                 "name": "ss_store_sk",
                 "dialect": "ANSI_SQL",
                 "sql": "ss_store_sk"
+              },
+              {
+                "name": "ss_sold_date_sk",
+                "dialect": "ANSI_SQL",
+                "sql": "ss_sold_date_sk"
               },
               {
                 "name": "ss_quantity",
@@ -458,7 +472,17 @@
         "dataplex-types.global.schema": {
           "aspectType": "projects/dataplex-types/locations/global/aspectTypes/schema",
           "data": {
-            "fields": []
+            "fields": [
+              {
+                "name": "ss_sold_date_sk",
+                "dataType": "Opaque",
+                "metadataType": "OTHER",
+                "semantic": "DIMENSION",
+                "annotations": {
+                  "is_time": "false"
+                }
+              }
+            ]
           }
         },
         "dataplex-types.global.semantic-extensions": {
@@ -467,7 +491,19 @@
             "customExtensions": [
               {
                 "vendorName": "GOODDATA",
-                "data": "{\"date_dimension\": true, \"granularities\": [\"DAY\", \"WEEK\", \"MONTH\", \"QUARTER\", \"YEAR\"]}"
+                "data": "{\"date_dimension\":true,\"granularities\":[\"DAY\",\"WEEK\",\"MONTH\",\"QUARTER\",\"YEAR\"]}"
+              }
+            ]
+          }
+        },
+        "dataplex-types.global.sql-expressions": {
+          "aspectType": "projects/dataplex-types/locations/global/aspectTypes/sql-expressions",
+          "data": {
+            "fieldExpressions": [
+              {
+                "name": "ss_sold_date_sk",
+                "dialect": "ANSI_SQL",
+                "sql": "ss_sold_date_sk"
               }
             ]
           }

@@ -7,10 +7,7 @@ import {expect} from 'bun:test';
 
 import {PushOptions} from '../../../src/tool/commands';
 
-import {pinOssie03} from '../../libts/ossie03';
-import {ALLOYDB, boundAt, bqTable, Case, CUSTOMER, err, has, pushed, REAL, Scope, scenarios, Services, SPANNER, SPANNER_CUSTOMER, spannerGraph} from './harness';
-
-pinOssie03('0');
+import {ALLOYDB, ansi, boundAt, bqTable, Case, CUSTOMER, err, has, pushed, REAL, Scope, scenarios, Services, SPANNER, SPANNER_CUSTOMER, spannerGraph} from './harness';
 
 const OTHER_ALLOYDB = 'alloydb.googleapis.com/projects/test-project/' +
     'locations/us-central1/clusters/c/databases/other/schemas/public/tables/' +
@@ -22,7 +19,7 @@ const UNSELECTED = "[commerce] deployment 'sp' targets Spanner database " +
 
 const ORDERS = {
   name: 'Orders', source: bqTable('orders'), primary_key: ['id'],
-  fields: [{name: 'id', expression: 'o_id'}],
+  fields: [{name: 'id', expression: ansi('o_id')}],
 };
 // A profile that binds Customer and Orders to their tables in `database`.
 const both = (database: string) => ({entities: {

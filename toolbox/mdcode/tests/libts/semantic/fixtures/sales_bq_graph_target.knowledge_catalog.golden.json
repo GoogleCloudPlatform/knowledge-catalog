@@ -10,7 +10,7 @@
         "dataplex-types.global.semantic-model": {
           "aspectType": "projects/dataplex-types/locations/global/aspectTypes/semantic-model",
           "data": {
-            "specVersion": "0.2.0.dev0/google",
+            "specVersion": "0.3.0.dev0/google",
             "deployments": [
               {
                 "name": "default",

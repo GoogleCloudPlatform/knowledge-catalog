@@ -22,7 +22,7 @@ import {SplitLayout} from '../../layouts/split';
 import {CatalogSnapshot} from '../../snapshot';
 import {Sources} from '../../source';
 import {SemanticModelSource} from '../../sources/semantic-model';
-import {isOssie03Version, ProfileSpec, SemanticModel} from '../ir';
+import {ProfileSpec, SemanticModel} from '../ir';
 import {bindsThirdPartyTable, entityWord, loadSemanticModels, ModelDocument, SemanticModelError} from '../loader';
 import {resolveInheritance, ResolveResult, survivingEntities} from '../resolve_inheritance';
 import {DeclaredProfile, declaredProfiles, DEFAULT_PROFILE, filterExcludedMetrics, loadAlone, loadProfileFile, profileBindingInput, profileErrorMessage, profileForDocument, readProfileSpecs, reservedProfileNameError, TranspileOutcomes, undeclaredProfileError, unknownProfileMessage} from '../resolve_profiles';
@@ -260,14 +260,12 @@ export async function createSemanticRuntimes(options: CreateRuntimeOptions = {})
     }
     fileWarnings.set(doc.name, res.warnings);
     appliedByDoc.set(doc.name, res.model);
-    if (isOssie03Version(res.model.version)) {
-      const chosen = available.find(p => p.name === profile)!;
-      // Re-reads `doc` once at startup rather than widening profileForDocument's
-      // return shape across its callers.
-      const base = loadAlone(doc, load).models[0].model;
-      const input = profileBindingInput(chosen, filesByDoc.get(doc.name) ?? [], doc.name);
-      joinWarnings.set(doc.name, bindingJoinKeyWarnings(base, doc.name, input));
-    }
+    const chosen = available.find(p => p.name === profile)!;
+    // Re-reads `doc` once at startup rather than widening profileForDocument's
+    // return shape across its callers.
+    const base = loadAlone(doc, load).models[0].model;
+    const input = profileBindingInput(chosen, filesByDoc.get(doc.name) ?? [], doc.name);
+    joinWarnings.set(doc.name, bindingJoinKeyWarnings(base, doc.name, input));
   }
 
   const loaded = loadSemanticModels(inline, {bindingOptional: true, ...load});
@@ -387,15 +385,10 @@ export async function createSemanticRuntimes(options: CreateRuntimeOptions = {})
     // Resolving throws on an `extends` that names an entity the model does
     // not declare, on a cycle, on a field inherited from two unrelated
     // ancestors, and on two fields of one entity whose names differ only in
-    // case. The loader lets each through, and push reports it as an
-    // error. An AlloyDB database runs an inherited text as PostgreSQL, where
-    // `#` starts no comment.
+    // case. The loader lets each through, and push reports it as an error.
     let resolved: ResolveResult;
     try {
-      resolved = resolveInheritance(
-          authored,
-          !('error' in chosen) && chosen.kind === 'alloydb' ? 'POSTGRES' :
-                                                              undefined);
+      resolved = resolveInheritance(authored);
     } catch (err: any) {
       const message = `${err?.message ?? err}`;
       return {

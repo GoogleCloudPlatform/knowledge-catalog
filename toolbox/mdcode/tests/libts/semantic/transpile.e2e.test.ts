@@ -24,9 +24,6 @@ import * as path from 'path';
 import {generatePropertyGraph} from '../../../src/libts/semantic/bigquery';
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {transpileModel} from '../../../src/libts/semantic/transpile';
-import {pinOssie03} from '../ossie03';
-
-pinOssie03('0');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 const FIXTURE = 'vendor_dialects.yaml';
@@ -39,7 +36,7 @@ const GOLDEN =
 // run a vendor text, which the transpile pass makes stale,
 // as `kcmd import --transpile` writes the BigQuery SQL the graph reads.
 async function render(): Promise<string> {
-  const text = fs.readFileSync(path.join(FIXTURES, FIXTURE), 'utf8');
+  const text = fs.readFileSync(path.join(FIXTURES, 'ossie03', FIXTURE), 'utf8');
   const {models, warnings: loadWarnings} = loadModels(text);
   const {model, warnings: transpileWarnings} = await transpileModel(models[0]);
   const {ddl, warnings: genWarnings} = generatePropertyGraph(

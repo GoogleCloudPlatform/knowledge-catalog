@@ -8,10 +8,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import {filesAfter, formatOverviewSidecar, LayoutFiles, legacyProfileDirsIn, orphanProfilePathsIn, parseOverviewSidecar, SemanticModelLayout} from '../../../src/libts/layouts/semantic-model';
-import {pinOssie03, withOssie03} from '../ossie03';
-
-pinOssie03('0');
+import {filesAfter, formatOverviewSidecar, LayoutFiles, legacyProfileDirError, legacyProfileDirsIn, orphanProfilePathsIn, parseOverviewSidecar, SemanticModelLayout} from '../../../src/libts/layouts/semantic-model';
 
 let root: string;
 let catalogPath: string;
@@ -30,7 +27,6 @@ async function layout(entryGroup?: string): Promise<SemanticModelLayout> {
   await l.init();
   return l;
 }
-
 
 // Writes `file` into entry group `eg` under the test catalog.
 function writeToGroup(file: string, text: string): void {
@@ -103,7 +99,6 @@ describe('SemanticModelLayout write path', () => {
   });
 });
 
-
 describe('SemanticModelLayout profile discovery', () => {
   function writeModel(eg: string, name: string, text: string): void {
     const dir = path.join(catalogPath, 'EntryGroups', eg);
@@ -131,9 +126,8 @@ describe('SemanticModelLayout profile discovery', () => {
   });
 });
 
-
 describe('SemanticModelLayout sibling profile files', () => {
-  const GOOGLE = 'version: 0.2.0.dev0/google\n';
+  const GOOGLE = 'version: 0.3.0.dev0/google\n';
   function groupDir(): string {
     const dir = path.join(catalogPath, 'EntryGroups', 'eg');
     fs.mkdirSync(dir, {recursive: true});
@@ -239,16 +233,12 @@ describe('SemanticModelLayout sibling profile files', () => {
     expect(() => l.profileDocuments('retail')).toThrow(/reserved/);
   });
 
-  // With the 0.3 flag on, a 0.3.0.dev0 vanilla model keeps its profiles in its
-  // GOOGLE blocks.
+  // A vanilla model keeps its profiles in its GOOGLE blocks.
   test('a sibling profile beside a vanilla model is an error', async () => {
-    write('retail.yaml', 'version: 0.2.0.dev0\n');
+    write('retail.yaml', 'version: 0.3.0.dev0\n');
     write('retail.profile.prod.yaml', 'name: prod\n');
     const l = await layout('eg');
-    expect(() => l.profileDocuments('retail')).toThrow(/Google-flavor only/);
-    write('retail.yaml', 'version: 0.3.0.dev0\n');
-    const flagged = await layout('eg');
-    expect(() => withOssie03('1', () => flagged.profileDocuments('retail')))
+    expect(() => l.profileDocuments('retail'))
         .toThrow(/which is a 0.3.0.dev0 document; sibling profile files are Google-flavor only/);
   });
 
@@ -271,7 +261,7 @@ describe('SemanticModelLayout sibling profile files', () => {
   // stale one is found whatever the model file now holds.
   test('localProfileFiles lists sibling and legacy files with no flavor check',
        async () => {
-         write('retail.yaml', 'version: 0.2.0.dev0\n');
+         write('retail.yaml', 'version: 0.3.0.dev0\n');
          write('retail.profile.prod.yaml', 'name: prod\n');
          write('retail.profile.1bad.yaml', 'name: 1bad\n');
          fs.mkdirSync(path.join(groupDir(), 'retail.profiles'));
@@ -344,10 +334,9 @@ describe('SemanticModelLayout sibling profile files', () => {
   });
 });
 
-
 describe('SemanticModelLayout profile file rules', () => {
   const MODEL = (name: string) =>
-      `version: 0.2.0.dev0/google\nsemantic_model:\n  - name: ${name}\n`;
+      `version: 0.3.0.dev0/google\nname: ${name}\n`;
 
   test('a <model>.profile.yaml with no profile name is an error', async () => {
     writeToGroup('retail.yaml', MODEL('retail'));
@@ -382,17 +371,17 @@ describe('SemanticModelLayout profile file rules', () => {
   // reports the error.
   test('the model name is not checked in a model file that is not valid YAML', async () => {
     writeToGroup('retail.profile.prod.yaml', 'name: prod\n');
-    for (const model of ['  - name: retail\n    name: sales\n',
-                         '  - name: "retail\n    description: x\n']) {
-      writeToGroup('retail.yaml', `version: 0.2.0.dev0/google\nsemantic_model:\n${model}`);
+    for (const model of ['name: retail\nname: sales\n',
+                         'name: "retail\ndescription: x\n']) {
+      writeToGroup('retail.yaml', `version: 0.3.0.dev0/google\n${model}`);
       expect((await layout('eg')).profileDocuments('retail').map(d => d.name))
           .toEqual(['prod']);
     }
     // The version is still read past a key set twice.
-    writeToGroup('retail.yaml', 'version: 0.2.0.dev0\nsemantic_model:\n  - name: retail\n    name: sales\n');
+    writeToGroup('retail.yaml', 'version: 0.3.0.dev0\nname: retail\nname: sales\n');
     const l = await layout('eg');
     expect(() => l.profileDocuments('retail'))
-        .toThrow("sits beside 'retail.yaml', which is a 0.2.0.dev0 document");
+        .toThrow("sits beside 'retail.yaml', which is a 0.3.0.dev0 document");
   });
 
   // The layout reads the version as the lookup of block profiles reads it. A
@@ -401,33 +390,33 @@ describe('SemanticModelLayout profile file rules', () => {
   // set once is read past more aliases than a load expands.
   test('the version of a model file that is not valid YAML is read as the block profile lookup reads it', async () => {
     writeToGroup('retail.profile.prod.yaml', 'name: prod\n');
-    const rest = 'semantic_model:\n  - name: retail\n';
+    const rest = 'name: retail\ndatasets:\n  - name: orders\n';
     for (const text of [
-      'version: 0.2.0.dev0/google\nversion: 0.2.0.dev0\n' + rest,
-      'version: 0.2.0.dev0\n  bad: 1\n' + rest,
+      'version: 0.3.0.dev0/google\nversion: 0.3.0.dev0\n' + rest,
+      'version: 0.3.0.dev0\n  bad: 1\n' + rest,
       // A later version hidden by a bad indent.
-      'meta:\nversion: 0.2.0.dev0\n' + rest + '   version: 0.2.0.dev0/google\n',
+      'meta:\nversion: 0.3.0.dev0\n' + rest + '   version: 0.3.0.dev0/google\n',
       // A version split on its line, and a first version taken into a quote
       // left open ahead of it.
-      '{version: "0.2.0.dev0", /google, label: "\nsemantic_model: [{name: retail}]}\n',
-      'label: "\n  version: \'0.2.0.dev0/google\'\n  note: "\nversion: "0.2.0.dev0"\nx: "\n' + rest,
+      '{version: "0.3.0.dev0", /google, label: "\nname: retail}\n',
+      'label: "\n  version: \'0.3.0.dev0/google\'\n  note: "\nversion: "0.3.0.dev0"\nx: "\n' + rest,
       // A quote closed too early on the version, with the rest of the version
       // on a line after it, after a `#` with no space before it, or after a
       // lone carriage return.
-      'version: "0.2.0.dev0"\n  /google"\n' + rest,
-      'version: "0.2.0.dev0"\n\n/google"\n' + rest,
-      'version: "0.2.0.dev0"#/google"\n' + rest,
-      'version: "0.2.0.dev0"\r/google"\n' + rest,
+      'version: "0.3.0.dev0"\n  /google"\n' + rest,
+      'version: "0.3.0.dev0"\n\n/google"\n' + rest,
+      'version: "0.3.0.dev0"#/google"\n' + rest,
+      'version: "0.3.0.dev0"\r/google"\n' + rest,
     ]) {
       writeToGroup('retail.yaml', text);
       expect((await layout('eg')).profileDocuments('retail').map(d => d.name))
           .toEqual(['prod']);
     }
     writeToGroup('retail.yaml',
-                 `version: 0.2.0.dev0\nx: &a 1\nys:\n${'  - *a\n'.repeat(101)}${rest}`);
+                 `version: 0.3.0.dev0\nx: &a 1\nys:\n${'  - *a\n'.repeat(101)}${rest}`);
     const l = await layout('eg');
     expect(() => l.profileDocuments('retail'))
-        .toThrow("sits beside 'retail.yaml', which is a 0.2.0.dev0 document");
+        .toThrow("sits beside 'retail.yaml', which is a 0.3.0.dev0 document");
   });
 
   test('profileDocument reads one profile by name, under the same rules', async () => {
@@ -442,11 +431,10 @@ describe('SemanticModelLayout profile file rules', () => {
   });
 });
 
-
 describe('SemanticModelLayout profile names and orphans', () => {
 
   test('a profile file whose name has a dot is not a model and is an error', async () => {
-    writeToGroup('retail.yaml', 'version: 0.2.0.dev0/google\n');
+    writeToGroup('retail.yaml', 'version: 0.3.0.dev0/google\n');
     writeToGroup('retail.profile.prod.v2.yaml', 'name: prod\n');
     const l = await layout('eg');
     expect(l.modelDocuments().map(d => d.name)).toEqual(['retail']);
@@ -455,7 +443,7 @@ describe('SemanticModelLayout profile names and orphans', () => {
   });
 
   test('a nameless profile file with no model is an orphan', async () => {
-    writeToGroup('retail.yaml', 'version: 0.2.0.dev0/google\n');
+    writeToGroup('retail.yaml', 'version: 0.3.0.dev0/google\n');
     writeToGroup('sales.profile.yaml', 'name: prod\n');
     writeToGroup('sales.profile.prod.yaml', 'name: prod\n');
     const l = await layout('eg');
@@ -498,11 +486,242 @@ describe('SemanticModelLayout profile names and orphans', () => {
     fs.writeFileSync(path.join(dir, '.hidden.profiles', 'prod.yaml'), 'name: prod\n');
     expect(legacyProfileDirsIn(dir)).toEqual([]);
   });
+
+  test('legacyProfileDirError tailors advice for vanilla, collisions, 255-byte limit, and invalid names', () => {
+    const dir = path.join(root, 'legacy-cases');
+    const writeCase = (sub: string, files: Record<string, string>) => {
+      const d = path.join(dir, sub);
+      for (const [rel, text] of Object.entries(files)) {
+        const full = path.join(d, rel);
+        fs.mkdirSync(path.dirname(full), {recursive: true});
+        fs.writeFileSync(full, text);
+      }
+      return d;
+    };
+    const GOOGLE_DOC = 'version: "0.3.0.dev0/google"\nname: retail\n';
+    const VANILLA_DOC = 'version: "0.3.0.dev0"\nname: retail\n';
+
+    // Clean Google model with non-colliding sibling keeps the rename advice.
+    const cleanDir = writeCase('clean', {
+      'retail.yaml': GOOGLE_DOC,
+      'retail.profile.dev.yaml': 'name: dev\n',
+      'retail.profiles/prod.yaml': 'name: prod\n',
+    });
+    expect(legacyProfileDirError('retail', {dir: cleanDir})).toBe(
+        "Legacy profile directory 'retail.profiles/' is no longer supported; " +
+        "rename profile files to 'retail.profile.<name>.yaml' beside 'retail.yaml'.");
+
+    // Vanilla model advises moving into GOOGLE block, never sibling files.
+    for (const [sub, ext, allowAltExt] of [
+      ['vanilla-yaml', 'yaml', false],
+      ['vanilla-yml', 'yml', true],
+      ['vanilla-json', 'json', true],
+    ] as const) {
+      const d = writeCase(sub, {
+        [`retail.${ext}`]: ext === 'json' ?
+            JSON.stringify({version: '0.3.0.dev0', name: 'retail'}) :
+            VANILLA_DOC,
+        'retail.profiles/prod.yaml': 'name: prod\n',
+      });
+      const msg = legacyProfileDirError('retail', {dir: d, allowAltExt});
+      expect(msg).toBe(
+          "Legacy profile directory 'retail.profiles/' is no longer supported; " +
+          "move its profiles into the model's GOOGLE block and remove 'retail.profiles/'.");
+      expect(msg).not.toContain('.profile.');
+    }
+
+    // Exact and case-insensitive collisions with existing sibling profiles.
+    const exactDir = writeCase('exact', {
+      'retail.yaml': GOOGLE_DOC,
+      'retail.profile.prod.yaml': 'name: prod\n',
+      'retail.profiles/prod.yaml': 'name: prod\n',
+    });
+    const exactMsg = legacyProfileDirError('retail', {dir: exactDir});
+    expect(exactMsg).toContain("collide with existing 'retail.profile.prod.yaml'");
+    expect(exactMsg).toContain('resolve the conflict rather than overwriting');
+    expect(exactMsg).toContain("Remove 'retail.profiles/'.");
+    expect(exactMsg).not.toContain('rename profile files to');
+    expect(exactMsg).not.toContain('Rename any other profile files');
+
+    // Mixed colliding and clean files advise renaming other files and removing dir.
+    const mixedDir = writeCase('mixed', {
+      'retail.yaml': GOOGLE_DOC,
+      'retail.profile.prod.yaml': 'name: prod\n',
+      'retail.profiles/prod.yaml': 'name: prod\n',
+      'retail.profiles/staging.yaml': 'name: staging\n',
+    });
+    const mixedMsg = legacyProfileDirError('retail', {dir: mixedDir});
+    expect(mixedMsg).toContain("collide with existing 'retail.profile.prod.yaml'");
+    expect(mixedMsg).toContain(
+        "Rename any other profile files to 'retail.profile.<name>.yaml' beside 'retail.yaml' " +
+        "and remove 'retail.profiles/'.");
+
+    const caseDir = writeCase('case-sibling', {
+      'retail.yaml': GOOGLE_DOC,
+      'retail.profile.Prod.yaml': 'name: Prod\n',
+      'retail.profiles/PROD.yaml': 'name: PROD\n',
+    });
+    expect(legacyProfileDirError('retail', {dir: caseDir}))
+        .toContain("collide with existing 'retail.profile.Prod.yaml'");
+
+    // Case-only collision inside `<model>.profiles/`.
+    const dupLegacyDir = writeCase('dup-legacy', {
+      'retail.yaml': GOOGLE_DOC,
+      'retail.profiles/Prod.yaml': 'name: Prod\n',
+      'retail.profiles/prod.yaml': 'name: prod\n',
+    });
+    const dupMsg = legacyProfileDirError('retail', {dir: dupLegacyDir});
+    expect(dupMsg).toContain("'Prod.yaml' and 'prod.yaml' in 'retail.profiles/' differ only in case");
+    expect(dupMsg).not.toContain('rename profile files to');
+    expect(dupMsg).not.toContain('Rename any other profile files');
+
+    // Exact 255-byte vs 256-byte target filename boundary and multi-byte UTF-8.
+    const model237 = 'a'.repeat(237);
+    const fitsDir = writeCase('len-255', {
+      [`${model237}.yaml`]: `version: "0.3.0.dev0/google"\nname: ${model237}\n`,
+      [`${model237}.profiles/prod.yaml`]: 'name: prod\n',
+    });
+    expect(Buffer.byteLength(`${model237}.profile.prod.yaml`, 'utf8')).toBe(255);
+    expect(legacyProfileDirError(model237, {dir: fitsDir}))
+        .toContain(`rename profile files to '${model237}.profile.<name>.yaml'`);
+
+    const model238 = 'a'.repeat(238);
+    const overDir = writeCase('len-256', {
+      [`${model238}.yaml`]: `version: "0.3.0.dev0/google"\nname: ${model238}\n`,
+      [`${model238}.profiles/prod.yaml`]: 'name: prod\n',
+    });
+    expect(Buffer.byteLength(`${model238}.profile.prod.yaml`, 'utf8')).toBe(256);
+    const overMsg = legacyProfileDirError(model238, {dir: overDir});
+    expect(overMsg).toContain("Renaming 'prod.yaml' to a sibling profile file exceeds the 255-byte filename limit");
+    expect(overMsg).not.toContain('rename profile files to');
+
+    const utf8Model = '\u00e9'.repeat(120); // 240 UTF-8 bytes, 120 chars
+    const utf8Dir = writeCase('len-utf8', {
+      [`${utf8Model}.yaml`]: `version: "0.3.0.dev0/google"\nname: "${utf8Model}"\n`,
+      [`${utf8Model}.profiles/prod.yaml`]: 'name: prod\n',
+    });
+    expect(legacyProfileDirError(utf8Model, {dir: utf8Dir}))
+        .toContain('exceeds the 255-byte filename limit');
+
+    // Reserved (`default`, case-insensitively) and invalid (`123`, `a.b`) legacy filenames.
+    const badNamesDir = writeCase('bad-names', {
+      'retail.yaml': GOOGLE_DOC,
+      'retail.profiles/DEFAULT.yaml': 'name: DEFAULT\n',
+      'retail.profiles/123.yaml': 'name: 123\n',
+      'retail.profiles/a.b.yaml': 'name: a.b\n',
+    });
+    const badMsg = legacyProfileDirError('retail', {dir: badNamesDir});
+    expect(badMsg).toContain("'DEFAULT.yaml' uses the reserved profile name 'default'");
+    expect(badMsg).toContain("'123.yaml' and 'a.b.yaml' do not have valid profile names");
+    expect(badMsg).not.toContain('rename profile files to');
+
+    // Non-regular directory entry inside `<model>.profiles/` suppresses rename advice.
+    const nonFileDir = writeCase('non-file-entry', {
+      'retail.yaml': GOOGLE_DOC,
+    });
+    fs.mkdirSync(path.join(nonFileDir, 'retail.profiles', 'prod.yaml'), {recursive: true});
+    const nonFileMsg = legacyProfileDirError('retail', {dir: nonFileDir});
+    expect(nonFileMsg).toContain("'prod.yaml' in 'retail.profiles/' is not a regular file.");
+    expect(nonFileMsg).not.toContain('rename profile files to');
+
+    // Stem/declared-name mismatch (valid and invalid declared names) suppresses rename advice.
+    const mismatchDir = writeCase('name-mismatch', {
+      'sales.yaml': GOOGLE_DOC,
+      'sales.profiles/prod.yaml': 'name: prod\n',
+    });
+    const mismatchMsg = legacyProfileDirError('sales', {dir: mismatchDir});
+    expect(mismatchMsg).toContain("'sales.yaml' declares model 'retail'");
+    expect(mismatchMsg).toContain("align 'sales.yaml' and its 'name:'");
+    expect(mismatchMsg).toContain("Remove 'sales.profiles/'.");
+    expect(mismatchMsg).not.toContain('rename profile files to');
+    expect(mismatchMsg).not.toContain('Rename any other profile files');
+
+    const badDeclaredDir = writeCase('bad-declared-name', {
+      'sales.yaml': 'version: "0.3.0.dev0/google"\nname: "Sales Orders"\n',
+      'sales.profiles/prod.yaml': 'name: prod\n',
+    });
+    const badDeclaredMsg = legacyProfileDirError('sales', {dir: badDeclaredDir});
+    expect(badDeclaredMsg).toContain("'sales.yaml' declares invalid model name 'Sales Orders'");
+    expect(badDeclaredMsg).toContain("Remove 'sales.profiles/'.");
+    expect(badDeclaredMsg).not.toContain('rename profile files to');
+
+    // Invalid model name matching its own stem (or with no `name:`) also suppresses rename advice.
+    const sameBadDir = writeCase('same-bad-name', {
+      'Sales Orders.yaml': 'version: "0.3.0.dev0/google"\nname: "Sales Orders"\n',
+      'Sales Orders.profiles/prod.yaml': 'name: prod\n',
+    });
+    const sameBadMsg = legacyProfileDirError('Sales Orders', {dir: sameBadDir});
+    expect(sameBadMsg).toContain("'Sales Orders.yaml' declares invalid model name 'Sales Orders'");
+    expect(sameBadMsg).toContain("Remove 'Sales Orders.profiles/'.");
+    expect(sameBadMsg).not.toContain('rename profile files to');
+
+    const badStemNoNameDir = writeCase('bad-stem-noname', {
+      '123-noname.yaml': 'version: "0.3.0.dev0/google"\n',
+      '123-noname.profiles/prod.yaml': 'name: prod\n',
+    });
+    const badStemMsg = legacyProfileDirError('123-noname', {dir: badStemNoNameDir});
+    expect(badStemMsg).toContain("'123-noname.yaml' does not have a valid model name '123-noname'");
+    expect(badStemMsg).toContain("Remove '123-noname.profiles/'.");
+    expect(badStemMsg).not.toContain('rename profile files to');
+
+    // Alternate-extension model (.yml) names the matched file rather than nonexistent `.yaml`.
+    const altYmlDir = writeCase('alt-yml-mismatch', {
+      'sales.yml': GOOGLE_DOC,
+      'sales.profiles/prod.yaml': 'name: prod\n',
+    });
+    const altYmlMsg = legacyProfileDirError('sales', {dir: altYmlDir, allowAltExt: true});
+    expect(altYmlMsg).toContain("'sales.yml' declares model 'retail'");
+    expect(altYmlMsg).toContain("align 'sales.yml' and its 'name:'");
+    expect(altYmlMsg).not.toContain('sales.yaml');
+
+    // Orphan `<model>.profiles/` (missing file, directory, or sidecar file,
+    // even when `modelText` is passed directly or an uppercase sidecar sits on disk)
+    // suppresses rename advice so following it does not hit orphanProfileError.
+    const orphanDir = writeCase('orphan', {
+      'ghost.profiles/prod.yaml': 'name: prod\n',
+    });
+    expect(legacyProfileDirError('ghost', {dir: orphanDir})).toBe(
+        "Legacy profile directory 'ghost.profiles/' is no longer supported; " +
+        "there is no model file 'ghost.yaml' beside it. Remove 'ghost.profiles/'.");
+
+    const dirModelDir = writeCase('dir-model', {
+      'dirmodel.profiles/prod.yaml': 'name: prod\n',
+    });
+    fs.mkdirSync(path.join(dirModelDir, 'dirmodel.yaml'));
+    expect(legacyProfileDirError('dirmodel', {dir: dirModelDir})).toBe(
+        "Legacy profile directory 'dirmodel.profiles/' is no longer supported; " +
+        "there is no model file 'dirmodel.yaml' beside it. Remove 'dirmodel.profiles/'.");
+
+    const sidecarDir = writeCase('sidecar-model', {
+      'sales.aspects.yaml': 'aspects: {}\n',
+      'sales.aspects.profiles/prod.yaml': 'name: prod\n',
+    });
+    expect(legacyProfileDirError('sales.aspects', {dir: sidecarDir})).toBe(
+        "Legacy profile directory 'sales.aspects.profiles/' is no longer supported; " +
+        "there is no model file 'sales.aspects.yaml' beside it. Remove 'sales.aspects.profiles/'.");
+    expect(legacyProfileDirError('sales.aspects', {dir: sidecarDir, modelText: GOOGLE_DOC})).toBe(
+        "Legacy profile directory 'sales.aspects.profiles/' is no longer supported; " +
+        "there is no model file 'sales.aspects.yaml' beside it. Remove 'sales.aspects.profiles/'.");
+
+    const upperSidecarDir = writeCase('upper-sidecar', {
+      'sales.ASPECTS.yaml': GOOGLE_DOC,
+      'sales.ASPECTS.yml': VANILLA_DOC,
+      'sales.ASPECTS.profiles/prod.yaml': 'name: prod\n',
+    });
+    expect(legacyProfileDirError(
+               'sales.ASPECTS',
+               {dir: upperSidecarDir, allowAltExt: true, modelText: VANILLA_DOC}))
+        .toBe(
+            "Legacy profile directory 'sales.ASPECTS.profiles/' is no longer supported; " +
+            "there is no model file 'sales.ASPECTS.yaml' beside it. Remove 'sales.ASPECTS.profiles/'.");
+    expect(legacyProfileDirError('sales.ASPECTS', {dir: upperSidecarDir, allowAltExt: true})).toBe(
+        "Legacy profile directory 'sales.ASPECTS.profiles/' is no longer supported; " +
+        "there is no model file 'sales.ASPECTS.yaml' beside it. Remove 'sales.ASPECTS.profiles/'.");
+  });
 });
 
-
 describe('SemanticModelLayout profile name rules', () => {
-  const MODEL = 'version: 0.2.0.dev0/google\n';
+  const MODEL = 'version: 0.3.0.dev0/google\n';
 
   test('two profile files whose names differ only in case are an error', async () => {
     writeToGroup('retail.yaml', MODEL);
@@ -550,7 +769,6 @@ describe('SemanticModelLayout profile name rules', () => {
             "'retail.yaml'; change it to 'prod'.");
   });
 });
-
 
 describe('SemanticModelLayout overview sidecars', () => {
   test('parseOverviewSidecar reads the frontmatter and trimmed body, and ' +
@@ -628,13 +846,9 @@ describe('SemanticModelLayout overview sidecars', () => {
          const expected = (ids: string[]) => ids.map(
              entryId => ({entryId, path: path.join(dir, `${entryId}.overview.md`)}));
          expect(l.overviewSidecarPaths()).toEqual(expected([
-           'other', 'retail', 'retail/entities/x', 'retail/metrics/m',
-           'retail/relationships/r',
-         ]));
-         withOssie03('1', () => expect(l.overviewSidecarPaths()).toEqual(expected([
            'other', 'retail', 'retail/entities/x',
            'retail/entities/x/metrics/rev', 'retail/metrics/m',
            'retail/relationships/r',
-         ])));
+         ]));
        });
 });

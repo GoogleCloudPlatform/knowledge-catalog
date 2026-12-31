@@ -56,16 +56,15 @@ function spannerEngine(opts: GenerateOptions): GraphEngine {
 function skipMetrics(
     metrics: Metric[], input: MetricPlacementInput,
     warnings: string[]): Map<string, PlacedMetrics> {
-  const kind = input.ossie03 ? 'metrics' : 'model-level metrics';
   for (const {metric, owner} of input.entityMetrics ?? []) {
     warnings.push(
         `metric '${owner.name}.${metric.name}' is not emitted: Spanner Graph ` +
-        `has no MEASURE, so ${kind} have no home in it`);
+        `has no MEASURE, so metrics have no home in it`);
   }
   for (const metric of metrics) {
     warnings.push(
         `metric '${metric.name}' is not emitted: Spanner Graph has no ` +
-        `MEASURE, so ${kind} have no home in it`);
+        `MEASURE, so metrics have no home in it`);
   }
   return new Map();
 }

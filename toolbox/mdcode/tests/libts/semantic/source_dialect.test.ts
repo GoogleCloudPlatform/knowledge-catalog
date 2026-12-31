@@ -8,6 +8,7 @@ import {describe, expect, test} from 'bun:test';
 import {ApiResult} from '../../../src/libts/gcp/api';
 import {CatalogClient} from '../../../src/libts/gcp/dataplex';
 import {EntryLookup} from '../../../src/libts/semantic/catalog_entry';
+import {cloudSqlTableOf, sourceTableOf, spannerDatabaseOf, thirdPartyEntryOf} from '../../../src/libts/semantic/loader';
 import {dialectErrors, sourceDialects, sourcesToLookUp} from '../../../src/libts/semantic/source_dialect';
 import {DATAPLEX_OFF, entryDenied} from '../gcp/location_responses';
 
@@ -452,26 +453,30 @@ describe('sourceDialects of a third-party table', () => {
 });
 
 describe('sourcesToLookUp', () => {
-  test('collects Cloud SQL resource names, and Spanner tables and third-party entry names written as a source, from YAML values, GOOGLE-block JSON and profile files, not from comments', () => {
-    const model = `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: shop
-    # source: ${INSTANCE}/commented/databases/x/tables/y
-    entities:
-      - name: orders
-        source: ${MYSQL}
-      - name: items
-        source: bigquery.googleapis.com/projects/p/datasets/d/tables/items
-      - name: lines
-        source: ${SPANNER}/db/tables/lines
+  test('collects Cloud SQL resource names, and Spanner tables and third-party entry names written as a source, from YAML values, GOOGLE object and JSON blocks and profile files, not from comments', () => {
+    const model = `version: "0.3.0.dev0/google"
+name: shop
+# source: ${INSTANCE}/commented/databases/x/tables/y
+entities:
+  - name: orders
+    source: ${MYSQL}
+  - name: items
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/items
+  - name: lines
+    source: ${SPANNER}/db/tables/lines
 `;
-    const vanilla = `version: "0.2.0.dev0"
-semantic_model:
-  - name: shop
-    custom_extensions:
-      - vendor_name: GOOGLE
-        data: '${JSON.stringify({profiles: [{name: 'ms', entities: [
-          {name: 'orders', source: SQLSERVER}, {name: 'lines', source: THIRD_PARTY}]}]})}'
+    const vanilla = `version: "0.3.0.dev0"
+name: shop
+nonportable_extensions:
+  - vendor_name: GOOGLE
+    data:
+      profiles:
+        - name: ms
+          entities:
+            - name: orders
+              source: ${SQLSERVER}
+            - name: lines
+              source: ${THIRD_PARTY}
 `;
     const profile = `name: pg
 entities:
@@ -485,11 +490,12 @@ entities:
     // A file whose only source is a BigQuery table collects nothing from an
     // entry name under another key, as a `source` in a description's JSON, or
     // as a `source` inside ai_context, an action parameter's default or another
-    // vendor's block.
+    // vendor's block (object or JSON-encoded).
     expect(sourcesToLookUp([`source: bigquery.googleapis.com/projects/p/datasets/d/tables/t\n` +
         `description: '{"source": "${THIRD_PARTY}"}'\nsynonyms: ["${THIRD_PARTY}"]\n` +
         `ai_context: {custom: {lineage: [{source: ${THIRD_PARTY}}]}}\n` +
         `actions: [{name: a, parameters: [{name: p, default: {source: ${THIRD_PARTY}}}]}]\n` +
+        `nonportable_extensions: [{vendor_name: ACME, data: {source: ${THIRD_PARTY}}}]\n` +
         `custom_extensions: [{vendor_name: ACME, data: '{"source": "${THIRD_PARTY}"}'}]\n`]))
         .toEqual([]);
     // A file that does not parse collects nothing, even a name it holds.
@@ -509,5 +515,40 @@ entities:
       `source: '${MYSQL.replace('orders', q)}'\n`,
       `source: '${THIRD_PARTY.replace('orders', q)}'\n`,
       `source: '${SPANNER}/db/tables/${q}'\n`]))).toEqual([]);
+    // Invalid whitespace skips lookups too, while a space inside a Spanner or
+    // Cloud SQL table's own name is still collected.
+    expect(sourcesToLookUp([
+      `source: '${MYSQL.replace('/instances/shop/', '/instances/my shop/')}'\n`,
+      `source: '${SPANNER.replace('/instances/ops/', '/instances/i 1/')}/db/tables/orders'\n`,
+      `source: '${THIRD_PARTY.replace('/entryGroups/sf/', '/entryGroups/g 1/')}'\n`,
+      `source: '${THIRD_PARTY.replace('/entries/orders', '/entries/order items')}'\n`,
+    ])).toEqual([]);
+    const spacedSpanner = `${SPANNER}/db/tables/order items`;
+    const spacedMysql = MYSQL.replace('/tables/orders', '/tables/order items');
+    expect(sourcesToLookUp([
+      `source: '${spacedSpanner}'\n`,
+      `source: '${spacedMysql}'\n`,
+    ]).sort()).toEqual([spacedMysql, spacedSpanner].sort());
+
+    // Leading or trailing space, tab, or newline, or quotes in recognized
+    // sources skip lookups.
+    const spannerTable = `${SPANNER}/db/tables/orders`;
+    const bqTable = 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders';
+    for (const [fn, valid] of [
+      [cloudSqlTableOf, MYSQL], [thirdPartyEntryOf, THIRD_PARTY], [spannerDatabaseOf, spannerTable],
+      [sourceTableOf, bqTable],
+    ] as const) {
+      expect(fn(valid)).toBeDefined();
+      for (const bad of [
+        ` ${valid}`, `${valid} `, `\t${valid}`, `${valid}\t`, `${valid}\n`,
+        valid.replace('orders', '"orders"'), valid.replace('orders', '`orders`'),
+      ]) {
+        expect(fn(bad)).toBeUndefined();
+      }
+    }
+    expect(sourcesToLookUp([MYSQL, THIRD_PARTY, spannerTable].flatMap(s => [
+      `source: " ${s}"\n`, `source: "${s} "\n`, `source: "\t${s}"\n`, `source: "${s}\t"\n`,
+      `source: |\n  ${s}\n`,
+    ]))).toEqual([]);
   });
 });

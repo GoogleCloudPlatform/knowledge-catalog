@@ -1,23 +1,24 @@
 // Unit tests for 0.3.0 expression checks: unqualified field `sql`, opaque
 // `nonportable_dialects`, disabled sibling-field mechanics, 3+-part metric
-// `sql` paths, dialect-specific quoted matching, and flag-off 0.2.0 parity.
+// `sql` paths, and dialect-specific quoted matching.
 
 import {beforeAll, describe, expect, test} from 'bun:test';
+import * as yaml from 'yaml';
 
 import {generatePropertyGraph} from '../../../src/libts/semantic/bigquery';
-import {expressionProblems, ossie03FieldProblems, placementProblems, selfReferences} from '../../../src/libts/semantic/expression_checks';
+import {expressionProblems, ossie03FieldProblems, placementProblems} from '../../../src/libts/semantic/expression_checks';
 import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model';
 import {expressionDialectFor, Field, SemanticModel, SqlDialect} from '../../../src/libts/semantic/ir';
+import {modelsFromCatalogResources} from '../../../src/libts/semantic/kc_converter';
+import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {inferMetricEntities, loadModels, noSqlProblemOf} from '../../../src/libts/semantic/loader';
+import {serializeModel} from '../../../src/libts/semantic/osi_converter';
 import {resolveInheritance} from '../../../src/libts/semantic/resolve_inheritance';
-import {columnBinding, loadProfileFile, pruneUnavailable, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
+import {applyProfile, columnBinding, loadProfileFile, pruneUnavailable, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
 import {generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner';
 import {entryQuotedMatch} from '../../../src/libts/semantic/sql_expr_utils';
 import {loadSqlEngine, ossieColumns} from '../../../src/libts/semantic/sql_parser';
-import {validateDeployments, validateInheritedColumns} from '../../../src/libts/semantic/validate';
-import {pinOssie03, withOssie03} from '../ossie03';
-
-pinOssie03('1');
+import {validateDeployments, validateInheritedColumns, validatePushRequirements} from '../../../src/libts/semantic/validate';
 
 const BQ_TABLE = 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders';
 const BQ_CUST = 'bigquery.googleapis.com/projects/p/datasets/d/tables/customers';
@@ -269,8 +270,8 @@ describe('0.3.0 field sql rules and opaque nonportable_dialects', () => {
   });
 });
 
-describe('0.3.0 disabled sibling-field mechanics', () => {
-  test('disables selfReferences, fieldDependencies, inheritance localization, and graph sibling splicing', () => {
+describe('0.3.0 field expressions without sibling-field mechanics', () => {
+  test('skips field-dependency pruning, inheritance localization, and graph sibling splicing', () => {
     const {model} = googleModel({
       entities: [
         {
@@ -289,15 +290,10 @@ describe('0.3.0 disabled sibling-field mechanics', () => {
       ],
       metrics: [{name: 'rev', expression: bq('SUM(Child.Amount)')}],
     });
-    expect([selfReferences(model, undefined), selfReferences(model, 'BIGQUERY')]).toEqual([[], []]);
-
-    for (const requalify of [false, true]) {
-      const childA = resolveInheritance(model, undefined, {requalify}).model.entities.find(e => e.name === 'Child')!.fields.find(f => f.name === 'a')!;
-      expect([childA.expression, childA.dialects![0].expression]).toEqual(['Base.b /* keep */ + 1', 'Base.b /* keep */ + 1']);
-    }
+    const childA = resolveInheritance(model).model.entities.find(e => e.name === 'Child')!.fields.find(f => f.name === 'a')!;
+    expect([childA.expression, childA.dialects![0].expression]).toEqual(['Base.b /* keep */ + 1', 'Base.b /* keep */ + 1']);
 
     const pruned = pruneUnavailable(model, 'default');
-    expect(pruned.report.droppedFields).toEqual([]);
     expect(pruned.model.entities.find(e => e.name === 'Base')!.excludedFields ?? []).not.toContain('uses_unb');
 
     const withAssoc: SemanticModel = {
@@ -382,7 +378,7 @@ describe('0.3.0 metric sql 3+-part paths and profile/import checks', () => {
       "metric 'm_anchor' in model 'retail' (retail.yaml): 'Orders.addr.city' in its 'sql' has more than two parts; a metric's 'sql' references fields as 'entity.field'.",
     ]);
     expect(probs.filter(p => p.startsWith("metric 'm_multi'")).some(p => p.includes('has more than two parts'))).toBe(true);
-    expect(probs.filter(p => p.startsWith("metric 'm_multi'")).some(p => p.includes('reaches multiple entities'))).toBe(true);
+    expect(probs.filter(p => p.startsWith("metric 'm_multi'")).some(p => p.includes('reaches multiple entities'))).toBe(false);
 
     const {model: vModel} = vanillaModel({metrics: [{name: 'm_v', expression: {sql: 'SUM(Orders.addr.city)'}}]});
     expect(expressionProblems(vModel, 'retail.yaml')[0].problem).toContain("references fields as 'dataset.field'.");
@@ -427,14 +423,14 @@ describe('0.3.0 metric sql 3+-part paths and profile/import checks', () => {
 
 describe('0.3.0 entryQuotedMatch, expressionDialectFor, and ANSI_SQL exact matching', () => {
   test('entryQuotedMatch and expressionDialectFor cover all dialects and fallbacks', () => {
-    const dialects: Array<[SqlDialect, 'exact'|'upper'|'anyCase']> = [
+    const dialects: Array<[string, 'exact'|'upper'|'anyCase']> = [
       ['OSSIE_SQL_2026', 'upper'], ['BIGQUERY', 'anyCase'], ['SPANNER', 'anyCase'],
       ['ANSI_SQL', 'exact'], ['POSTGRES', 'exact'], ['ALLOYDB', 'exact'],
       ['MYSQL', 'exact'], ['SQLSERVER', 'exact'], ['SNOWFLAKE', 'exact'], ['DATABRICKS', 'exact'],
     ];
     for (const [d, expected] of dialects) {
-      expect([entryQuotedMatch('0.3.0.dev0', d), entryQuotedMatch('0.3.0.dev0/google', d), entryQuotedMatch('0.2.0.dev0/google', d), entryQuotedMatch(undefined, d)])
-          .toEqual([expected, expected, 'exact', 'exact']);
+      expect([entryQuotedMatch('0.3.0.dev0', d), entryQuotedMatch('0.3.0.dev0/google', d), entryQuotedMatch(undefined, d)])
+          .toEqual([expected, expected, 'exact']);
     }
     const dCases: Array<[Parameters<typeof expressionDialectFor>[0], SqlDialect, string]> = [
       [{dialects: [{dialect: 'BIGQUERY', expression: 'x'}]}, 'BIGQUERY', 'BIGQUERY'],
@@ -562,45 +558,224 @@ describe('0.3.0 entryQuotedMatch, expressionDialectFor, and ANSI_SQL exact match
       [{name: 'f', expression: '# 1'}, 'is only a comment'],
     ];
     for (const [field, expected] of cases) {
-      const prob = noSqlProblemOf(field, 'Orders', '0.3', true);
+      const prob = noSqlProblemOf(field, 'Orders', true);
       if (expected === undefined) expect(prob).toBeUndefined();
       else expect(prob).toContain(expected);
     }
     // Trailing-dot `sql` gets only the OSSIE_SQL_2026 syntax error, never a concatenated qualifier-only error.
-    const dotProb = noSqlProblemOf({sql: '"ORDERS".'}, 'Orders', '0.3', true);
+    const dotProb = noSqlProblemOf({sql: '"ORDERS".'}, 'Orders', true);
     expect(dotProb).toContain("'sql' is not OSSIE_SQL_2026");
     expect(dotProb).not.toContain('is only the qualifier');
   });
-});
 
-describe('flag-off (KCMD_OSSIE_0_3=0) parity for 0.2.0.dev0 models', () => {
-  test('preserves 0.2.0 sibling splicing, self-reference cycles, inheritance localization, and exact matching', () => {
-    withOssie03('0', () => {
-      const m = loadModels(JSON.stringify({
-        version: '0.2.0.dev0/google',
-        semantic_model: [{
-          name: 'legacy',
-          entities: [
-            {name: 'Base', source: BQ_TABLE, primary_key: ['id'], fields: [
-              {name: 'id', expression: 'o_id'}, {name: 'amount', expression: 'o_amt'}, {name: 'dbl', expression: 'Base.amount * 2'},
-              {name: 'cyc_a', expression: 'Base.cyc_b + 1'}, {name: 'cyc_b', expression: 'Base.cyc_a + 1'},
-            ]},
-            {name: 'Child', extends: ['Base'], source: BQ_CUST, primary_key: ['id'], fields: [{name: 'id', expression: 'c_id'}, {name: 'amount', expression: 'c_amt'}]},
-          ],
-          metrics: [{name: 'rev', expression: 'SUM(Child.amount)'}],
-        }],
-      })).models[0];
-      expect(entryQuotedMatch(m.version, 'BIGQUERY')).toBe('exact');
-      expect(selfReferences(m, undefined).some(c => c.cycle.includes('cyc_a'))).toBe(true);
-      expect(resolveInheritance(m, undefined, {requalify: true}).model.entities.find(e => e.name === 'Child')!.fields.find(f => f.name === 'dbl')!.expression)
-          .toBe('Child.amount * 2');
-      const noCycles: SemanticModel = {...m, entities: m.entities.map(e => ({...e, fields: e.fields.filter(f => !f.name.startsWith('cyc_'))}))};
-      expect(generatePropertyGraph(noCycles, {project: 'p', dataset: 'd', graphName: 'g'}).ddl).toContain('c_amt * 2 AS dbl');
-      const withUnb: SemanticModel = {
-        ...noCycles,
-        entities: [{...noCycles.entities[0], fields: [{name: 'id', expression: 'o_id'}, {name: 'amount'}, {name: 'dbl', expression: 'Base.amount * 2'}]}],
-      };
-      expect(pruneUnavailable(withUnb, 'default').report.droppedFields.map(d => d.name)).toContain('Base.dbl');
-    });
+  test('accepts unanchored cross-dataset metrics except on BigQuery deployments and round-trips without entity', async () => {
+    const sql = 'SUM(Orders.Amount) / COUNT(DISTINCT Customer.id)';
+    const twoEntities = [
+      {name: 'Orders', source: BQ_TABLE, primary_key: ['id'], fields: [{name: 'id', expression: {sql: 'o_id'}}, {name: 'Amount', expression: {sql: 'o_amt'}}]},
+      {name: 'Customer', source: BQ_CUST, primary_key: ['id'], fields: [{name: 'id', expression: {sql: 'c_id'}}, {name: 'Rate', expression: {sql: 'c_rate'}}]},
+    ];
+    for (const [flavor, version, key] of [
+      ['google', '0.3.0.dev0/google', 'entities'],
+      ['ossie', '0.3.0.dev0', 'datasets'],
+    ] as const) {
+      const raw = JSON.stringify({version, name: 'retail', [key]: twoEntities, metrics: [{name: 'rev_per_cust', expression: dual(sql)}]});
+      const {models: [loaded]} = loadModels(raw);
+      expect([flavor, loaded.metrics[0].entity, loaded.metrics[0].authoredEntity]).toEqual([flavor, undefined, undefined]);
+      expect(validatePushRequirements([{document: 'retail.yaml', model: loaded}])).toEqual([]);
+      const prof = loadProfileFile(JSON.stringify({name: 'p', entities: twoEntities}), 'p');
+      expect(applyProfile(loaded, prof).metrics[0].entity).toBeUndefined();
+      expect(validateProfileCompleteness(loaded, prof)).toEqual([]);
+      const {entries} = generateCatalogResources(loaded, {project: 'p', location: 'us', entryGroup: 'g'});
+      const metricEntry = entries.find(e => e.entryType?.endsWith('/semantic-metric'))!;
+      const aspect = Object.entries(metricEntry.aspects ?? {}).find(([k]) => k.endsWith('.semantic-metric'))![1];
+      expect('entity' in (aspect.data ?? {})).toBe(false);
+      const [pulled] = modelsFromCatalogResources(entries).models;
+      expect([pulled.metrics[0].entity, pulled.metrics[0].authoredEntity]).toEqual([undefined, undefined]);
+      const outDoc = yaml.parse(serializeModel(pulled).yaml);
+      expect('entity' in outDoc.metrics[0]).toBe(false);
+      expect(outDoc.metrics[0].nonportable_extensions).toBeUndefined();
+      expect(loadModels(serializeModel(pulled).yaml).models[0].metrics[0].entity).toBeUndefined();
+      const fp = await importSemanticModelYaml(raw, {flavor, strict: true});
+      expect([flavor, fp.ok, fp.errors]).toEqual([flavor, true, []]);
+      if (flavor === 'ossie') {
+        const tp = await importSemanticModelYaml(raw, {flavor: 'ossie'});
+        expect([tp.ok, tp.errors, loadModels(tp.files[0].content).models[0].metrics.map(m => m.name)])
+            .toEqual([true, [], ['rev_per_cust']]);
+      }
+    }
+    const bqDep = googleModel({
+      deployments: [{name: 'bq', target: BQ_GRAPH}],
+      metrics: [{name: 'rev_per_cust', expression: dual(sql)}],
+    }).model;
+    expect(placementProblems(bqDep, 'retail.yaml', new Set()).map(p => p.problem).join('\n'))
+        .toContain('reads several entities (Orders, Customer)');
+    const zero = googleModel({metrics: [{name: 'cnt', expression: {sql: 'COUNT(*)'}}]}).model;
+    expect(expressionProblems(zero, 'retail.yaml')[0].problem).toContain('reaches no declared entity');
+  });
+
+  test('checks FILTER (WHERE ...) dataset scoping across load, push, profiles, and import', async () => {
+    const ents = [
+      {name: 'Orders', source: BQ_TABLE, primary_key: ['id'],
+       fields: [{name: 'id', expression: {sql: 'o_id'}}, {name: 'Amount', expression: {sql: 'o_amt'}}],
+       metrics: [{name: 'rev', expression: {sql: 'SUM(Amount)'}}]},
+      {name: 'Customer', source: BQ_CUST, primary_key: ['id'],
+       fields: [{name: 'id', expression: {sql: 'c_id'}}, {name: 'Rate', expression: {sql: 'c_rate'}}],
+       metrics: [{name: 'rev', expression: {sql: 'SUM(Rate)'}}]},
+    ];
+    const check = (metrics: object[], version: '0.3.0.dev0/google'|'0.3.0.dev0' = '0.3.0.dev0/google') => {
+      const raw = JSON.stringify({version, name: 'retail', [version.endsWith('/google') ? 'entities' : 'datasets']: ents, metrics});
+      const {models: [m]} = loadModels(raw);
+      return {m, probs: expressionProblems(m, 'retail.yaml').map(p => p.problem), raw};
+    };
+    const cross = 'SUM(Orders.Amount) FILTER (WHERE Customer.Rate > 0)';
+    for (const [sql, metric] of [
+      [cross, {name: 'm', expression: {sql: cross}}],
+      ['anchored', {name: 'm', entity: 'Orders', expression: {sql: cross}}],
+      ['with bq', {name: 'm', entity: 'Orders', expression: {sql: cross, ...bq('SUM(Orders.Amount)')}}],
+      ['mixed', {name: 'm', expression: {sql: 'SUM(Orders.Amount) FILTER (WHERE Orders.Amount > 0 AND Customer.Rate > 0)'}}],
+      ['windowed', {name: 'm', expression: {sql: `${cross} OVER ()`}}],
+      ['agg in filter', {name: 'm', expression: {sql: 'SUM(Orders.Amount) FILTER (WHERE SUM(Customer.Rate) > 0) OVER ()'}}],
+      ['AGG in filter', {name: 'm', expression: {sql: 'SUM(Orders.Amount) FILTER (WHERE AGG(Customer.rev) > 0) OVER ()'}}],
+      ['percentile', {name: 'm', expression: {sql: 'PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY Orders.Amount) FILTER (WHERE Customer.Rate > 0)'}}],
+      ['median', {name: 'm', expression: {sql: 'MEDIAN(Orders.Amount) FILTER (WHERE Customer.Rate > 0)'}}],
+      ['approx', {name: 'm', expression: {sql: 'APPROX_PERCENTILE(Orders.Amount, 0.5) FILTER (WHERE Customer.Rate > 0)'}}],
+    ] as Array<[string, object]>) {
+      expect(check([metric]).probs, sql).toEqual([
+        expect.stringContaining("reads entity 'Customer', whereas the aggregate reads 'Orders'"),
+      ]);
+    }
+    expect(check([{name: 'm', expression: {sql: `${cross} + ${cross}`}}]).probs).toHaveLength(1);
+    expect(check([{name: 'm', expression: {sql: cross}}], '0.3.0.dev0').probs[0])
+        .toContain("reads dataset 'Customer', whereas the aggregate reads 'Orders'; a FILTER predicate may read only fields of the same dataset");
+    for (const [label, metric] of [
+      ['same', {name: 'm', expression: {sql: 'SUM(Orders.Amount) FILTER (WHERE Orders.Amount > 0)'}}],
+      ['each own', {name: 'm', expression: {sql: 'SUM(Orders.Amount) FILTER (WHERE Orders.Amount > 0) / COUNT(DISTINCT Customer.id) FILTER (WHERE Customer.Rate > 0)'}}],
+      ['within group', {name: 'm', expression: {sql: 'PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY Orders.Amount) FILTER (WHERE Orders.Amount > 0)'}}],
+      ['date part', {name: 'm', expression: {sql: 'SUM(Orders.Amount) FILTER (WHERE DATEADD(day, 1, Orders.id) > 0)'}}],
+      ['AGG arg', {name: 'm', expression: {sql: 'SUM(AGG(Orders.rev)) FILTER (WHERE Orders.Amount > 0) OVER ()'}}],
+      ['count anchored', {name: 'm', entity: 'Orders', expression: {sql: 'COUNT(*) FILTER (WHERE Orders.Amount > 0)'}}],
+      ['sum1 anchored', {name: 'm', entity: 'Orders', expression: {sql: 'SUM(1) FILTER (WHERE Orders.Amount > 0)'}}],
+      ['mixed count anchored', {name: 'm', entity: 'Customer', expression: {sql: 'SUM(Orders.Amount) / COUNT(*) FILTER (WHERE Customer.Rate > 0)'}}],
+    ] as Array<[string, object]>) {
+      expect(check([metric]).probs, label).toEqual([]);
+    }
+    for (const sql of [
+      'SUM(Unknown.x) FILTER (WHERE Customer.Rate > 0)',
+      'SUM(Orders.addr.city) FILTER (WHERE Customer.Rate > 0)',
+      'SUM(Amount) FILTER (WHERE Customer.Rate > 0)',
+      'SUM(Orders.Amount) FILTER (WHERE Unknown.x > 0)',
+      'SUM(Orders.Amount) FILTER (WHERE "customer".Rate > 0)',
+    ]) {
+      expect(check([{name: 'm', expression: {sql}}]).probs.join('\n'), sql).not.toContain('FILTER on');
+    }
+    for (const [sql, call] of [
+      ['COUNT(*) FILTER (WHERE Orders.Amount > 0)', 'COUNT'],
+      ['SUM(1) FILTER (WHERE Orders.Amount > 0)', 'SUM'],
+      ['SUM(DATEADD(day, 1, 2)) FILTER (WHERE Orders.Amount > 0)', 'SUM'],
+    ] as const) {
+      const {m, probs, raw} = check([{name: 'm', expression: {sql}}]);
+      expect(m.metrics[0].entity, sql).toBeUndefined();
+      expect(applyProfile(m, {name: 'p', entities: [], relationships: []}).metrics[0].entity).toBeUndefined();
+      expect(probs, sql).toEqual([
+        `metric 'm' in model 'retail' (retail.yaml): ${call} with FILTER has no home entity because a FILTER ` +
+            `clause does not determine the home entity; define an entity-scoped metric on 'Orders'.`,
+      ]);
+      const fp = await importSemanticModelYaml(raw, {flavor: 'google', strict: true});
+      expect([fp.ok, fp.errors], sql).toEqual([false, [expect.stringContaining(`${call} with FILTER has no home entity`)]]);
+      const wrong = check([{name: 'm', entity: 'Customer', expression: {sql}}]);
+      expect(wrong.probs, `wrong ${sql}`).toEqual([
+        `metric 'm' in model 'retail' (retail.yaml): FILTER on ${call} reads entity 'Orders', whereas the ` +
+            `metric is anchored to 'Customer'; a FILTER predicate may read only fields of 'Customer'.`,
+      ]);
+      const wrongFp = await importSemanticModelYaml(wrong.raw, {flavor: 'google', strict: true});
+      expect([wrongFp.ok, wrongFp.errors.length], `wrong fp ${sql}`).toEqual([false, 1]);
+    }
+    expect(check([{name: 'm', expression: {sql: 'COUNT(*) FILTER (WHERE 1 = 1)'}}]).probs[0])
+        .toContain('reaches no declared entity');
+    expect(check([{name: 'm', expression: {sql: 'COUNT(*) FILTER (WHERE Orders.Amount > 0 AND Customer.Rate > 0)'}}]).probs[0])
+        .toBe("metric 'm' in model 'retail' (retail.yaml): COUNT with FILTER has no home entity because a FILTER " +
+            'clause does not determine the home entity, and a FILTER predicate may read only one entity; scope the ' +
+            'FILTER predicate to one concrete leaf entity and define an entity-scoped metric on it.');
+    expect(check([{name: 'm', expression: {sql: 'COUNT(*) FILTER (WHERE AGG(Orders.rev) > 0) OVER ()'}}]).probs[0])
+        .toBe("metric 'm' in model 'retail' (retail.yaml): COUNT with FILTER has no home entity because a FILTER " +
+            "clause does not determine the home entity; define an entity-scoped metric on 'Orders' with any " +
+            'AGG(...) call expanded.');
+    expect(check([{name: 'm', expression: {sql: 'COUNT(*) FILTER (WHERE AGG(Orders.rev) > 0 AND Customer.Rate > 0) OVER ()'}}]).probs[0])
+        .toBe("metric 'm' in model 'retail' (retail.yaml): COUNT with FILTER has no home entity because a FILTER " +
+            'clause does not determine the home entity, and a FILTER predicate may read only one entity; scope the ' +
+            'FILTER predicate to one concrete leaf entity with any AGG(...) call expanded and define an ' +
+            'entity-scoped metric on it.');
+    expect(check([{name: 'm', entity: 'Orders', expression: {sql: 'COUNT(*) FILTER (WHERE Orders.bogus > 0)'}}]).probs[0])
+        .toContain("has no field 'bogus'");
+    // Defensive in-memory expressionProblems contract (loadModels rejects undeclared anchors upstream).
+    const badAnchor = check([]).m;
+    badAnchor.metrics = [{name: 'm', entity: 'Ghost', authoredEntity: 'Ghost', sql: 'COUNT(*) FILTER (WHERE Orders.Amount > 0)'}];
+    expect(expressionProblems(badAnchor, 'retail.yaml').map(p => p.problem)).toEqual([
+      "metric 'm' in model 'retail' (retail.yaml): entity 'Ghost' is not declared in the model.",
+    ]);
+    // Nested aggregate FILTER clauses in windowed aggregate arguments do not determine the outer home entity.
+    const nestedSame = 'SUM(COUNT(*) FILTER (WHERE Orders.Amount > 0)) FILTER (WHERE Orders.Amount > 0) OVER ()';
+    const nestedCross = 'SUM(COUNT(*) FILTER (WHERE Orders.Amount > 0)) FILTER (WHERE Customer.Rate > 0) OVER ()';
+    for (const sql of [nestedSame, nestedCross, 'SUM(COUNT(*) FILTER (WHERE Orders.Amount > 0)) OVER ()']) {
+      expect(check([{name: 'm', expression: {sql}}]).m.metrics[0].entity, sql).toBeUndefined();
+    }
+    expect(check([{name: 'm', expression: {sql: 'SUM(COUNT(Orders.Amount) FILTER (WHERE Orders.id > 0)) FILTER (WHERE Orders.Amount > 0) OVER ()'}}]).m.metrics[0].entity).toBe('Orders');
+    expect(check([{name: 'm', entity: 'Customer', expression: {sql: nestedSame}}]).probs).toEqual([
+      "metric 'm' in model 'retail' (retail.yaml): FILTER on SUM reads entity 'Orders', whereas the metric is anchored to 'Customer'; a FILTER predicate may read only fields of 'Customer'.",
+      "metric 'm' in model 'retail' (retail.yaml): FILTER on COUNT reads entity 'Orders', whereas the metric is anchored to 'Customer'; a FILTER predicate may read only fields of 'Customer'.",
+    ]);
+    expect(check([{name: 'm', entity: 'Customer', expression: {sql: nestedCross}}]).probs).toEqual([
+      "metric 'm' in model 'retail' (retail.yaml): FILTER on COUNT reads entity 'Orders', whereas the metric is anchored to 'Customer'; a FILTER predicate may read only fields of 'Customer'.",
+    ]);
+    expect(check([{name: 'm', expression: {sql: 'SUM(COUNT(Orders.Amount) FILTER (WHERE Customer.Rate > 0)) FILTER (WHERE Orders.Amount > 0) OVER ()'}}]).probs).toEqual([
+      "metric 'm' in model 'retail' (retail.yaml): FILTER on COUNT reads entity 'Customer', whereas the aggregate reads 'Orders'; a FILTER predicate may read only fields of the same entity as the aggregate's arguments.",
+    ]);
+    expect(check([{name: 'm', entity: 'Customer', expression: {sql: 'SUM(Orders.Amount) FILTER (WHERE COUNT(*) FILTER (WHERE Customer.Rate > 0) > 0) OVER ()'}}]).probs).toEqual([
+      "metric 'm' in model 'retail' (retail.yaml): FILTER on SUM reads entity 'Customer', whereas the aggregate reads 'Orders'; a FILTER predicate may read only fields of the same entity as the aggregate's arguments.",
+    ]);
+    // Empty-argument FILTER advice never names an abstract entity or concrete supertype.
+    const hierEntities = [
+      {name: 'SoloAbstract', abstract: true, fields: [{name: 'id'}]},
+      {name: 'Party', abstract: true, fields: [{name: 'id'}]},
+      {name: 'Person', source: BQ_TABLE, primary_key: ['id'], extends: ['Party'], fields: [{name: 'id', expression: dual('p_id')}]},
+      {name: 'Employee', source: BQ_CUST, primary_key: ['id'], extends: ['Person'], fields: [{name: 'id', expression: dual('e_id')}]},
+    ];
+    for (const target of ['SoloAbstract', 'Party', 'Person']) {
+      const hRaw = JSON.stringify({
+        version: '0.3.0.dev0/google', name: 'org', entities: hierEntities,
+        metrics: [{name: 'm', expression: {sql: `COUNT(*) FILTER (WHERE ${target}.id > 0)`}}],
+      });
+      const hProbs = expressionProblems(loadModels(hRaw).models[0], 'org.yaml').map(p => p.problem);
+      expect(hProbs, target).toEqual([
+        "metric 'm' in model 'org' (org.yaml): COUNT with FILTER has no home entity because a FILTER clause does not determine the home entity; define an entity-scoped metric on a concrete leaf entity.",
+      ]);
+      const hFp = await importSemanticModelYaml(hRaw, {flavor: 'google', strict: true});
+      expect([hFp.ok, hFp.errors], target).toEqual([
+        false,
+        ["metric 'm': COUNT with FILTER has no home entity because a FILTER clause does not determine the home entity; define an entity-scoped metric on a concrete leaf entity."],
+      ]);
+    }
+    // Excluding concrete subtype Employee leaves Person only in nonLeafEntities; advice still avoids naming Person.
+    const hierModel = loadModels(JSON.stringify({
+      version: '0.3.0.dev0/google', name: 'org', entities: hierEntities,
+      metrics: [{name: 'm', expression: {sql: 'COUNT(*) FILTER (WHERE Person.id > 0)'}}],
+    })).models[0];
+    const excludeEmployee = loadProfileFile(JSON.stringify({name: 'p', entities_exclude: ['Employee']}), 'p');
+    const pruned = pruneUnavailable(applyProfile(hierModel, excludeEmployee), 'p', 'BIGQUERY').model;
+    expect(pruned.entities.map(e => e.name)).not.toContain('Employee');
+    expect(pruned.nonLeafEntities).toContain('Person');
+    expect(expressionProblems(pruned, 'org.yaml').map(p => p.problem)).toEqual([
+      "metric 'm' in model 'org' (org.yaml): COUNT with FILTER has no home entity because a FILTER clause does not determine the home entity; define an entity-scoped metric on a concrete leaf entity.",
+    ]);
+    for (const src of [BQ_TABLE, 'sales.public.orders']) {
+      const tpRaw = JSON.stringify({
+        version: '0.3.0.dev0', name: 'retail',
+        datasets: [{name: 'Orders', source: src, primary_key: ['id'], fields: [{name: 'id', expression: {sql: 'o_id'}}, {name: 'status', expression: {sql: 'o_st'}}]}],
+        metrics: [{name: 'm', expression: {sql: "COUNT(*) FILTER (WHERE Orders.status = 'completed')"}}],
+      });
+      const tp = await importSemanticModelYaml(tpRaw, {flavor: 'ossie'});
+      expect([src, tp.ok, yaml.parse(tp.files[0].content).metrics]).toEqual([src, true, undefined]);
+      expect(tp.warnings.some(w => w.includes('removed unanchored metric') && w.includes('home dataset')), src).toBe(true);
+    }
   });
 });

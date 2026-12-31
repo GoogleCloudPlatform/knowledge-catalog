@@ -14,9 +14,9 @@ import * as path from 'node:path';
 
 import {CatalogLayout} from '../layout';
 import * as md from '../metadata';
-import {isOssie03Version, ossie03Enabled} from '../semantic/ir';
+import {isOssie03Version} from '../semantic/ir';
 import {keepsBlockProfiles, listed, ModelDocument, modelDocumentVersion} from '../semantic/loader';
-import {nameProblem} from '../semantic/names';
+import {nameProblem, overlongFileNameError} from '../semantic/names';
 import {PROFILE_FILE_KEYS} from '../semantic/resolve_profiles';
 import {documentValue, yamlErrorMessage} from '../semantic/yaml_options';
 
@@ -292,11 +292,274 @@ export function legacyProfileFiles(
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-// Push's error for the older `<model>.profiles/` directory.
-export function legacyProfileDirError(model: string): string {
-  return `Legacy profile directory '${model}.profiles/' is no longer ` +
+// Maximum UTF-8 byte length of a single filename component on POSIX and APFS
+// filesystems (and a safe conservative bound for NTFS's 255 UTF-16 code units).
+const MAX_FILENAME_BYTES = 255;
+const MODEL_FILE_EXT = /\.(?:ya?ml|json)$/i;
+
+/**
+ * Returns true when `fileName` is a valid model document filename (not a
+ * dot-file or sidecar): `<stem>.yaml` normally, or `.yaml`/`.yml`/`.json`
+ * (case-insensitive) when `allowAltExt` is true.
+ */
+export function isModelInputFileName(
+    fileName: string, allowAltExt = false): boolean {
+  if (fileName.startsWith('.')) return false;
+  const validExt =
+      allowAltExt ? MODEL_FILE_EXT.test(fileName) : fileName.endsWith('.yaml');
+  return validExt &&
+      !isNonModelYamlFile(fileName, {ignoreCaseAndAltExt: allowAltExt});
+}
+
+// Reads the `version` and declared model `name` from a model document's text,
+// each undefined when absent or unreadable due to a YAML error.
+function parseModelHeader(text: string): {version?: string; name?: string} {
+  let doc: any;
+  try {
+    doc = documentValue(text);
+  } catch {
+    // A YAML error; the name stays undefined.
+  }
+  let version: string|undefined;
+  try {
+    version = modelDocumentVersion(text);
+  } catch {
+    // Treat an unreadable version as unknown flavor.
+  }
+  const name = version !== undefined && isOssie03Version(version) ?
+      doc?.name :
+      undefined;
+  return {
+    version,
+    name: typeof name === 'string' ? name : undefined,
+  };
+}
+
+/** Context used to tailor legacy `<model>.profiles/` advice to files on disk. */
+export interface LegacyProfileDirContext {
+  /** Directory holding `<model>.profiles/` and any sibling model or profile files. */
+  dir: string;
+  /** Filesystem adapter. Defaults to `diskFiles`. */
+  files?: LayoutFiles;
+  /** Model document text when already read in memory. */
+  modelText?: string;
+  /** Basename of the model document when already known (for example `retail.yml`). */
+  modelFile?: string;
+  /** Also read `<model>.yml` or `<model>.json` when `<model>.yaml` is absent. */
+  allowAltExt?: boolean;
+}
+
+// Looks up `<model>.yaml` in `dir` (or an alternate model input extension
+// when `allowAltExt` is true), ignoring sidecars, dot-files, and non-regular
+// entries. Returns whether a matching model file exists, its basename, and,
+// when readable, its text.
+function findModelInDir(
+    dir: string, model: string, files: LayoutFiles,
+    allowAltExt = false): {found: boolean; fileName?: string; text?: string} {
+  if (!files.exists(dir)) return {found: false};
+  const entries = files.list(dir);
+  const exact = `${model}.yaml`;
+  const candidates = [
+    ...(entries.includes(exact) && isModelInputFileName(exact, allowAltExt) ?
+            [exact] :
+            []),
+    ...(allowAltExt ?
+            entries
+                .filter(
+                    f => f !== exact && isModelInputFileName(f, true) &&
+                        f.replace(MODEL_FILE_EXT, '') === model)
+                .sort() :
+            []),
+  ];
+  let foundFile: string|undefined;
+  for (const file of candidates) {
+    const full = path.join(dir, file);
+    if (!files.stat(full, false)?.isFile()) continue;
+    foundFile ??= file;
+    try {
+      return {
+        found: true,
+        fileName: file,
+        text: files.read(full).toString('utf8'),
+      };
+    } catch {
+      // Unreadable model file: record its presence, treat flavor as unknown.
+    }
+  }
+  return foundFile ? {found: true, fileName: foundFile} : {found: false};
+}
+
+// Push's error for the older `<model>.profiles/` directory. When `ctx` is
+// provided, checks whether a matching model file exists, whether its flavor,
+// invalid model name, or declared-name mismatch forbids
+// `<model>.profile.<name>.yaml` siblings, and whether renaming files would
+// overwrite or collide (including by case) with existing files or sibling
+// legacy files, hit a non-regular entry, exceed 255 UTF-8 bytes, or use an
+// invalid or reserved profile name.
+export function legacyProfileDirError(
+    model: string, ctx?: LegacyProfileDirContext): string {
+  const defaultMessage =
+      `Legacy profile directory '${model}.profiles/' is no longer ` +
       `supported; rename profile files to '${model}.profile.<name>.yaml' ` +
       `beside '${model}.yaml'.`;
+  if (!ctx) return defaultMessage;
+  const files = ctx.files ?? diskFiles;
+  const allowAltExt = !!ctx.allowAltExt;
+  const modelIsValidName = isModelInputFileName(`${model}.yaml`, allowAltExt);
+  const modelInfo = !modelIsValidName ?
+      {found: false} :
+      ctx.modelText !== undefined ?
+      {
+        found: true,
+        fileName: ctx.modelFile ?? `${model}.yaml`,
+        text: ctx.modelText,
+      } :
+      findModelInDir(ctx.dir, model, files, allowAltExt);
+  if (!modelInfo.found) {
+    return `Legacy profile directory '${model}.profiles/' is no longer ` +
+        `supported; there is no model file '${model}.yaml' beside it. ` +
+        `Remove '${model}.profiles/'.`;
+  }
+  const modelFile = modelInfo.fileName ?? `${model}.yaml`;
+  const header =
+      modelInfo.text !== undefined ? parseModelHeader(modelInfo.text) : {};
+  if (keepsBlockProfiles(header.version)) {
+    return `Legacy profile directory '${model}.profiles/' is no longer ` +
+        `supported; move its profiles into the model's GOOGLE block and ` +
+        `remove '${model}.profiles/'.`;
+  }
+  const legacy = legacyProfileFiles(ctx.dir, model, files);
+  const existingByLower = new Map<string, string[]>();
+  if (files.exists(ctx.dir)) {
+    for (const entry of files.list(ctx.dir).sort()) {
+      const key = entry.toLowerCase();
+      const bucket = existingByLower.get(key) ?? [];
+      bucket.push(entry);
+      existingByLower.set(key, bucket);
+    }
+  }
+  const existingCollisionSet = new Set<string>();
+  const legacyByLower = new Map<string, string[]>();
+  const nonFiles: string[] = [];
+  const overlong: string[] = [];
+  const reserved: string[] = [];
+  const invalidNames: string[] = [];
+  const unsafe = new Set<string>();
+  for (const item of legacy) {
+    const base = path.basename(item.path);
+    const target = `${model}.profile.${item.name}.yaml`;
+    let ok = true;
+    if (!files.stat(item.path, false)?.isFile()) {
+      nonFiles.push(base);
+      ok = false;
+    }
+    for (const hit of existingByLower.get(target.toLowerCase()) ?? []) {
+      existingCollisionSet.add(hit);
+      ok = false;
+    }
+    const lowerName = item.name.toLowerCase();
+    const group = legacyByLower.get(lowerName) ?? [];
+    group.push(base);
+    legacyByLower.set(lowerName, group);
+    if (Buffer.byteLength(target, 'utf8') > MAX_FILENAME_BYTES) {
+      overlong.push(base);
+      ok = false;
+    }
+    if (lowerName === DEFAULT_PROFILE_NAME) {
+      reserved.push(base);
+      ok = false;
+    } else if (nameProblem('profile', item.name) !== undefined) {
+      invalidNames.push(base);
+      ok = false;
+    }
+    if (!ok) unsafe.add(base);
+  }
+  for (const group of legacyByLower.values()) {
+    if (group.length > 1) {
+      for (const base of group) unsafe.add(base);
+    }
+  }
+  const declared = header.name;
+  const nameMismatch = declared !== undefined && declared !== model;
+  const invalidDeclared =
+      declared !== undefined && nameProblem('model', declared) !== undefined;
+  const invalidStem =
+      declared === undefined && nameProblem('model', model) !== undefined;
+  const hasSafe = !nameMismatch && !invalidDeclared && !invalidStem &&
+      legacy.some(item => !unsafe.has(path.basename(item.path)));
+  const existingCollisions = [...existingCollisionSet].sort();
+  const legacyDuplicateGroups = [...legacyByLower.values()]
+      .filter(g => g.length > 1)
+      .map(g => g.sort());
+  const reasons: string[] = [];
+  if (invalidDeclared) {
+    reasons.push(
+        `'${modelFile}' declares invalid model name '${declared}', ` +
+        `so sibling profile files cannot be named after it.`);
+  } else if (invalidStem) {
+    reasons.push(
+        `'${modelFile}' does not have a valid model name '${model}', ` +
+        `so sibling profile files cannot be named after it.`);
+  } else if (nameMismatch) {
+    reasons.push(
+        `'${modelFile}' declares model '${declared}'; sibling profile ` +
+        `files must share the model file's stem and declared name, so ` +
+        `align '${modelFile}' and its 'name:' before creating sibling ` +
+        `profile files.`);
+  }
+  if (nonFiles.length) {
+    reasons.push(
+        `${listed(nonFiles.map(f => `'${f}'`))} in '${model}.profiles/' ${
+            nonFiles.length === 1 ? 'is not a regular file' :
+                                    'are not regular files'}.`);
+  }
+  if (existingCollisions.length) {
+    reasons.push(
+        `Renaming to '${model}.profile.<name>.yaml' would collide with ` +
+        `existing ${listed(existingCollisions.map(f => `'${f}'`))}; ` +
+        `resolve the conflict rather than overwriting.`);
+  }
+  if (legacyDuplicateGroups.length) {
+    const groups = legacyDuplicateGroups
+                       .map(g => listed(g.map(f => `'${f}'`)))
+                       .join('; ');
+    reasons.push(
+        `${groups} in '${model}.profiles/' differ only in case; ` +
+        `profile names are unique ignoring case.`);
+  }
+  if (overlong.length) {
+    reasons.push(
+        `Renaming ${listed(overlong.map(f => `'${f}'`))} to a sibling ` +
+        `profile file exceeds the ${MAX_FILENAME_BYTES}-byte filename limit; ` +
+        `shorten the model or profile name to stay within ` +
+        `${MAX_FILENAME_BYTES} bytes.`);
+  }
+  if (reserved.length) {
+    reasons.push(
+        `${listed(reserved.map(f => `'${f}'`))} ${
+            reserved.length === 1 ? 'uses' : 'use'} the reserved profile ` +
+        `name '${DEFAULT_PROFILE_NAME}' for inline bindings in ` +
+        `'${modelFile}'.`);
+  }
+  if (invalidNames.length) {
+    reasons.push(
+        `${listed(invalidNames.map(f => `'${f}'`))} ${
+            invalidNames.length === 1 ?
+                'does not have a valid profile name' :
+                'do not have valid profile names'}; a profile name is a ` +
+        `letter followed by letters, digits, underscores, or hyphens.`);
+  }
+  if (reasons.length) {
+    const tail = hasSafe ?
+        `Rename any other profile files to '${model}.profile.<name>.yaml' ` +
+            `beside '${modelFile}' and remove '${model}.profiles/'.` :
+        `Remove '${model}.profiles/'.`;
+    return `Legacy profile directory '${model}.profiles/' is no longer ` +
+        `supported. ${reasons.join(' ')} ${tail}`;
+  }
+  return `Legacy profile directory '${model}.profiles/' is no longer ` +
+      `supported; rename profile files to '${model}.profile.<name>.yaml' ` +
+      `beside '${modelFile}'.`;
 }
 
 /** Returns push's error for a profile file with no `<model>.yaml` beside it. */
@@ -507,7 +770,7 @@ export class SemanticModelLayout implements CatalogLayout {
     const files = this.files.glob(dir, [
       `*${OVERVIEW_SIDECAR}`,
       `*/{entities,metrics,relationships}/*${OVERVIEW_SIDECAR}`,
-      ...(ossie03Enabled() ? [`*/entities/*/metrics/*${OVERVIEW_SIDECAR}`] : []),
+      `*/entities/*/metrics/*${OVERVIEW_SIDECAR}`,
     ]);
     return files.sort().map(f => ({
                              entryId: f.slice(0, -OVERVIEW_SIDECAR.length),
@@ -551,20 +814,28 @@ export class SemanticModelLayout implements CatalogLayout {
     if (!siblings.length) return [];
     const modelFile = `${model}.yaml`;
     const header = this._modelHeader(model);
-    if (header.name !== undefined && header.name !== model) {
-      // A name the loader rejects cannot name the files either.
+    // The model file's version when its model keeps its profiles in its
+    // GOOGLE blocks.
+    const vanilla =
+        keepsBlockProfiles(header.version) ? header.version : undefined;
+    if (vanilla === undefined && header.name !== undefined &&
+        header.name !== model) {
+      // A name the loader rejects or whose reconstructed filename exceeds
+      // 255 bytes cannot name the files either.
       const problem = nameProblem('model', header.name);
       if (problem) throw new Error(`Model file '${modelFile}': ${problem}`);
+      const overlong =
+          overlongFileNameError(header.name, `${header.name}.yaml`, model) ??
+          siblings.map(s => overlongFileNameError(
+                           header.name!, `${header.name}.profile.${s.name}.yaml`, model))
+              .find(Boolean);
+      if (overlong) throw new Error(overlong);
       throw new Error(profileModelMismatchError({
         profileFile: path.basename(siblings[0].path),
         modelFile,
         declaredName: header.name,
       }));
     }
-    // The model file's version when its model keeps its profiles in its
-    // GOOGLE blocks.
-    const vanilla =
-        keepsBlockProfiles(header.version) ? header.version : undefined;
     const docs: {name: string; text: string; path: string}[] = [];
     const seen = new Map<string, string>();
     for (const {name, path: p} of siblings) {
@@ -730,23 +1001,7 @@ export class SemanticModelLayout implements CatalogLayout {
     const localPath = this._index.get(model);
     if (!localPath) return {};
     try {
-      const text = this.files.read(localPath).toString('utf8');
-      let doc: any;
-      try {
-        doc = documentValue(text);
-      } catch {
-        // A YAML error; the name stays undefined.
-      }
-      const version = modelDocumentVersion(text);
-      const name =
-          version !== undefined && isOssie03Version(version) && ossie03Enabled() ?
-          doc?.name :
-          Array.isArray(doc?.semantic_model) ? doc.semantic_model[0]?.name :
-                                               undefined;
-      return {
-        version,
-        name: typeof name === 'string' ? name : undefined,
-      };
+      return parseModelHeader(this.files.read(localPath).toString('utf8'));
     } catch {
       return {};
     }

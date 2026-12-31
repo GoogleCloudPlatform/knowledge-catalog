@@ -1,6 +1,5 @@
 // Tests for the Apache Ossie 0.3.0.dev0 document shape, expressions,
-// writer round-trips, layout header, and first-party import under
-// KCMD_OSSIE_0_3=1.
+// writer round-trips, layout header, and first-party import.
 
 import {beforeAll, describe, expect, test} from 'bun:test';
 import * as fs from 'node:fs';
@@ -10,17 +9,15 @@ import * as path from 'node:path';
 import {SemanticModelLayout} from '../../../src/libts/layouts/semantic-model';
 import {generatePropertyGraph} from '../../../src/libts/semantic/bigquery';
 import {convertOwlToOsi} from '../../../src/libts/semantic/converters/owl/convert';
-import {expressionProblems, placementProblems, selfReferences} from '../../../src/libts/semantic/expression_checks';
+import {expressionProblems, placementProblems} from '../../../src/libts/semantic/expression_checks';
 import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model';
-import {ALLOWED_DIALECTS_0_3, sameBinding} from '../../../src/libts/semantic/ir';
+import {ALLOWED_DIALECTS, sameBinding} from '../../../src/libts/semantic/ir';
 import {fromDocument, inferMetricEntities, loadModels, loadSemanticModels, metricTableEntities} from '../../../src/libts/semantic/loader';
 import {serializeModelFiles} from '../../../src/libts/semantic/osi_converter';
 import {applyProfile, loadProfileFile, pruneUnavailable, validateProfileCompleteness} from '../../../src/libts/semantic/resolve_profiles';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
-import {pinOssie03, withOssie03} from '../ossie03';
 
-pinOssie03('1');
 beforeAll(loadSqlEngine);
 
 const BQ_TABLE = 'bigquery.googleapis.com/projects/p/datasets/d/tables/orders';
@@ -44,7 +41,7 @@ const vanillaDoc = (o: Record<string, unknown> = {}) => doc('ossie', o);
 const googleDoc = (o: Record<string, unknown> = {}) => doc('google', o);
 
 describe('0.3.0 document shape', () => {
-  test('0.3.0 names that sql can name take at most 128 characters; 0.2.0 keeps 300 and 500', async () => {
+  test('0.3.0 names that sql can name take at most 128 characters', async () => {
     const n = (c: string, length: number) => c.repeat(length);
     const longField = (...names: string[]) => {
       const d = JSON.parse(googleDoc());
@@ -87,19 +84,6 @@ describe('0.3.0 document shape', () => {
     expect([n('f', 40), n('g', 40)].map(p => imp.errors.some(e =>
       e.includes(`'${p}...' is 129 characters long; names may be at most 128 characters.`))))
         .toEqual([true, true]);
-    // 0.2.0 is unchanged: 300 for a field, 500 for an entity.
-    withOssie03('0', () => {
-      const v02 = (fieldName: string, entityName = 'orders') => JSON.stringify({
-        version: '0.2.0.dev0/google',
-        semantic_model: [{name: 'retail', entities: [{
-          name: entityName, source: BQ_TABLE, primary_key: ['order_id'],
-          fields: [{name: 'order_id', expression: 'o_id'}, {name: fieldName, expression: 'c'}],
-        }]}],
-      });
-      expect(loadModels(v02(n('f', 300))).models[0].entities[0].fields[1].name).toBe(n('f', 300));
-      expect(() => loadModels(v02(n('f', 301)))).toThrow('names may be at most 300 characters.');
-      expect(loadModels(v02('c', n('e', 500))).models[0].entities[0].name).toBe(n('e', 500));
-    });
   });
   test('loads and round-trips root documents in both flavors', () => {
     for (const [text, version, listKey] of [[vanillaDoc(), '0.3.0.dev0', 'datasets:'], [googleDoc(), '0.3.0.dev0/google', 'entities:']] as const) {
@@ -134,80 +118,7 @@ describe('0.3.0 document shape', () => {
       const layout = new SemanticModelLayout(dir, 'eg');
       await layout.init();
       expect(layout.declaredModelName('retail')).toBe('retail_root');
-      // With the flag off, a 0.3.0 file's root name is not read, as on main.
-      await withOssie03('0', async () => {
-        const off = new SemanticModelLayout(dir, 'eg');
-        await off.init();
-        expect(off.declaredModelName('retail')).toBeUndefined();
-      });
     } finally { fs.rmSync(dir, {recursive: true, force: true}); }
-  });
-});
-
-describe('flag-off output matches main where 0.3.0 support split the checks per entry', () => {
-  test('two dialect entries that miscase one field each get their own line', () => {
-    withOssie03('0', () => {
-      const model = loadModels([
-        'version: "0.2.0.dev0/google"',
-        'semantic_model:',
-        '  - name: commerce',
-        '    entities:',
-        '      - name: Customer',
-        '        source: bigquery.googleapis.com/projects/p/datasets/d/tables/customer',
-        '        primary_key: [c_key]',
-        '        fields:',
-        '          - {name: key, expression: c_key}',
-        '          - name: x',
-        '            expression:',
-        '              dialects:',
-        "                - {dialect: BIGQUERY, expression: 'Customer.`KEY` + 1'}",
-        "                - {dialect: SNOWFLAKE, expression: 'Customer.\"KEY\" + 1'}",
-        '    metrics:',
-        '      - name: m',
-        '        entity: Customer',
-        '        expression:',
-        '          dialects:',
-        "            - {dialect: BIGQUERY, expression: 'SUM(Customer.`KEY`)'}",
-        "            - {dialect: SNOWFLAKE, expression: 'SUM(Customer.\"KEY\")'}",
-      ].join('\n')).models[0];
-      const probs = expressionProblems(model, 'commerce.yaml').map(p => p.problem);
-      for (const owner of ["field 'Customer.x'", "metric 'm'"]) {
-        expect(probs.filter(p => p.startsWith(owner) && p.includes('differs in case')).length)
-            .toBe(2);
-      }
-    });
-  });
-
-  test('an unavailable metric names the first unbound field in declaration order', () => {
-    withOssie03('0', () => {
-      const model = loadModels([
-        'version: "0.2.0.dev0/google"',
-        'semantic_model:',
-        '  - name: commerce',
-        '    entities:',
-        '      - name: Customer',
-        '        source: bigquery.googleapis.com/projects/p/datasets/d/tables/customer',
-        '        primary_key: [c_key]',
-        '        fields:',
-        '          - {name: key, expression: c_key}',
-        '          - {name: a}',
-        '          - {name: b}',
-        '      - name: Orders',
-        '        source: spanner.googleapis.com/projects/p/instances/i/databases/db/tables/Orders',
-        '        primary_key: [o_key]',
-        '        fields:',
-        '          - {name: key, expression: o_key}',
-        '    metrics:',
-        '      - name: m',
-        '        entity: Customer',
-        '        expression:',
-        '          dialects:',
-        '            - {dialect: BIGQUERY, expression: SUM(Customer.b)}',
-        '            - {dialect: SPANNER, expression: SUM(Customer.a)}',
-      ].join('\n'), {bindingOptional: true}).models[0];
-      expect(pruneUnavailable(model, 'default').report.droppedMetrics)
-          .toEqual([{name: 'm', reason: 'field Customer.a is unbound', field: 'Customer.a'}]);
-    });
   });
 });
 
@@ -233,10 +144,10 @@ describe('0.3.0 expressions (sql and nonportable_dialects)', () => {
       [{sql: 'orders.'}, "'sql' is not OSSIE_SQL_2026"],
       [{sql: '"ORDERS".'}, "'sql' is not OSSIE_SQL_2026"],
     ] as Array<[unknown, string]>) expect(() => loadModels(fieldWith(expr))).toThrow(expected);
-    // Opaque nonportable_dialects entries are not rejected by the 0.2.0dev qualifier-only check.
+    // Opaque nonportable_dialects entries accept a trailing-dot expression.
     expect(loadModels(fieldWith(bq('`ORDERS`.'))).models).toHaveLength(1);
     const oracle = () => loadModels(fieldWith({nonportable_dialects: [{dialect: 'ORACLE', expression: 'o_id'}]}));
-    expect(oracle).toThrow(new RegExp(ALLOWED_DIALECTS_0_3.join('.*')));
+    expect(oracle).toThrow(new RegExp(ALLOWED_DIALECTS.join('.*')));
     expect(oracle).not.toThrow(/OSSIE_SQL_2026/);
     expect(() => fromDocument({
       version: '0.3.0.dev0', name: 'retail',
@@ -318,7 +229,6 @@ describe('0.3.0 expressions (sql and nonportable_dialects)', () => {
     expect([probs.some(p => p.includes('m_ok')), probs.some(p => p.includes('m_bq_any'))]).toEqual([false, false]);
     expect(probs.some(p => p.includes('m_bad_anchor') && p.includes('"ORDER"'))).toBe(true);
     expect(probs.some(p => p.includes('m_bad_field') && p.includes('"AMOUNT"'))).toBe(true);
-    expect([selfReferences(model, undefined), selfReferences(model, 'BIGQUERY')]).toEqual([[], []]);
     expect(pruneUnavailable(model, 'default').report.droppedMetrics.map(d => d.name)).toContain('m_unbound');
 
     // In 0.3.0, inherited qualified field `sql` is refused and self-references do not apply.
@@ -332,9 +242,8 @@ describe('0.3.0 expressions (sql and nonportable_dialects)', () => {
     expect(inhProbs.some(p => p.includes('Base.a') && p.includes('unqualified column names'))).toBe(true);
     expect(inhProbs.some(p => p.includes('Child.b') && p.includes('unqualified column names'))).toBe(true);
     expect(inhProbs.some(p => p.includes('names itself'))).toBe(false);
-    expect(selfReferences(inh, undefined)).toEqual([]);
-    // In 0.3.0, inheritance keeps field expressions verbatim and nonportable_dialects is opaque, so Base's
-    // dialect entry is not rejected on Child by the 0.2.0dev inherited qualifier-only check.
+    // Inheritance keeps field expressions verbatim and nonportable_dialects is opaque, so Base's
+    // dialect entry stays accepted on Child.
     expect(loadModels(googleDoc({
       entities: [
         {name: 'Base', fields: [{name: 'bad', expression: bq('`CHILD`.')}]},
@@ -391,11 +300,11 @@ describe('0.3.0 expressions (sql and nonportable_dialects)', () => {
     mem.entities[0].fields = [
       {name: 'a', expression: 'col_a', importedExpression: 'col_sf', importedDialect: 'SNOWFLAKE'},
       {name: 'b', expression: 'col_b', importedExpression: 'col_dup', importedDialect: 'BIGQUERY'},
-      {name: 'c', importedExpression: 'col_no_d'}, {name: 'd', dialects: [{dialect: 'OSSIE_SQL_2026', expression: 'x'}], sql: 'col_d'},
+      {name: 'c', importedExpression: 'col_no_d'}, {name: 'd', dialects: [{dialect: 'OSSIE_SQL_2026' as any, expression: 'x'}], sql: 'col_d'},
     ];
     const ser = serializeModelFiles(mem);
     expect([ser.files[0].content.includes('dialect: SNOWFLAKE'), ...['OSSIE_SQL_2026', 'same dialect', 'has no dialect'].map(w => ser.warnings.some(x => x.includes(w)))]).toEqual([true, true, true, true]);
-    expect(expressionProblems({...mem, entities: [{...mem.entities[0], fields: [mem.entities[0].fields[0], {name: 'e', expression: 'col_e', stringForm: true}]}]}, 'retail.yaml')).toEqual([]);
+    expect(expressionProblems({...mem, entities: [{...mem.entities[0], fields: [mem.entities[0].fields[0], {name: 'e', expression: 'col_e'}]}]}, 'retail.yaml')).toEqual([]);
   });
 });
 

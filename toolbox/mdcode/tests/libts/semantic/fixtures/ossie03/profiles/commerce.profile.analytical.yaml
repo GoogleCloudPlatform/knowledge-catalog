@@ -1,0 +1,22 @@
+# The analytical binding profile (0.3.0.dev0/google): every logical field maps
+# to a differently named physical column. In 0.3.0, primary_key and join lists
+# name declared fields (inherited from commerce.yaml), and DDL generation
+# resolves each field's bound physical column at every structural site (node
+# KEY, edge SOURCE KEY / DESTINATION KEY / REFERENCES). Each MEASURE operand
+# reads the field's column. `segment` is explicitly unbound, which prunes it
+# and the segment_count metric.
+name: analytical
+entities:
+  - name: Customer
+    source: bigquery.googleapis.com/projects/acme/datasets/sales/tables/customers
+    fields:
+      - { name: id, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: cust_id }] } }
+      - { name: name, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: full_name }] } }
+    fields_exclude: [segment]
+  - name: Order
+    source: bigquery.googleapis.com/projects/acme/datasets/sales/tables/orders
+    fields:
+      - { name: id, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: order_id }] } }
+      - { name: customerId, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: fk_customer }] } }
+      - { name: amount, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: gross_amount }] } }
+metrics_exclude: [segment_count]

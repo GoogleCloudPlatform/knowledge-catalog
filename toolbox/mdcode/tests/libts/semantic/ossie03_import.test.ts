@@ -1,5 +1,5 @@
 // Tests for 0.3.0 third-party import, repairs, flavor conversion, unanchored
-// metric sql precedence, CLI wiring, and KCMD_OSSIE_0_3=0 parity.
+// metric sql precedence, and CLI wiring.
 
 import {afterEach, beforeAll, beforeEach, describe, expect, mock, spyOn, test} from 'bun:test';
 import * as fs from 'node:fs';
@@ -14,9 +14,8 @@ import {loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
 import {importModel} from '../../../src/tool/commands';
-import {pinOssie03, withOssie03} from '../ossie03';
+import {withOssie03KcMetadata} from '../ossie03';
 
-pinOssie03('1');
 beforeAll(loadSqlEngine);
 
 const BQ = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
@@ -521,9 +520,11 @@ describe('0.3.0 first-party flavor conversion (0.3.0.dev0 <-> 0.3.0.dev0/google)
     expect(loadProfileFile(backGoogle.files[1].content, 'prod'))
         .toEqual(loadProfileFile(prodProfile.content, 'prod'));
 
-    // Until b/595792432 adds KC storage, cardinality, display_name, and extended_metadata
-    // stop strict first-party conversion and warn on third-party conversion while preserving fields.
-    const withUnstorable = toYaml({
+    // While KCMD_OSSIE_0_3_KC_METADATA is off, cardinality, display_name, and
+    // extended_metadata stop strict first-party conversion and warn on
+    // third-party conversion while preserving fields. With the flag on, both
+    // succeed cleanly.
+    const withMetadata = toYaml({
       version: '0.3.0.dev0/google', name: 'retail',
       entities: [
         ent('customers', {primary_key: ['id'], fields: [fld('id', both('c_id'), {display_name: 'Customer ID', extended_metadata: {hidden: true}})]}),
@@ -535,11 +536,7 @@ describe('0.3.0 first-party flavor conversion (0.3.0.dev0 <-> 0.3.0.dev0/google)
       ],
       relationships: [{name: 'customers_to_orders', from: 'customers', to: 'orders', from_columns: ['id'], to_columns: ['cust_id'], cardinality: 'OneToMany'}],
     });
-    const blocked = await importSemanticModelYaml(withUnstorable, {flavor: 'ossie', strict: true});
-    expect(blocked.ok).toBe(false);
-    expect(blocked.errors.join('\n')).toContain('Knowledge Catalog cannot store');
-
-    const tpUnstorable = toYaml({
+    const tpWithMetadata = toYaml({
       version: '0.3.0.dev0', name: 'retail',
       datasets: [
         ent('customers', {primary_key: ['id'], fields: [fld('id', both('c_id'), {display_name: 'Customer ID', extended_metadata: {hidden: true}})]}),
@@ -551,15 +548,36 @@ describe('0.3.0 first-party flavor conversion (0.3.0.dev0 <-> 0.3.0.dev0/google)
       ],
       relationships: [{name: 'customers_to_orders', from: 'customers', to: 'orders', from_columns: ['id'], to_columns: ['cust_id'], cardinality: 'OneToMany'}],
     });
-    const tpConv = await importSemanticModelYaml(tpUnstorable, {flavor: 'google', strict: false});
-    expect(tpConv.errors).toEqual([]);
-    expect(tpConv.warnings.join('\n')).toContain('Knowledge Catalog cannot store');
-    const tpOut = yaml.parse(tpConv.files[0].content);
-    expect(tpOut.relationships[0].cardinality).toBe('OneToMany');
-    expect(tpOut.entities[0].fields[0].display_name).toBe('Customer ID');
-    expect(tpOut.entities[0].fields[0].extended_metadata).toEqual({hidden: true});
-    expect(tpOut.entities[1].metrics[0].display_name).toBe('Order Total');
-    expect(tpOut.entities[1].metrics[0].extended_metadata).toEqual({desired_direction: 'higher_is_better'});
+
+    await withOssie03KcMetadata(undefined, async () => {
+      const blocked = await importSemanticModelYaml(withMetadata, {flavor: 'ossie', strict: true});
+      expect(blocked.ok).toBe(false);
+      expect(blocked.errors.join('\n')).toContain('Knowledge Catalog cannot store');
+      const tpBlocked = await importSemanticModelYaml(tpWithMetadata, {flavor: 'google', strict: false});
+      expect(tpBlocked.errors).toEqual([]);
+      expect(tpBlocked.warnings.join('\n')).toContain('Knowledge Catalog cannot store');
+      const tpBlockedOut = yaml.parse(tpBlocked.files[0].content);
+      expect(tpBlockedOut.relationships[0].cardinality).toBe('OneToMany');
+      expect(tpBlockedOut.entities[0].fields[0].display_name).toBe('Customer ID');
+    });
+
+    await withOssie03KcMetadata('1', async () => {
+      const okStrict = await importSemanticModelYaml(withMetadata, {flavor: 'ossie', strict: true});
+      expect([okStrict.ok, okStrict.errors]).toEqual([true, []]);
+      const strictOut = yaml.parse(okStrict.files[0].content);
+      expect(strictOut.relationships[0].cardinality).toBe('OneToMany');
+      expect(strictOut.datasets[0].fields[0].display_name).toBe('Customer ID');
+      expect(strictOut.datasets[0].fields[0].extended_metadata).toEqual({hidden: true});
+
+      const tpConv = await importSemanticModelYaml(tpWithMetadata, {flavor: 'google', strict: false});
+      expect([tpConv.errors, tpConv.warnings]).toEqual([[], []]);
+      const tpOut = yaml.parse(tpConv.files[0].content);
+      expect(tpOut.relationships[0].cardinality).toBe('OneToMany');
+      expect(tpOut.entities[0].fields[0].display_name).toBe('Customer ID');
+      expect(tpOut.entities[0].fields[0].extended_metadata).toEqual({hidden: true});
+      expect(tpOut.entities[1].metrics[0].display_name).toBe('Order Total');
+      expect(tpOut.entities[1].metrics[0].extended_metadata).toEqual({desired_direction: 'higher_is_better'});
+    });
   });
 
   test('refuses Google-only 0.3.0 constructs when converting to vanilla 0.3.0.dev0', async () => {
@@ -758,9 +776,317 @@ describe('0.3.0 join-key coverage warnings on early-returning third-party import
     expect(prefixed.warnings.some(w => w.includes('not a valid GCP resource name'))).toBe(false);
     expect(prefixed.warnings.filter(w => w.includes('cover no primary or unique key'))).toEqual(expected);
   });
+
+  test('emits Knowledge Catalog metadata warnings on default third-party import with bare or mixed sources and respects KCMD_OSSIE_0_3_KC_METADATA', async () => {
+    const singleBare = toYaml(doc('ossie', {
+      datasets: [ent('orders', {
+        source: 'orders', primary_key: ['id'],
+        fields: [
+          fld('id', {sql: 'o_id'}, {display_name: 'Order ID', extended_metadata: {hidden: true}}),
+          fld('amount', {sql: 'o_amt'}),
+        ],
+        metrics: [{name: 'gross', display_name: 'Gross', extended_metadata: {desired_direction: 'higher_is_better'}, expression: {sql: 'SUM(amount)'}}],
+      })],
+      metrics: [{name: 'model_gross', display_name: 'Model Gross', extended_metadata: {hidden: false}, expression: {sql: 'SUM(orders.amount)'}}],
+    }));
+    const mixed = toYaml(doc('ossie', {
+      datasets: [
+        ent('customers', {
+          source: BQ('customers'), primary_key: ['id'],
+          fields: [fld('id', both('c_id'), {display_name: 'Customer ID'})],
+        }),
+        ent('orders', {
+          source: 'orders', primary_key: ['id'],
+          fields: [fld('id', {sql: 'o_id'}), fld('cust_id', {sql: 'c_id'}), fld('amount', {sql: 'o_amt'})],
+          metrics: [{name: 'gross', display_name: 'Gross', expression: {sql: 'SUM(amount)'}}],
+        }),
+      ],
+      relationships: [{name: 'cust_orders', from: 'customers', to: 'orders', from_columns: ['id'], to_columns: ['cust_id'], cardinality: 'OneToMany'}],
+      metrics: [{name: 'total_gross', extended_metadata: {desired_direction: 'higher_is_better'}, expression: {sql: 'SUM(orders.amount)'}}],
+    }));
+
+    const cases: Array<[string, string, Parameters<typeof importSemanticModelYaml>[1], string[]]> = [
+      ['single bare dataset', singleBare, {flavor: 'ossie', strict: false}, [
+        "field 'orders.id' sets 'display_name' and 'extended_metadata'",
+        "metric 'orders.gross' sets 'display_name' and 'extended_metadata'",
+        "metric 'model_gross' sets 'display_name' and 'extended_metadata'",
+      ]],
+      ['mixed resolved and bare datasets', mixed, {flavor: 'ossie', strict: false}, [
+        "relationship 'cust_orders' declares 'cardinality: OneToMany'",
+        "field 'customers.id' sets 'display_name'",
+        "metric 'orders.gross' sets 'display_name'",
+        "metric 'total_gross' sets 'extended_metadata'",
+      ]],
+      ['bare source completed via --source-prefix', singleBare, {
+        flavor: 'ossie', strict: false, sourcePrefix: 'bigquery.googleapis.com/projects/p/datasets/d',
+      }, [
+        "field 'orders.id' sets 'display_name' and 'extended_metadata'",
+        "metric 'orders.gross' sets 'display_name' and 'extended_metadata'",
+        "metric 'model_gross' sets 'display_name' and 'extended_metadata'",
+      ]],
+    ];
+
+    await withOssie03KcMetadata(undefined, async () => {
+      for (const [, input, opts, needles] of cases) {
+        const res = await importSemanticModelYaml(input, opts);
+        expect([res.ok, res.errors, res.files.length]).toEqual([true, [], 1]);
+        const kc = res.warnings.filter(w => w.includes('Knowledge Catalog cannot store'));
+        expect(kc).toHaveLength(1);
+        for (const n of needles) expect(kc[0]).toContain(n);
+      }
+      const strictBare = await importSemanticModelYaml(singleBare, {flavor: 'ossie', strict: true});
+      expect(strictBare.ok).toBe(false);
+      expect(strictBare.errors.join('\n')).toContain('not a valid GCP resource name');
+      const strictPrefixed = await importSemanticModelYaml(singleBare, {
+        flavor: 'ossie', strict: true, sourcePrefix: 'bigquery.googleapis.com/projects/p/datasets/d',
+      });
+      expect(strictPrefixed.ok).toBe(false);
+      expect(strictPrefixed.errors.join('\n')).toContain('Knowledge Catalog cannot store');
+    });
+
+    await withOssie03KcMetadata('1', async () => {
+      for (const [, input, opts] of cases) {
+        const res = await importSemanticModelYaml(input, opts);
+        expect([res.ok, res.errors]).toEqual([true, []]);
+        expect(res.warnings.filter(w => w.includes('Knowledge Catalog cannot store'))).toEqual([]);
+      }
+      const strictOk = await importSemanticModelYaml(singleBare, {
+        flavor: 'ossie', strict: true, sourcePrefix: 'bigquery.googleapis.com/projects/p/datasets/d',
+      });
+      expect([strictOk.ok, strictOk.errors]).toEqual([true, []]);
+    });
+  });
 });
 
-describe('0.3.0 CLI smoke tests and flag-off parity', () => {
+describe('BigQuery --transpile TIME refusals', () => {
+  test('BigQuery --transpile declines visibly TIME-typed temporal calls, casts, percentiles, and AGG metrics while keeping EXTRACT(HOUR FROM TIME)', async () => {
+    const input = toYaml(doc('ossie', {
+      datasets: [ent('events', {
+        source: BQ('events'), primary_key: ['id'],
+        fields: [
+          fld('id', {sql: 'id'}),
+          fld('t', {sql: 't'}),
+          fld('fmt_t', {sql: "TO_CHAR(TIME '10:30:00', 'HH24:MI:SS')"}),
+          fld('coalesce_t', {sql: "TO_CHAR(COALESCE(t, TIME '00:00:00'), 'HH24:MI:SS')"}),
+          fld('trunc_t', {sql: "DATE_TRUNC('hour', CURRENT_TIME)"}),
+          fld('add_t', {sql: 'DATEADD(hour, 1, CAST(t AS TIME))'}),
+          fld('diff_t', {sql: "DATEDIFF(minute, t, TIME '10:30:00')"}),
+          fld('cast_t', {sql: "CAST(TIME '10:30:00' AS TIMESTAMP)"}),
+          fld('pdisc_t', {sql: "TO_CHAR(PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY TIME '10:30:00') OVER (), 'HH24:MI')"}),
+          fld('hr_t', {sql: "EXTRACT(HOUR FROM TIME '10:30:00')"}),
+        ],
+        metrics: [
+          {name: 'max_t', expression: {sql: "MAX(COALESCE(t, TIME '10:30:00'))"}},
+        ],
+      })],
+      metrics: [
+        {name: 'fmt_agg_t', expression: {sql: "TO_CHAR(AGG(events.max_t), 'HH24:MI')"}},
+        {name: 'hr_agg_t', expression: {sql: 'EXTRACT(HOUR FROM AGG(events.max_t))'}},
+      ],
+    }));
+    const res = await importSemanticModelYaml(input, {flavor: 'ossie', strict: false, transpile: true});
+    expect([res.ok, res.errors]).toEqual([true, []]);
+    const parsed = yaml.parse(res.files[0].content);
+    const fields = parsed.datasets[0].fields;
+    for (const name of ['fmt_t', 'coalesce_t', 'trunc_t', 'add_t', 'diff_t', 'cast_t', 'pdisc_t']) {
+      expect(fields.find((f: any) => f.name === name).expression.nonportable_dialects).toBeUndefined();
+      expect(res.warnings.some(w => w.includes(`events.${name}`) && w.includes('left untranslated'))).toBe(true);
+    }
+    expect(fields.find((f: any) => f.name === 'hr_t').expression.nonportable_dialects)
+        .toEqual([{dialect: 'BIGQUERY', expression: "EXTRACT(HOUR FROM TIME '10:30:00')"}]);
+    expect(parsed.metrics.find((m: any) => m.name === 'fmt_agg_t').expression.nonportable_dialects).toBeUndefined();
+    expect(res.warnings.some(w => w.includes('fmt_agg_t') && w.includes('left untranslated'))).toBe(true);
+    expect(parsed.metrics.find((m: any) => m.name === 'hr_agg_t').expression.nonportable_dialects)
+        .toEqual([{dialect: 'BIGQUERY', expression: "EXTRACT(HOUR FROM (MAX(COALESCE(events.t, TIME '10:30:00'))))"}]);
+  });
+});
+
+describe('ai_context custom keys, exact JSON defaults, and bare-source hints', () => {
+  test('round-trips ai_context custom keys named toString/valueOf and keys containing newlines (b/601548532, b/601549340)', async () => {
+    const vanilla = toYaml(doc('ossie', {
+      ai_context: {toString: 'hello', valueOf: 'world', 'line1\nline2': 'note'},
+      datasets: [ent('orders', {ai_context: {toString: 'ds_val'}})],
+    }));
+    const toGoogle = await importSemanticModelYaml(vanilla, {flavor: 'google', strict: false});
+    expect([toGoogle.ok, toGoogle.errors]).toEqual([true, []]);
+    const loadedG = loadModels(toGoogle.files[0].content).models[0];
+    expect(loadedG.aiContext?.instructions).toBeUndefined();
+    expect(loadedG.aiContext?.additionalProperties).toEqual(
+        {toString: 'hello', valueOf: 'world', 'line1\nline2': 'note'});
+    expect(loadedG.entities[0].aiContext?.additionalProperties).toEqual({toString: 'ds_val'});
+
+    const toVanilla = await importSemanticModelYaml(
+        toGoogle.files[0].content, {flavor: 'ossie', strict: true});
+    expect([toVanilla.ok, toVanilla.errors]).toEqual([true, []]);
+    const loadedV = loadModels(toVanilla.files[0].content).models[0];
+    expect(loadedV.aiContext?.instructions).toBeUndefined();
+    expect(loadedV.aiContext?.additionalProperties).toEqual(
+        {toString: 'hello', valueOf: 'world', 'line1\nline2': 'note'});
+
+    const backGoogle = await importSemanticModelYaml(
+        toVanilla.files[0].content, {flavor: 'google', strict: true});
+    expect([backGoogle.ok, backGoogle.errors]).toEqual([true, []]);
+    expect(loadModels(backGoogle.files[0].content).models[0].aiContext?.additionalProperties)
+        .toEqual({toString: 'hello', valueOf: 'world', 'line1\nline2': 'note'});
+  });
+
+  test('first-party JSON import and loadModels preserve exact 64-bit Integer and Decimal action defaults while still refusing inexact extension data (b/601548813)', async () => {
+    const json = JSON.stringify({
+      version: '0.3.0.dev0/google',
+      name: 'shop',
+      entities: [{
+        name: 'orders',
+        source: BQ('orders'),
+        primary_key: ['id'],
+        fields: [{name: 'id', expression: bq('id')}],
+      }],
+      actions: [{
+        name: 'refund',
+        parameters: [
+          {name: 'big_id', type: 'Integer', description: '64-bit ID', default: 1},
+          {name: 'amount', type: 'Decimal', description: 'Exact amount', default: 2},
+          {name: 'normal', type: 'Integer', description: 'Small count', default: 42},
+        ],
+      }],
+    }).replace('"default":1', '"default":9007199254740993')
+        .replace('"default":2', '"default":123456789.123456789');
+
+    const res = await importSemanticModelYaml(json, {flavor: 'google', strict: true, fileName: 'shop.json'});
+    expect([res.ok, res.errors]).toEqual([true, []]);
+    const outYaml = res.files[0].content;
+    expect(outYaml).toContain('default: 9007199254740993');
+    expect(outYaml).toContain('default: 123456789.123456789');
+
+    for (const src of [outYaml, json]) {
+      const m = loadModels(src).models[0];
+      expect(m.actions![0].parameters.map(p => p.default)).toEqual([
+        '9007199254740993',
+        '123456789.123456789',
+        42,
+      ]);
+      expect(validatePushRequirements([{document: 'shop', model: m}])).toEqual([]);
+    }
+
+    // Leading-dot and trailing-dot YAML numeric defaults normalize cleanly for
+    // bindScalar / validatePushRequirements without losing precision.
+    const dottedYaml = `version: "0.3.0.dev0/google"
+name: shop
+entities:
+  - name: orders
+    source: ${BQ('orders')}
+    primary_key: [id]
+    fields:
+      - name: id
+        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: id}]}
+actions:
+  - name: refund
+    parameters:
+      - {name: lead_dec, type: Decimal, description: Leading dot, default: .123456789123456789}
+      - {name: neg_lead_dec, type: Decimal, description: Negative leading dot, default: -.123456789123456789}
+      - {name: trail_int, type: Integer, description: Trailing dot, default: 9007199254740993.}
+      - {name: zero_int, type: Integer, description: Trailing .0, default: 9007199254740993.0}
+      - {name: trail_dec, type: Decimal, description: Trailing dot dec, default: 9007199254740993.}
+`;
+    const dottedModel = loadModels(dottedYaml).models[0];
+    expect(dottedModel.actions![0].parameters.map(p => p.default)).toEqual([
+      '0.123456789123456789',
+      '-0.123456789123456789',
+      '9007199254740993',
+      '9007199254740993',
+      '9007199254740993',
+    ]);
+    expect(validatePushRequirements([{document: 'shop', model: dottedModel}])).toEqual([]);
+    const nonIntYaml = dottedYaml.replace('default: 9007199254740993.0', 'default: 9007199254740993.5');
+    expect(validatePushRequirements([{document: 'shop', model: loadModels(nonIntYaml).models[0]}]))
+        .toEqual([expect.stringContaining("'zero_int' is an Integer")]);
+
+    // Scientific-notation and JS-exponent-formatted defaults expand to exact
+    // decimal text for Integer and Decimal, while Float stays a JS number.
+    const sciYaml = `version: "0.3.0.dev0/google"
+name: shop
+entities:
+  - name: orders
+    source: ${BQ('orders')}
+    primary_key: [id]
+    fields:
+      - name: id
+        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: id}]}
+      - name: rate
+        datatype: Decimal
+        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: rate}]}
+      - name: ratio
+        datatype: Float
+        expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: ratio}]}
+actions:
+  - name: refund
+    parameters:
+      - {name: sci_int, type: Integer, description: Sci int, default: 9007199254740993e0}
+      - {name: sci_dec, type: Decimal, description: Sci dec, default: 123456789.123456789e0}
+      - {name: sci_small_dec, type: Decimal, description: Small sci dec, default: 1e-9}
+      - {name: tiny_dec, type: Decimal, description: Small fixed decimal, default: +0.000000001}
+      - {name: huge_dec, type: Decimal, description: Large fixed decimal, default: 1000000000000000000000}
+      - {name: sci_float, type: Float, description: Sci float, default: 1e-9}
+      - {name: proj_dec, concept: orders, field: rate, description: Projected dec, default: 0.000000001}
+      - {name: proj_float, concept: orders, field: ratio, description: Projected float, default: 1e-9}
+`;
+    const sciModel = loadModels(sciYaml).models[0];
+    expect(sciModel.actions![0].parameters.map(p => p.default)).toEqual([
+      '9007199254740993',
+      '123456789.123456789',
+      '0.000000001',
+      '0.000000001',
+      '1000000000000000000000',
+      1e-9,
+      '0.000000001',
+      1e-9,
+    ]);
+    expect(validatePushRequirements([{document: 'shop', model: sciModel}])).toEqual([]);
+    const nonIntSci = sciYaml.replace('default: 9007199254740993e0', 'default: 90071992547409935e-1');
+    expect(validatePushRequirements([{document: 'shop', model: loadModels(nonIntSci).models[0]}]))
+        .toEqual([expect.stringContaining("'sci_int' is an Integer, but '9007199254740993.5' is not")]);
+    const underflowSci = sciYaml.replace('default: 123456789.123456789e0', 'default: 1e-400');
+    expect(validatePushRequirements([{document: 'shop', model: loadModels(underflowSci).models[0]}]))
+        .toEqual([expect.stringContaining("'sci_dec' is a Decimal, but '1e-400' is not")]);
+    const expBoundSci = sciYaml.replace('default: 123456789.123456789e0', 'default: 1e-201');
+    expect(validatePushRequirements([{document: 'shop', model: loadModels(expBoundSci).models[0]}]))
+        .toEqual([expect.stringContaining("'sci_dec' is a Decimal, but '1e-201' is not")]);
+
+    // Extension data precision refusal stays intact.
+    const badExt = json.replace(
+        '"actions":',
+        '"nonportable_extensions":[{"vendor_name":"DBT","data":{"v":9007199254740993}}],"actions":');
+    const refused = await importSemanticModelYaml(badExt, {flavor: 'google', strict: true});
+    expect(refused.ok).toBe(false);
+    expect(refused.errors[0]).toContain('9007199254740993');
+  });
+
+  test.each<[string, Parameters<typeof importSemanticModelYaml>[1], boolean, string]>([
+    ['in-place vanilla-to-google includes --input first-party',
+     {flavor: 'google', overwritesInput: async () => true}, true,
+     "until 'kcmd import' runs again with '--input first-party' and '--source-prefix'."],
+    ['in-place vanilla-to-google with mismatched prefix includes --input first-party',
+     {flavor: 'google', sourcePrefix: 'bigquery.googleapis.com/projects/p/datasets/other', overwritesInput: async () => true},
+     true,
+     "until 'kcmd import' runs again with '--input first-party' and a different '--source-prefix'."],
+    ['non-in-place vanilla-to-google omits --input first-party',
+     {flavor: 'google', overwritesInput: async () => false}, true,
+     "until 'kcmd import' runs again with '--source-prefix'."],
+    ['strict mode bare source error includes --input first-party',
+     {flavor: 'google', strict: true}, false,
+     "until 'kcmd import' runs again with '--input first-party' and '--source-prefix'."],
+  ])('bare-source hint: %s (b/601548925)', async (_, opts, ok, expected) => {
+    const src = opts?.sourcePrefix ? 'raw.orders' : 'orders';
+    const input = toYaml(doc('ossie', {
+      datasets: [ent('orders', {source: src, fields: [fld('order_id', {sql: 'o_id'})]})],
+    }));
+    const res = await importSemanticModelYaml(input, opts);
+    expect(res.ok).toBe(ok);
+    const msgs = ok ? res.warnings : res.errors;
+    expect(msgs.some(m => m.includes(expected))).toBe(true);
+  });
+});
+
+describe('0.3.0 CLI smoke tests', () => {
   let dir = '';
   let cwd = '';
   let cliErrors: string[] = [];
@@ -804,25 +1130,4 @@ describe('0.3.0 CLI smoke tests and flag-off parity', () => {
     expect(await importModel(path.join(outV, 'retail.yaml'), {input: 'first-party', flavor: 'google', out: outBack})).toBe(0);
     expect(fs.readdirSync(outBack).sort()).toEqual(['retail.profile.prod.yaml', 'retail.yaml']);
   });
-
-  test('KCMD_OSSIE_0_3=0 keeps 0.2.0dev third-party google import and root 0.3.0 -> 0.2.0dev conversion unchanged', () =>
-      withOssie03('0', async () => {
-        const g02 = toYaml({
-          version: '0.2.0.dev0/google',
-          semantic_model: [{name: 'retail', entities: [{
-            name: 'orders', source: BQ('orders'), primary_key: ['o_id'],
-            fields: [{name: 'id', expression: {dialects: [{dialect: 'BIGQUERY', expression: 'o_id'}]}}],
-          }]}],
-        });
-        expect((await importSemanticModelYaml(g02, {flavor: 'google', strict: false})).ok).toBe(true);
-
-        const root03 = toYaml({
-          version: '0.3.0.dev0', name: 'retail',
-          datasets: [ent('orders', {fields: [fld('order_id', {sql: 'o_id'})]})],
-        });
-        const conv = await importSemanticModelYaml(root03, {flavor: 'ossie', strict: false});
-        expect(conv.ok).toBe(true);
-        const parsed = yaml.parse(conv.files[0].content);
-        expect([parsed.version, Array.isArray(parsed.semantic_model)]).toEqual(['0.2.0.dev0', true]);
-      }));
 });

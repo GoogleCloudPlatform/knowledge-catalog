@@ -20,10 +20,7 @@ import * as pullKc from '../../src/libts/semantic/pull_kc';
 import * as commands from '../../src/tool/commands';
 
 import {passGraphChecks} from '../libts/mocks';
-import {pinOssie03} from '../libts/ossie03';
 import {CTX, kcResult, PREPARED, writeScope} from './two_phase/harness';
-
-pinOssie03('0');
 
 const SEMANTIC_SCOPE = 'scope: semantic-model.test-project.us.commerce_eg\n';
 const ENTRY_GROUP_SCOPE = 'scope: entryGroup.test-project.us.commerce_eg\n';
@@ -121,7 +118,6 @@ function semanticWorkspace(keys = '', deployments: string[] = []): void {
   writeScope(dir, {deployments});
   writeWorkspace(SEMANTIC_SCOPE, keys);
 }
-
 
 describe('semantic-model push', () => {
   test('writes a changed description after the catalog write', async () => {
@@ -249,7 +245,6 @@ describe('semantic-model push', () => {
   });
 });
 
-
 describe('semantic-model pull', () => {
   test('sets the keys from the entry group, keeping the scope', async () => {
     semanticWorkspace('# Sales context set.\ndescription: Stale.\n');
@@ -278,7 +273,6 @@ describe('semantic-model pull', () => {
         'entrygroup.yaml.');
   });
 });
-
 
 describe('entry-group workspace', () => {
   beforeEach(() => {
@@ -349,7 +343,6 @@ describe('entry-group workspace', () => {
         .toEqual({displayName: 'Commerce', description: 'In KC.'});
   });
 });
-
 
 describe('OKF workspace', () => {
   const OKF_SCOPE = ENTRY_GROUP_SCOPE + 'layout: okf\n';
@@ -616,7 +609,6 @@ describe('OKF workspace', () => {
     expect(fs.readFileSync('catalog.yaml', 'utf8')).toBe(OKF_SCOPE);
   });
 });
-
 
 describe('context-set workspace', () => {
   const SPLIT_SCOPE = 'scope: context-set.test-project.us.commerce_eg\n';

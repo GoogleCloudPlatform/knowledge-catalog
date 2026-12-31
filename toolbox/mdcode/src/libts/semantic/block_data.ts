@@ -138,12 +138,8 @@ function numberProblem(
     n: yaml.Scalar, path: PropertyKey[], stored: boolean): BlockDataProblem|
     undefined {
   const v = n.value;
-  if (typeof v !== 'number' || !Number.isFinite(v) ||
-      typeof n.source !== 'string') {
-    return undefined;
-  }
-  const written = writtenValue(n.source);
-  if (written === undefined || written === decimalValue(String(v))) {
+  if (typeof v !== 'number' || typeof n.source !== 'string' ||
+      !numberSourceLosesPrecision(n.source, v)) {
     return undefined;
   }
   return {
@@ -199,6 +195,17 @@ export function blockDataProblem(
     return {problem: `is ${words}`, fix: 'it takes a mapping', shape: true};
   }
   return valueProblem(data, []) ?? inexactNumber(node, [], stored);
+}
+
+/**
+ * Returns true when `source`, the raw YAML scalar text of finite JS number
+ * `value`, represents a different exact numeric value than `String(value)`.
+ */
+export function numberSourceLosesPrecision(
+    source: string, value: number): boolean {
+  if (!Number.isFinite(value)) return false;
+  const written = writtenValue(source);
+  return written !== undefined && written !== decimalValue(String(value));
 }
 
 // The value `source`, the text of a number scalar, is written with, as

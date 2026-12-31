@@ -1,0 +1,18 @@
+# Environment swap (0.3.0.dev0/google): the same schema in a different
+# project/dataset. This profile re-declares every column over the prod tables,
+# inheriting the model's field-named keys and join fields. The golden shows the
+# prod tables with the identical column set and all three metrics intact.
+name: prod
+entities:
+  - name: Customer
+    source: bigquery.googleapis.com/projects/acme-prod/datasets/sales/tables/customers
+    fields:
+      - { name: id, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: customer_id }] } }
+      - { name: name, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: customer_name }] } }
+  - name: Order
+    source: bigquery.googleapis.com/projects/acme-prod/datasets/sales/tables/orders
+    fields:
+      - { name: id, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: order_id }] } }
+      - { name: customerId, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: customer_id }] } }
+      - { name: amount, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: amount }] } }
+      - { name: discount, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: discount }] } }

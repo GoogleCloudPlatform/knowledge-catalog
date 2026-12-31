@@ -6,11 +6,12 @@
 // a relationship each get an entry (`semantic-model` / `semantic-entity` /
 // `semantic-metric` / `semantic-relationship`) with the aspect of the same
 // name, `semantic-link` and `reference` entry links join them, and the
-// built-in `schema`, `guidelines`, `semantic-extensions`, `overview` and
-// `sql-expressions` aspects carry the rest. The types listed in CUSTOM_TYPES
-// below are the exceptions. Dataplex has no built-in equivalent for them, so
-// `kcmd init --semantic-model` creates them in the destination project instead.
-// Each record here is a request: please make this one built-in.
+// built-in `schema`, `guidelines`, `semantic-extensions`, `overview`,
+// `sql-expressions` and `semantic-extended-metadata` aspects carry the rest.
+// The types listed in CUSTOM_TYPES below are the exceptions. Dataplex has no
+// built-in equivalent for them, so `kcmd init --semantic-model` creates them
+// in the destination project instead. Each record here is a request: please
+// make this one built-in.
 //
 // TO MAKE ONE BUILT-IN. Publish an entry type and an aspect type under
 // `dataplex-types/global` with the same id and the same metadata template as
@@ -126,6 +127,16 @@ export function aiContextField(index: number): Record<string, any> {
   };
 }
 
+/**
+ * Returns the non-empty strings from `values`, or undefined when none remain.
+ */
+export function nonEmptyStrings(
+    values: readonly string[]|undefined): string[]|undefined {
+  if (!values?.length) return undefined;
+  const kept = values.filter(s => s !== '');
+  return kept.length ? kept : undefined;
+}
+
 // The aspect value for an `ai_context`. Undefined when it carries nothing, so
 // an element without one attaches no empty record and its golden stays quiet.
 export function aiContextAspectValue(ai: AiContext|undefined):
@@ -133,8 +144,10 @@ export function aiContextAspectValue(ai: AiContext|undefined):
   if (!ai) return undefined;
   const out: Record<string, any> = {};
   if (ai.instructions) out.instructions = ai.instructions;
-  if (ai.synonyms?.length) out.synonyms = [...ai.synonyms];
-  if (ai.examples?.length) out.examples = [...ai.examples];
+  const synonyms = nonEmptyStrings(ai.synonyms);
+  if (synonyms) out.synonyms = synonyms;
+  const examples = nonEmptyStrings(ai.examples);
+  if (examples) out.examples = examples;
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -344,6 +357,16 @@ const ACTION_ASPECT_TYPE: Omit<AspectType, 'name'> = {
                     'parameter takes. Present exactly when `concept` is.',
               },
             },
+            {
+              index: 9,
+              name: 'label',
+              type: 'string',
+              annotations: {
+                displayName: 'Label',
+                description: 'Short display label for the parameter.',
+              },
+            },
+            aiContextField(10),
           ],
         },
         annotations: {

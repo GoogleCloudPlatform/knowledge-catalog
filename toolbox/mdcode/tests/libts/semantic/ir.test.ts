@@ -65,13 +65,11 @@ describe('expressionForDialect', () => {
     const withoutDialects: Field = {
       name: 'net_amount',
       expression: 'orders.net_amount',
-      stringForm: true,
     };
     const withEmptyDialects: Metric = {
       name: 'revenue',
       expression: 'SUM(orders.net_amount)',
       dialects: [],
-      stringForm: true,
     };
     const unbound: Field = {
       name: 'unbound_field',
@@ -113,10 +111,9 @@ describe('isFieldBound', () => {
     })).toBe(true);
   });
 
-  test('an empty dialect list, stringForm or importedDialect alone is not', () => {
+  test('an empty dialect list or importedDialect alone is not', () => {
     expect(bound({name: 'a'})).toBe(false);
     expect(bound({name: 'a', dialects: []})).toBe(false);
-    expect(bound({name: 'a', stringForm: true})).toBe(false);
     expect(bound({name: 'a', importedDialect: 'SNOWFLAKE'})).toBe(false);
   });
 });

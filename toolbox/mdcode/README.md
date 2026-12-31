@@ -146,7 +146,7 @@ kcmd init --bigquery-dataset <projectId>.<datasetId1> --bigquery-dataset <projec
 # Initialize a new catalog snapshot for a custom EntryGroup
 kcmd init --entry-group <projectId>.<locationId>.<entryGroupId>
 
-# Initialize a combined Context Set workspace (an OSI+G semantic model under
+# Initialize a combined Context Set workspace (an Ossie semantic model under
 # catalog/EntryGroups/<entryGroupId>/ plus an OKF bundle under bundle/).
 # Creates the entry group with type: context-set (requires
 # roles/dataplex.contentCreator on the project, and roles/dataplex.contentEditor
@@ -192,9 +192,6 @@ kcmd init --entry-group <projectId>.<locationId>.<entryGroupId> --format okf
 # kcmd init lists dataplex-types.global.overview under snapshot.aspects for
 # knowledge base, entry group and BigQuery dataset scopes.
 kcmd pull
-
-# Check for local modifications
-kcmd status
 
 # Push local changes to the Knowledge Catalog service. In OKF and
 # semantic-model workspaces, both `push` and `push --dry-run` compare against
@@ -272,6 +269,17 @@ npm install
 
 ```bash
 npm run build
+```
+
+`npm run build` puts the semantic-enabled binary at `dist/kcmd`. The compiled
+package entrypoint at `build/ts/kcmd/cli.js` has semantic commands disabled.
+
+To build an installable tarball with semantic-model commands enabled, run
+`npm run pack:semantic`. It writes
+`dist/google-cloud-kcmd-semantic-<version>-semantic.tgz`:
+
+```bash
+npm run pack:semantic
 ```
 
 ### Test

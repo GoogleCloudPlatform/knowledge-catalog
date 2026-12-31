@@ -9,10 +9,7 @@ import {expect} from 'bun:test';
 import {entryDenied, NAM3_INSTANCE, NOT_FOUND, spannerDenied} from '../../libts/gcp/location_responses';
 import {cloudSqlEntry} from '../../libts/mocks';
 
-import {pinOssie03} from '../../libts/ossie03';
-import {boundAt, bqTable, CUSTOMER, err, has, PushRun, REAL, scenarios, SPANNER_CUSTOMER} from './harness';
-
-pinOssie03('0');
+import {boundAt, bqTable, CUSTOMER, err, has, msg, PushRun, REAL, scenarios, SPANNER_CUSTOMER} from './harness';
 
 const CLOUDSQL = 'cloudsql.googleapis.com/projects/test-project/locations/' +
     'us-central1/instances/shop/databases/sales/tables/customer';
@@ -52,10 +49,13 @@ scenarios('push checks every source before it writes', [
     nothingWritten: true,
     // The model file's table is looked up in its dataset's location, and the
     // Spanner table in its instance's default leader region.
-    check: r => expect(lookups(r)).toEqual([
-      lookup('bigquery', 'us', bqTable('customer')),
-      lookup('spanner', 'us-central1', SPANNER_CUSTOMER),
-    ].sort()),
+    check: r => {
+      expect(r.log).toContain(msg.CHECKING);
+      expect(lookups(r)).toEqual([
+        lookup('bigquery', 'us', bqTable('customer')),
+        lookup('spanner', 'us-central1', SPANNER_CUSTOMER),
+      ].sort());
+    },
     then: [
       {
         flags: {deployment: false},
@@ -69,6 +69,7 @@ scenarios('push checks every source before it writes', [
         events: ['preflight', 'apply', 'deploy g'],
         check: r => {
           expect(r.log).toContain(SKIPPING);
+          expect(r.log).not.toContain(msg.CHECKING);
           expect(lookups(r)).toEqual([]);
         },
       },
@@ -180,5 +181,38 @@ scenarios('push checks every source before it writes', [
        code: 1, errors: [has(`[commerce.profile.x.yaml] source '${CLOUDSQL}' names no table`)],
        nothingWritten: true},
     ],
+  },
+  {
+    name: 'a model with no sources to look up in Knowledge Catalog stays quiet during the source check',
+    entities: [{...CUSTOMER, source: undefined}],
+    flags: {deployment: false, validateOnly: true},
+    code: 0,
+    check: r => {
+      expect(r.log).not.toContain(msg.CHECKING);
+      expect(lookups(r)).toEqual([]);
+    },
+  },
+  {
+    name: 'spaced third-party, Spanner, and Cloud SQL sources skip lookups and report the whitespace rule on push and profiles',
+    entities: [{...CUSTOMER, source: 'projects/test-project/locations/us/entryGroups/g 1/entries/t1'}],
+    flags: {deployment: false},
+    code: 1,
+    noNetwork: true,
+    errors: [has("contains invalid whitespace; a source can hold a space in the table's own name, but not at its end.")],
+    report: {
+      code: 1,
+      check: (_, errors) => expect(errors.join('\n')).toContain('contains invalid whitespace'),
+    },
+    then: [
+      'projects/test-project/locations/us/entryGroups/sf/entries/order items',
+      SPANNER_CUSTOMER.replace('/instances/i/', '/instances/i 1/'),
+      CLOUDSQL.replace('/instances/shop/', '/instances/shop 1/'),
+    ].map(source => ({
+      entities: [{...CUSTOMER, source}],
+      flags: {deployment: false},
+      code: 1,
+      noNetwork: true,
+      errors: [has("contains invalid whitespace; a source can hold a space in the table's own name, but not at its end.")],
+    })),
   },
 ]);

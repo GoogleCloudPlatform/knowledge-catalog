@@ -10,10 +10,7 @@ import {ApiContext} from '../../../src/libts/gcp/context';
 import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model';
 import {catalogForm} from '../../../src/libts/semantic/pull_update';
 import {profiles} from '../../../src/tool/commands';
-import {pinOssie03} from '../../libts/ossie03';
 import {bqTable, CTX, runPush, writeScope} from './harness';
-
-pinOssie03('1');
 
 const GRAPH = 'bigquery.googleapis.com/projects/p/datasets/d/propertyGraphs/g';
 const SPANNER_GRAPH = 'spanner.googleapis.com/projects/p/instances/i/databases/db/graphs/g';

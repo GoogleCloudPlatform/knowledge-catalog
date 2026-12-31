@@ -26,6 +26,16 @@ from kc_connector import profiles
 _RECIPES = pathlib.Path(kc_connector.__file__).resolve().parent / "recipes"
 
 
+_INSECURE_URL_SCHEMES = (
+    "http://",
+    "pulsar://",
+    "neo4j://",
+    "bolt://",
+    "neo4j+ssc://",
+    "bolt+ssc://",
+)
+
+
 def _find_insecure_defaults(node: Any, path: str = "") -> list[str]:
   """Returns descriptions of insecure active settings anywhere in a recipe."""
   findings: list[str] = []
@@ -35,8 +45,8 @@ def _find_insecure_defaults(node: Any, path: str = "") -> list[str]:
       key_lower = str(key).strip().lower()
       if isinstance(value, str):
         value_lower = value.strip().lower()
-        if "http://" in value_lower or "pulsar://" in value_lower:
-          findings.append(f"{child_path}: plaintext URL {value!r}")
+        if any(scheme in value_lower for scheme in _INSECURE_URL_SCHEMES):
+          findings.append(f"{child_path}: insecure URL {value!r}")
         if key_lower == "security.protocol" and value_lower in {
             "sasl_plaintext",
             "plaintext",
@@ -46,14 +56,14 @@ def _find_insecure_defaults(node: Any, path: str = "") -> list[str]:
           )
         if key_lower == "auth" and value_lower == "no_auth":
           findings.append(f"{child_path}: unauthenticated auth {value!r}")
-        if key_lower == "sslmode" and value_lower in {
+        if key_lower in {"sslmode", "tlsmode"} and value_lower in {
             "disable",
             "allow",
             "prefer",
         }:
-          findings.append(f"{child_path}: weak sslmode {value!r}")
+          findings.append(f"{child_path}: weak {key_lower} {value!r}")
         if (
-            key_lower in {"verify_ssl", "tls_enabled"}
+            key_lower in {"verify_ssl", "tls_enabled", "use_ssl", "verify_certs"}
             and value_lower == "false"
         ):
           findings.append(f"{child_path}: disabled TLS {value!r}")
@@ -67,7 +77,10 @@ def _find_insecure_defaults(node: Any, path: str = "") -> list[str]:
             ):
               findings.append(f"{child_path}: disabled TLS {value!r}")
       elif isinstance(value, bool):
-        if key_lower in {"verify_ssl", "tls_enabled"} and not value:
+        if (
+            key_lower in {"verify_ssl", "tls_enabled", "use_ssl", "verify_certs"}
+            and not value
+        ):
           findings.append(f"{child_path}: disabled TLS {value!r}")
       else:
         findings.extend(_find_insecure_defaults(value, child_path))
@@ -76,8 +89,8 @@ def _find_insecure_defaults(node: Any, path: str = "") -> list[str]:
       child_path = f"{path}[{index}]"
       if isinstance(item, str):
         item_lower = item.strip().lower()
-        if "http://" in item_lower or "pulsar://" in item_lower:
-          findings.append(f"{child_path}: plaintext URL {item!r}")
+        if any(scheme in item_lower for scheme in _INSECURE_URL_SCHEMES):
+          findings.append(f"{child_path}: insecure URL {item!r}")
       else:
         findings.extend(_find_insecure_defaults(item, child_path))
   return findings
@@ -101,6 +114,11 @@ class AllRecipeTemplatesSecurityDefaultsTest(unittest.TestCase):
         {"url": "http://example.com:8080"},
         {"url": "HTTP://example.com:8080"},
         {"urls": ["pulsar://broker.example.com:6650"]},
+        {"uri": "neo4j://neo4j.example.com:7687"},
+        {"uri": "bolt://neo4j.example.com:7687"},
+        {"uri": "neo4j+ssc://neo4j.example.com:7687"},
+        {"uri": "BOLT+SSC://neo4j.example.com:7687"},
+        {"uris": ["neo4j://neo4j.example.com:7687"]},
         {"consumer_config": {"security.protocol": "SASL_PLAINTEXT"}},
         {"consumer_config": {"security.protocol": "PLAINTEXT"}},
         {"auth": "NO_AUTH"},
@@ -109,8 +127,16 @@ class AllRecipeTemplatesSecurityDefaultsTest(unittest.TestCase):
         {"connect_args": {"sslmode": "DISABLE"}},
         {"connect_args": {"sslmode": "allow"}},
         {"connect_args": {"sslmode": "prefer"}},
+        {"connect_args": {"tlsmode": "disable"}},
+        {"connect_args": {"tlsmode": "DISABLE"}},
+        {"connect_args": {"tlsmode": "allow"}},
+        {"connect_args": {"tlsmode": "prefer"}},
         {"verify_ssl": False},
         {"verify_ssl": "false"},
+        {"use_ssl": False},
+        {"use_ssl": "false"},
+        {"verify_certs": False},
+        {"verify_certs": " False "},
         {"tls_enabled": False},
         {"tls_enabled": " False "},
         {"items": [{"tls_enabled": False}]},

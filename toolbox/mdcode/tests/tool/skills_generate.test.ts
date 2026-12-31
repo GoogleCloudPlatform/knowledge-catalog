@@ -17,7 +17,7 @@ import * as path from 'node:path';
 import {AlloyDbClient} from '../../src/libts/gcp/alloydb';
 import {ApiContext} from '../../src/libts/gcp/context';
 import {loadSemanticModels} from '../../src/libts/semantic/loader';
-import {applyProfileFile} from '../../src/libts/semantic/resolve_profiles';
+import {applyProfileFile, loadProfileFile, validateProfileCompleteness} from '../../src/libts/semantic/resolve_profiles';
 import {readableEntities} from '../../src/libts/semantic/runtime/agent_tools';
 import {dialectFor} from '../../src/libts/semantic/runtime/dialect';
 import {createSemanticRuntimes} from '../../src/libts/semantic/runtime/runtime';
@@ -25,40 +25,36 @@ import {storeLine} from '../../src/libts/semantic/runtime/store';
 import {validatePushRequirements} from '../../src/libts/semantic/validate';
 import {profiles, skillsGenerate} from '../../src/tool/commands';
 import {passGraphChecks, passSourceCheck} from '../libts/mocks';
-import {pinOssie03, withOssie03} from '../libts/ossie03';
-
-pinOssie03('0');
 
 const CTX = new ApiContext('test-project', 'us', 'test-token');
 
 const SPANNER = 'spanner.googleapis.com/projects/acme-ops/instances/prod';
 
 function modelText(name: string, action: string): string {
-  return `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: ${name}
-    description: Orders and what they are made of.
-    deployments:
-      - name: prod
-        target: ${SPANNER}/databases/commerce/graphs/commerce
-    entities:
-      - name: Order
-        source: ${SPANNER}/databases/commerce/tables/Orders
-        primary_key: [key]
-        fields:
-          - { name: key, expression: OrderId }
-          - { name: total, expression: Total }
-    actions:
-      - name: ${action}
-        description: Does a thing to an order.
-        executor:
-          sql:
-            statements:
-              - UPDATE Orders SET Total = 0 WHERE OrderId = @order
-        parameters:
-          - {name: order, type: Order}
-        affects:
-          - {concept: Order, operation: modify}
+  return `version: "0.3.0.dev0/google"
+name: ${name}
+description: Orders and what they are made of.
+deployments:
+  - name: prod
+    target: ${SPANNER}/databases/commerce/graphs/commerce
+entities:
+  - name: Order
+    source: ${SPANNER}/databases/commerce/tables/Orders
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }
+      - { name: total, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: Total }] } }
+actions:
+  - name: ${action}
+    description: Does a thing to an order.
+    executor:
+      sql:
+        statements:
+          - UPDATE Orders SET Total = 0 WHERE OrderId = @order
+    parameters:
+      - {name: order, type: Order}
+    affects:
+      - {concept: Order, operation: modify}
 `;
 }
 
@@ -95,7 +91,6 @@ afterEach(() => {
   mock.restore();
 });
 
-
 describe('kcmd skills-generate: what lands on disk', () => {
   test('the directory is named for the skill, not for the caller', async () => {
     writeModel('commerce.yaml', modelText('commerce', 'IssueCredit'));
@@ -115,6 +110,15 @@ describe('kcmd skills-generate: what lands on disk', () => {
     expect(fs.existsSync(path.join('skills', 'commerce'))).toBe(false);
   });
 
+  test('--name "" on a multi-model scope reports the single-skill limit',
+       async () => {
+         writeModel('a.yaml', modelText('commerce', 'IssueCredit'));
+         writeModel('b.yaml', modelText('billing', 'RefundOrder'));
+         expect(await skillsGenerate({out: 'skills', name: ''})).toBe(1);
+         expect(logs.join('\n'))
+             .toContain('--name applies to one skill, and this scope has 2 models');
+       });
+
   test('an existing skill is not overwritten without --force', async () => {
     writeModel('commerce.yaml', modelText('commerce', 'IssueCredit'));
     expect(await skillsGenerate({out: 'skills'})).toBe(0);
@@ -122,8 +126,105 @@ describe('kcmd skills-generate: what lands on disk', () => {
     expect(await skillsGenerate({out: 'skills'})).toBe(1);
     expect(logs.join('\n')).toContain('--force');
   });
-});
 
+  test('a non-directory target path is refused without advising --force, even with --force', async () => {
+    writeModel('commerce.yaml', modelText('commerce', 'IssueCredit'));
+
+    // 1. Regular file at <out>/<skill>.
+    fs.mkdirSync('skills', {recursive: true});
+    const skillFile = path.join('skills', 'commerce');
+    fs.writeFileSync(skillFile, 'existing-file');
+    for (const force of [false, true]) {
+      logs = [];
+      expect(await skillsGenerate({out: 'skills', force})).toBe(1);
+      const out = logs.join('\n');
+      expect(out).toContain(
+          `Error: ${skillFile} already exists and is not a directory. ` +
+          `Remove it or pass --out <dir> to write elsewhere.`);
+      expect(out).not.toContain('--force');
+      expect(fs.readFileSync(skillFile, 'utf8')).toBe('existing-file');
+    }
+
+    // 2. Regular file at --out (including trailing slash and nested under it).
+    fs.writeFileSync('out-file', 'not-a-dir');
+    for (const outOpt of ['out-file', 'out-file/', path.join('out-file', 'sub')]) {
+      for (const force of [false, true]) {
+        logs = [];
+        expect(await skillsGenerate({out: outOpt, force})).toBe(1);
+        const out = logs.join('\n');
+        expect(out).toContain(
+            'Error: out-file already exists and is not a directory. ' +
+            'Remove it or pass --out <dir> to write elsewhere.');
+        expect(out).not.toContain('--force');
+        expect(fs.readFileSync('out-file', 'utf8')).toBe('not-a-dir');
+      }
+    }
+
+    // 3. Broken symlink at <out>/<skill>.
+    fs.mkdirSync('broken-out', {recursive: true});
+    const brokenLink = path.join('broken-out', 'commerce');
+    fs.symlinkSync('does-not-exist', brokenLink);
+    for (const force of [false, true]) {
+      logs = [];
+      expect(await skillsGenerate({out: 'broken-out', force})).toBe(1);
+      const out = logs.join('\n');
+      expect(out).toContain(
+          `Error: ${brokenLink} already exists and is not a directory. ` +
+          `Remove it or pass --out <dir> to write elsewhere.`);
+      expect(out).not.toContain('--force');
+      expect(fs.lstatSync(brokenLink).isSymbolicLink()).toBe(true);
+    }
+
+    // 4. Symlink to a regular file at <out>/<skill>.
+    fs.mkdirSync('file-link-out', {recursive: true});
+    const fileLink = path.join('file-link-out', 'commerce');
+    fs.symlinkSync(path.resolve('out-file'), fileLink);
+    for (const force of [false, true]) {
+      logs = [];
+      expect(await skillsGenerate({out: 'file-link-out', force})).toBe(1);
+      const out = logs.join('\n');
+      expect(out).toContain(
+          `Error: ${fileLink} already exists and is not a directory.`);
+      expect(out).not.toContain('--force');
+    }
+
+    // 5. Regular file at <out>/<skill>/references with --force.
+    const refsSkillDir = path.join('refs-out', 'commerce');
+    fs.mkdirSync(refsSkillDir, {recursive: true});
+    const refsFile = path.join(refsSkillDir, 'references');
+    fs.writeFileSync(refsFile, 'blocker');
+    logs = [];
+    expect(await skillsGenerate({out: 'refs-out', force: true})).toBe(1);
+    expect(logs.join('\n')).toContain(
+        `Error: ${refsFile} already exists and is not a directory.`);
+    expect(fs.existsSync(path.join(refsSkillDir, 'SKILL.md'))).toBe(false);
+
+    // 6. Symlink to an existing directory at --out works normally.
+    fs.mkdirSync('real-out', {recursive: true});
+    fs.symlinkSync(path.resolve('real-out'), 'dir-link');
+    logs = [];
+    expect(await skillsGenerate({out: 'dir-link'})).toBe(0);
+    expect(fs.existsSync(path.join('real-out', 'commerce', 'SKILL.md')))
+        .toBe(true);
+
+    // 7. Symlink loop (ELOOP) at --out is refused cleanly.
+    fs.symlinkSync('loop-b', 'loop-a');
+    fs.symlinkSync('loop-a', 'loop-b');
+    logs = [];
+    expect(await skillsGenerate({out: 'loop-a', force: true})).toBe(1);
+    expect(logs.join('\n')).toContain(
+        'Error: loop-a already exists and is not a directory.');
+
+    // 8. In a multi-model scope, a blocked --out file reports one error from rootBlocked.
+    writeModel('returns.yaml', modelText('returns', 'IssueCredit'));
+    logs = [];
+    expect(await skillsGenerate({out: 'out-file', force: true})).toBe(1);
+    expect(logs.filter(l => l.startsWith('Error:'))).toEqual([
+      'Error: out-file already exists and is not a directory. ' +
+      'Remove it or pass --out <dir> to write elsewhere.',
+    ]);
+  });
+});
 
 describe('kcmd skills-generate: a broken profile file', () => {
   test('is reported as an error, not thrown', async () => {
@@ -134,7 +235,6 @@ describe('kcmd skills-generate: a broken profile file', () => {
   });
 });
 
-
 describe('kcmd skills-generate: a profile file', () => {
   // A profile file names no deployment target, so the skill says there is no
   // store to run its actions against.
@@ -144,7 +244,7 @@ describe('kcmd skills-generate: a profile file', () => {
     writeModel(
         'commerce.yaml',
         modelText('commerce', 'IssueCredit')
-            .replace(/        executor:\n(.*\n){3}/, ''));
+            .replace(/    executor:\n(.*\n){3}/, ''));
     writeModel('commerce.profile.prod.yaml', `name: prod
 entities:
   - name: Order
@@ -165,7 +265,6 @@ actions:
         'target');
   });
 });
-
 
 describe('kcmd skills-generate: --force replaces rather than layers', () => {
   test('a page for an action the model dropped is removed', async () => {
@@ -201,9 +300,8 @@ describe('kcmd skills-generate: --force replaces rather than layers', () => {
   });
 });
 
-
 describe('kcmd skills-generate: two models, one name', () => {
-  test('a collision is refused rather than silently resolved', async () => {
+  test('a collision is refused with followable advice rather than contradicting --name', async () => {
     // A skill name is a lossy form of a model name. Writing both would leave
     // the second on disk and the first gone, with two "Wrote ..." lines and an
     // exit code of 0 saying otherwise.
@@ -211,14 +309,54 @@ describe('kcmd skills-generate: two models, one name', () => {
     writeModel('b.yaml', modelText('sales_orders', 'CancelOrder'));
     const code = await skillsGenerate({out: 'skills'});
     expect(code).toBe(1);
-    expect(logs.join('\n')).toContain('both name');
+    const msg = logs.join('\n');
+    expect(msg).toContain(
+        "Error: models 'sales-orders' and 'sales_orders' both name their " +
+        "skill 'sales-orders'. Rename one model so each produces a distinct " +
+        'skill name, or move one into its own workspace and pass --name there.');
+    expect(msg).not.toContain('Generate them separately with --name');
     // And neither is on disk. The collision is a fault in the scope, not in
     // one model: whichever happened to be generated first would otherwise be
     // left behind as the answer to a question the command refused to answer.
     expect(fs.existsSync(path.join('skills', 'sales-orders'))).toBe(false);
+
+    // Passing --name in the multi-model scope is refused.
+    logs = [];
+    expect(await skillsGenerate({out: 'skills', name: 'custom'})).toBe(1);
+    expect(logs.join('\n')).toContain('--name applies to one skill');
+
+    // Remedy 1: rename one model so each produces a distinct skill name.
+    writeModel('b.yaml', modelText('sales_returns', 'CancelOrder'));
+    logs = [];
+    expect(await skillsGenerate({out: 'skills'})).toBe(0);
+    expect(fs.existsSync(path.join('skills', 'sales-orders', 'SKILL.md')))
+        .toBe(true);
+    expect(fs.existsSync(path.join('skills', 'sales-returns', 'SKILL.md')))
+        .toBe(true);
+
+    // Remedy 2: move one model into its own workspace and pass --name there.
+    const solo = fs.mkdtempSync(path.join(os.tmpdir(), 'kcmd-skills-solo-'));
+    try {
+      fs.writeFileSync(
+          path.join(solo, 'catalog.yaml'),
+          'scope: semantic-model.test-project.us.commerce_eg\n');
+      const soloEg = path.join(solo, 'catalog', 'EntryGroups', 'commerce_eg');
+      fs.mkdirSync(soloEg, {recursive: true});
+      fs.writeFileSync(
+          path.join(soloEg, 'b.yaml'), modelText('sales_orders', 'CancelOrder'));
+      process.chdir(solo);
+      logs = [];
+      expect(await skillsGenerate({out: 'skills', name: 'sales-cancellations'}))
+          .toBe(0);
+      expect(fs.existsSync(
+                 path.join('skills', 'sales-cancellations', 'SKILL.md')))
+          .toBe(true);
+    } finally {
+      process.chdir(dir);
+      fs.rmSync(solo, {recursive: true, force: true});
+    }
   });
 });
-
 
 // The runtime's store is the one the deployments for the selected profile
 // name: those that name it in `profile`, or that name none for `default`.
@@ -237,16 +375,15 @@ describe('createSemanticRuntimes: the store a profile uses', () => {
   });
 
   function logical(deployments: string, source: string): string {
-    return `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-${deployments}    entities:
-      - name: Order
-        source: ${source}
-        primary_key: [key]
-        fields:
-          - { name: key, expression: OrderId }
+    return `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+${deployments}entities:
+  - name: Order
+    source: ${source}
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: OrderId }] } }
 `;
   }
 
@@ -262,12 +399,12 @@ ${deployments}    entities:
     writeModel(
         'commerce.yaml',
         logical(
-            `      - name: bq_prod\n` +
-                `        target: ${BQ}/propertyGraphs/commerce\n` +
-                `        profile: analytical\n` +
-                `      - name: spanner_prod\n` +
-                `        target: ${SPANNER_DB}/graphs/commerce\n` +
-                `        profile: operational\n`,
+            `  - name: bq_prod\n` +
+                `    target: ${BQ}/propertyGraphs/commerce\n` +
+                `    profile: analytical\n` +
+                `  - name: spanner_prod\n` +
+                `    target: ${SPANNER_DB}/graphs/commerce\n` +
+                `    profile: operational\n`,
             `${SPANNER_DB}/tables/Orders`));
     writeModel(
         'commerce.profile.analytical.yaml',
@@ -295,8 +432,8 @@ ${deployments}    entities:
     writeModel(
         'commerce.yaml',
         logical(
-            `      - name: prod\n` +
-                `        target: ${SPANNER_DB}/graphs/commerce\n`,
+            `  - name: prod\n` +
+                `    target: ${SPANNER_DB}/graphs/commerce\n`,
             `${SPANNER_DB}/tables/Orders`));
     const runtime = await runtimeFor();
     expect(runtime.store && storeLine(runtime.store))
@@ -307,10 +444,10 @@ ${deployments}    entities:
     writeModel(
         'commerce.yaml',
         logical(
-            `      - name: bq_prod\n` +
-                `        target: ${BQ}/propertyGraphs/commerce\n` +
-                `      - name: spanner_prod\n` +
-                `        target: ${SPANNER_DB}/graphs/commerce\n`,
+            `  - name: bq_prod\n` +
+                `    target: ${BQ}/propertyGraphs/commerce\n` +
+                `  - name: spanner_prod\n` +
+                `    target: ${SPANNER_DB}/graphs/commerce\n`,
             `${SPANNER_DB}/tables/Orders`));
     const runtime = await runtimeFor();
     expect(runtime.store && storeLine(runtime.store))
@@ -321,10 +458,10 @@ ${deployments}    entities:
     writeModel(
         'commerce.yaml',
         logical(
-            `      - name: spanner_a\n` +
-                `        target: ${SPANNER_DB}/graphs/commerce\n` +
-                `      - name: alloy_b\n` +
-                `        target: ${CLUSTER}/databases/commerce\n`,
+            `  - name: spanner_a\n` +
+                `    target: ${SPANNER_DB}/graphs/commerce\n` +
+                `  - name: alloy_b\n` +
+                `    target: ${CLUSTER}/databases/commerce\n`,
             `${SPANNER_DB}/tables/Orders`));
     const runtime = await runtimeFor();
     expect(runtime.store).toBeUndefined();
@@ -349,8 +486,8 @@ ${deployments}    entities:
     writeModel(
         'commerce.yaml',
         logical(
-            `      - name: alloy_prod\n` +
-                `        target: ${CLUSTER}/databases/commerce\n`,
+            `  - name: alloy_prod\n` +
+                `    target: ${CLUSTER}/databases/commerce\n`,
             `${CLUSTER}/databases/commerce/schemas/public/tables/orders`));
     const runtime = await runtimeFor();
     expect(runtime.store && storeLine(runtime.store))
@@ -364,8 +501,8 @@ ${deployments}    entities:
     writeModel(
         'commerce.yaml',
         logical(
-            `      - name: alloy_prod\n` +
-                `        target: ${CLUSTER}/databases/commerce\n`,
+            `  - name: alloy_prod\n` +
+                `    target: ${CLUSTER}/databases/commerce\n`,
             `${CLUSTER}/databases/commerce/schemas/public/tables/orders`));
     const runtime = await runtimeFor();
     expect(runtime.store).toBeUndefined();
@@ -421,10 +558,10 @@ ${deployments}    entities:
                'commerce.yaml',
                modelText('commerce', 'IssueCredit')
                    .replace(
-                       `        target: ${spannerGraph}\n`,
-                       `        target: ${spannerGraph}\n` +
-                           `      - name: second\n` +
-                           `        target: ${second}\n`));
+                       `    target: ${spannerGraph}\n`,
+                       `    target: ${spannerGraph}\n` +
+                           `  - name: second\n` +
+                           `    target: ${second}\n`));
            expect(await skillsGenerate({out: 'skills'})).toBe(1);
            expect(logs.join('\n')).toContain(error);
            expect(fs.existsSync(path.join('skills', 'commerce'))).toBe(false);
@@ -432,24 +569,23 @@ ${deployments}    entities:
        });
 
   // A vanilla model lists its deployments in a GOOGLE block. Push rejects a
-  // target in no accepted form and a block that is not JSON, so no skill is
-  // written that says the model has no store.
-  test('skills-generate fails when a GOOGLE block lists a target in no accepted form or is not JSON',
+  // target in no accepted form and a block whose data is not a mapping, so no
+  // skill is written that says the model has no store.
+  test('skills-generate fails when a GOOGLE block lists a target in no accepted form or has non-mapping data',
        async () => {
          const typo = `${SPANNER}/database/commerce/graphs/commerce`;
-         const vanilla = (data: string) => `version: "0.2.0.dev0"
-semantic_model:
-  - name: commerce
-    custom_extensions:
-      - vendor_name: GOOGLE
-        data: '${data}'
-    datasets:
-      - name: Order
-        source: ${SPANNER_DB}/tables/Orders
-        primary_key: [key]
-        fields:
-          - name: key
-            expression: {dialects: [{dialect: ANSI_SQL, expression: OrderId}]}
+         const vanilla = (data: string) => `version: "0.3.0.dev0"
+name: commerce
+nonportable_extensions:
+  - vendor_name: GOOGLE
+    data: ${data}
+datasets:
+  - name: Order
+    source: ${SPANNER_DB}/tables/Orders
+    primary_key: [key]
+    fields:
+      - name: key
+        expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: OrderId}]}
 `;
          const listed = (uris: string[]) => JSON.stringify(
              {deployments: uris.map((target, i) => ({name: `d${i + 1}`, target}))});
@@ -463,13 +599,12 @@ semantic_model:
                   notAccepted('d2'),
                 ],
                 [
-                  '{not-json',
+                  "'not-an-object'",
                   `Error: Model document '${
                       path.join('catalog', 'EntryGroups', 'commerce_eg',
                                 'commerce.yaml')}': Semantic model load ` +
-                      "error: model 'commerce': the " +
-                      "'data' of a GOOGLE custom_extensions block must be a " +
-                      'JSON object.',
+                      "error: model 'commerce': 'data' of entry 1 of " +
+                      "'nonportable_extensions' is 'not-an-object'; it takes a mapping",
                 ],
               ]) {
            logs = [];
@@ -484,12 +619,12 @@ semantic_model:
   test('gives push\'s error for the tables outside the database the deployment targets', async () => {
     writeModel('orders.yaml', modelText('commerce', 'IssueCredit')
         .replace('databases/commerce/tables/Orders', 'databases/other/tables/Orders')
-        .replace('    actions:', `      - name: Customer
-        source: ${SPANNER}/databases/other/tables/Customers
-        primary_key: [key]
-        fields:
-          - { name: key, expression: CustomerId }
-    actions:`));
+        .replace('actions:', `  - name: Customer
+    source: ${SPANNER}/databases/other/tables/Customers
+    primary_key: [key]
+    fields:
+      - { name: key, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: CustomerId }] } }
+actions:`));
     expect(await skillsGenerate({out: 'skills'})).toBe(1);
     expect(logs.filter(l => l.startsWith('Error:'))).toEqual([
       "Error: [orders] deployment 'prod' targets Spanner database " +
@@ -504,12 +639,12 @@ semantic_model:
   // the profile does not bind.
   test('names the model file\'s table for an entity the profile leaves out', async () => {
     writeModel('commerce.yaml', modelText('commerce', 'IssueCredit')
-        .replace(/        executor:\n(.*\n){3}/, '')
+        .replace(/    executor:\n(.*\n){3}/, '')
         .replace(
-            `      - name: prod\n        target: ${SPANNER}/databases/commerce/` +
+            `  - name: prod\n    target: ${SPANNER}/databases/commerce/` +
                 'graphs/commerce',
-            `      - name: ops\n        target: ${SPANNER}/databases/other/` +
-                'graphs/commerce\n        profile: ops'));
+            `  - name: ops\n    target: ${SPANNER}/databases/other/` +
+                'graphs/commerce\n    profile: ops'));
     writeModel('commerce.profile.ops.yaml', 'name: ops\nentities: []\n');
     expect(await skillsGenerate({out: 'skills', profile: 'ops'})).toBe(1);
     expect(logs.filter(l => l.startsWith('Error:'))).toEqual([
@@ -547,10 +682,10 @@ semantic_model:
          writeModel(
              'commerce.yaml',
              modelText('commerce', 'IssueCredit')
-                 .replace(/        executor:\n(.*\n){3}/, '')
+                 .replace(/    executor:\n(.*\n){3}/, '')
                  .replace(
-                     '      - name: prod\n',
-                     '      - name: prod\n        profile: prod\n'));
+                     '  - name: prod\n',
+                     '  - name: prod\n    profile: prod\n'));
          writeModel('commerce.profile.prod.yaml', `name: prod
 entities:
   - name: Order
@@ -568,7 +703,6 @@ actions:
          expect(skill).toContain('- Store: `acme-ops/prod/commerce`');
        });
 });
-
 
 describe('createSemanticRuntimes: a column binding is read in the store\'s SQL', () => {
   const CLUSTER =
@@ -593,23 +727,22 @@ describe('createSemanticRuntimes: a column binding is read in the store\'s SQL',
   // A supertype, and a subtype that inherits its field `flags`.
   function hierarchy(target: string, table: (name: string) => string,
                      flags: string): string {
-    return `version: "0.2.0.dev0/google"
-semantic_model:
-  - name: commerce
-    deployments:
-      - name: prod
-        target: ${target}
-    entities:
-      - name: person
-        source: ${table('person')}
-        primary_key: [id]
-        fields:
-          - { name: id, expression: id }
-          - { name: flags, expression: ${JSON.stringify(flags)} }
-      - name: customer
-        extends: [person]
-        source: ${table('customer')}
-        primary_key: [id]
+    return `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - name: prod
+    target: ${target}
+entities:
+  - name: person
+    source: ${table('person')}
+    primary_key: [id]
+    fields:
+      - { name: id, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: id }] } }
+      - { name: flags, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: ${JSON.stringify(flags)} }] } }
+  - name: customer
+    extends: [person]
+    source: ${table('customer')}
+    primary_key: [id]
 `;
   }
 
@@ -642,8 +775,8 @@ semantic_model:
         `${CLUSTER}/databases/commerce`,
         name => `${CLUSTER}/databases/commerce/schemas/public/tables/${name}`,
         'flags').replace(
-        '          - { name: flags, expression: "flags" }\n',
-        `          - name: amount\n            expression:\n              dialects: ${amount}\n`);
+        '      - { name: flags, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: "flags" }] } }\n',
+        `      - name: amount\n        expression:\n          nonportable_dialects: ${amount}\n`);
     writeModel('commerce.yaml', model(
         '[{dialect: BIGQUERY, expression: "amount_usd -- in dollars"}, ' +
         '{dialect: ALLOYDB, expression: amount_cents}]'));
@@ -711,6 +844,9 @@ describe('demo/semantic-model/skill/', () => {
           const profileText = fs.readFileSync(
               path.join(entryGroupDir, `commerce.profile.${profileName}.yaml`),
               'utf8');
+          const profileSpec = loadProfileFile(profileText, profileName);
+          expect(validateProfileCompleteness(baseModel, profileSpec))
+              .toEqual([]);
           const applied = applyProfileFile(baseModel, profileText, profileName);
           expect('error' in applied).toBe(false);
           if ('error' in applied) return;
@@ -748,8 +884,7 @@ describe('entities_exclude in createSemanticRuntimes and skills-generate', () =>
   const BQ = (t: string) => `bigquery.googleapis.com/projects/acme-analytics/datasets/sales/tables/${t}`;
   const THIRD_PARTY = 'projects/p/locations/us/entryGroups/ext/entries/sf_fulfillments';
 
-  test('omits excluded leaves, third-party sources, excluded metrics, and label-only ancestors while keeping inherited fields', () =>
-    withOssie03('1', async () => {
+  test('omits excluded leaves, third-party sources, excluded metrics, and label-only ancestors while keeping inherited fields', async () => {
       writeModel('commerce.yaml', `version: "0.3.0.dev0/google"
 name: commerce
 description: Orders and VIP accounts.
@@ -858,5 +993,68 @@ entities_exclude: [Account]
 `);
       expect(await createSemanticRuntimes({path: dir, profile: 'ops', ctx: CTX}))
           .toEqual({error: expect.stringContaining("binds entity 'fulfillments' to third-party table")});
-    }));
+    });
+});
+
+describe('unselected deployed profile checks in skills-generate', () => {
+  test('validates non-action structure on unselected deployed profiles while skipping their action overrides and apply checks (b/601352639)', async () => {
+    writeModel('commerce.yaml', `version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: Account
+    source: ${SPANNER}/databases/commerce/tables/Accounts
+    primary_key: [account_id]
+    fields:
+      - name: account_id
+        datatype: String
+        expression:
+          nonportable_dialects: [{dialect: ANSI_SQL, expression: AccountId}]
+actions:
+  - name: rename_account
+    parameters:
+      - {name: account_id, concept: Account, field: account_id}
+    executor:
+      mcp: {server: ops-server, tool: rename_account}
+deployments:
+  - name: spanner_default
+    target: ${SPANNER}/databases/commerce/graphs/g_default
+  - name: spanner_other
+    target: ${SPANNER}/databases/commerce/graphs/g_other
+    profile: other
+`);
+    // Unselected deployed profile with an undeclared action override and an
+    // unknown action key still passes skills-generate when default is selected
+    // (confirming loadProfileFile skips actions on unselected profiles).
+    writeModel('commerce.profile.other.yaml', `name: other
+entities:
+  - name: Account
+    fields:
+      - name: account_id
+        expression:
+          nonportable_dialects: [{dialect: ANSI_SQL, expression: AccountId}]
+actions:
+  - name: undeclared_action
+    unknown_action_key: true
+    executor:
+      mcp: {server: "", tool: ""}
+`);
+    const outDir = path.join(dir, 'skills-unselected');
+    expect(await skillsGenerate({out: outDir})).toBe(0);
+    expect(fs.existsSync(path.join(outDir, 'commerce', 'SKILL.md'))).toBe(true);
+
+    // An unknown non-action key on the unselected deployed profile fails skills-generate.
+    writeModel('commerce.profile.other.yaml', `name: other
+bogus_key: true
+entities:
+  - name: Account
+    source: ${SPANNER}/databases/commerce/tables/Accounts
+    fields:
+      - name: account_id
+        expression:
+          nonportable_dialects: [{dialect: ANSI_SQL, expression: AccountId}]
+`);
+    expect(await createSemanticRuntimes({path: dir, ctx: CTX}))
+        .toEqual({error: expect.stringContaining('bogus_key')});
+    expect(await skillsGenerate({out: path.join(dir, 'skills-bad'), force: true})).toBe(1);
+  });
 });

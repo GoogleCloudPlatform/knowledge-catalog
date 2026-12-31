@@ -5,10 +5,7 @@
 
 import {expect} from 'bun:test';
 
-import {pinOssie03} from '../../libts/ossie03';
-import {at, CUSTOMER, err, has, scenarios, SPANNER, SPANNER_CUSTOMER, spannerGraph, when} from './harness';
-
-pinOssie03('0');
+import {ansi, at, CUSTOMER, err, has, scenarios, SPANNER, SPANNER_CUSTOMER, spannerGraph, when} from './harness';
 
 const BAD_NAME = has("deployment 'sp' targets Spanner graph 'my-graph', but");
 
@@ -18,15 +15,15 @@ const GRAPH = {
   deployments: [{name: 'sp', target: spannerGraph('g')}],
   entities: [{
     name: 'employee', source: `${SPANNER}/tables/employees`,
-    primary_key: ['id'], unique_keys: [['dept']],
-    fields: [{name: 'id', expression: 'id'}, {name: 'code', expression: 'dept'}],
+    primary_key: ['id'], unique_keys: [['code']],
+    fields: [{name: 'id', expression: ansi('id')}, {name: 'code', expression: ansi('dept')}],
   }, {
     name: 'purchase', source: `${SPANNER}/tables/Order`, primary_key: ['order'],
-    fields: [{name: 'order', expression: 'order'}, {name: 'code', expression: 'by'}],
+    fields: [{name: 'order', expression: ansi('order')}, {name: 'code', expression: ansi('by')}],
   }],
   relationships: [{
     name: 'placed_by', from: 'purchase', to: 'employee',
-    from_columns: ['by'], to_columns: ['dept'],
+    from_columns: ['code'], to_columns: ['code'],
   }],
 };
 // The queries of the graph check, by what they read.
@@ -111,9 +108,11 @@ scenarios('a Spanner graph', [
       // at its end, and the query follows it after a blank line.
       entities: [{
         ...GRAPH.entities[0],
-        fields: [{name: 'id', expression: 'id'},
-                 {name: 'code', expression: 'SUBSTR(id, 1, 3)'}],
+        unique_keys: undefined,
+        fields: [{name: 'id', expression: ansi('id')},
+                 {name: 'code', expression: ansi('SUBSTR(id, 1, 3)')}],
       }, GRAPH.entities[1]],
+      relationships: [],
       code: 1, nothingWritten: true,
       services: {
         executeQuery: when(
@@ -198,6 +197,47 @@ scenarios('a Spanner graph', [
           `${at('sp')}: could not open a session on Spanner database ` +
           'test-project/i/db to check the graph before anything is written: ' +
           'Permission denied.')],
+    }],
+  },
+  {
+    name: 'is refused before the catalog write and under --validate-only when an existing property graph differs only in letter case, and deploys on exact-case match',
+    ...GRAPH,
+    deployments: [{name: 'sp', target: spannerGraph('GCASE')}],
+    services: {
+      executeQuery: (_s: string, sql: string, opts: any) => {
+        if (isKeys(sql)) return keyRows(true);
+        if (!isNames(sql)) return undefined;
+        // Verify the SQL queries INFORMATION_SCHEMA.PROPERTY_GRAPHS excluding
+        // exact-case matches, then simulate an existing graph named 'gcase'.
+        expect(sql).toContain('INFORMATION_SCHEMA.PROPERTY_GRAPHS');
+        expect(sql).toContain("PROPERTY_GRAPH_SCHEMA = '' AND PROPERTY_GRAPH_NAME != @graph");
+        const graph = String(opts?.params?.graph ?? '');
+        const existing = 'gcase';
+        const clash = existing !== graph &&
+            existing.toLowerCase() === graph.toLowerCase();
+        return {
+          status: 200,
+          result: {rows: clash ? [['property graph', existing]] : []},
+        };
+      },
+    },
+    errors: [err(
+        `${at('sp')}: Spanner database test-project/i/db already has a ` +
+        "property graph named 'gcase'. Spanner cannot replace a property " +
+        "graph under a different letter case; use 'gcase' to replace it, or " +
+        'rename the graph in the target.')],
+    then: [{
+      flags: {validateOnly: true},
+      code: 1, nothingWritten: true,
+      errors: [err(
+          `${at('sp')}: Spanner database test-project/i/db already has a ` +
+          "property graph named 'gcase'. Spanner cannot replace a property " +
+          "graph under a different letter case; use 'gcase' to replace it, " +
+          'or rename the graph in the target.')],
+    }, {
+      deployments: [{name: 'sp', target: spannerGraph('gcase')}],
+      code: 0,
+      events: ['preflight', 'apply', 'deploy sp'],
     }],
   },
 ], {code: 1, nothingWritten: true, events: ['preflight']});

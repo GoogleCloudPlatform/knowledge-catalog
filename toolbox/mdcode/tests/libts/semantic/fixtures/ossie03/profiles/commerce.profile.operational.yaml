@@ -1,0 +1,23 @@
+# A second binding profile over the same logical model (commerce.yaml), so one
+# logical declaration yields two physical realizations. The operational store
+# lays the data out differently with different tables, column names, and
+# deployment target, while inheriting the model's field-named keys and join
+# fields. It binds `segment` (so `segment_count`, pruned under `analytical`, is
+# available here) and leaves `amount` unbound (so `total_amount`, available
+# under `analytical`, is pruned here). Read this golden beside the analytical
+# one: the two answer different questions from one model.
+name: operational
+entities:
+  - name: Customer
+    source: bigquery.googleapis.com/projects/acme-ops/datasets/ops/tables/dim_customer
+    fields:
+      - { name: id, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: cust_key }] } }
+      - { name: name, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: cust_name }] } }
+      - { name: segment, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: cust_segment }] } }
+  - name: Order
+    source: bigquery.googleapis.com/projects/acme-ops/datasets/ops/tables/fct_order
+    fields:
+      - { name: id, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: order_key }] } }
+      - { name: customerId, expression: { nonportable_dialects: [{ dialect: ANSI_SQL, expression: cust_key }] } }
+    fields_exclude: [amount]
+metrics_exclude: [total_amount]

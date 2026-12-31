@@ -452,6 +452,13 @@ export interface OssieMetricColumn extends SqlColumn {
   forbidsAggHost?: string;
 }
 
+export interface OssieAggregateFilter {
+  call: string;
+  argEntities: string[];
+  filterEntities: string[];
+  filterHasAgg: boolean;
+}
+
 // Single-pass parse result for a 0.3.0 model-level metric's OSSIE_SQL_2026 text.
 export interface OssieMetricSql {
   columns: OssieMetricColumn[];
@@ -459,16 +466,99 @@ export interface OssieMetricSql {
   invalidAggCalls: OssieAggCall[];
   aggRefs: EntityMetricRef[];
   reached: string[];
+  homeReached: string[];
+  filterCalls: OssieAggregateFilter[];
+}
+
+const isOssieAggregate = (call: OssieCall) => !call.name.quoted &&
+    OSSIE_FUNCTIONS.get(upperAscii(call.name.name))?.kind === 'aggregate';
+const ossieAggregateArgs = (call: OssieCall): OssieNode[] =>
+    [...call.args, ...(call.withinGroup ?? []).map(s => s.expr)];
+const markStrict = (node: OssieNode, out: Set<OssieNode>) => {
+  for (const d of ossieNodes(node)) if (d !== node) out.add(d);
+};
+
+// Collects non-date-part references under `roots`, resolving `AGG(E.m)` and
+// 2-part qualifiers against `index` when supplied. When `skipNestedFilter` is
+// true, skips `FILTER` clauses on nested aggregates so they do not determine an
+// outer aggregate's home entity.
+function collectOssieRefs(
+    roots: readonly OssieNode[], index?: EntityMetricsIndex,
+    skipNestedFilter = true) {
+  const entities: string[] = [];
+  let incomplete = false;
+  let hasRef = false;
+  let hasAgg = false;
+  const skipped = new Set<OssieNode>();
+  const insideAgg = new Set<OssieNode>();
+  for (const d of roots.flatMap(ossieNodes)) {
+    const part = ossieDatePart(d);
+    if (part) skipped.add(part);
+    if (insideAgg.has(d) || skipped.has(d)) continue;
+    if (d.kind === 'functionCall') {
+      const call = d;
+      if (isOssieAggCall(d)) {
+        hasRef = true;
+        hasAgg = true;
+        const ref = index && ossieAggMetricRef(
+            {call: d, written: '', modifier: ossieAggModifier(d), nested: false},
+            index);
+        if (ref && !entities.includes(ref.entity)) entities.push(ref.entity);
+        else if (index && !ref) incomplete = true;
+        markStrict(d, insideAgg);
+      } else if (skipNestedFilter && call.filter && isOssieAggregate(call)) {
+        ossieNodes(call.filter).forEach(f => skipped.add(f));
+      }
+    } else if (d.kind === 'reference') {
+      hasRef = true;
+      if (!index) continue;
+      const e = d.parts.length === 2 ?
+          declaredName(d.parts[0].name, d.parts[0].quoted, index.entities, 'upper') :
+          undefined;
+      if (e === undefined) incomplete = true;
+      else if (!entities.includes(e)) entities.push(e);
+    }
+  }
+  return {entities, incomplete, hasRef, hasAgg};
+}
+
+// Column references `expression` reads in `OSSIE_SQL_2026` for entity
+// inference, skipping `FILTER` clauses on aggregates whose arguments read no
+// reference. Keeps the first two parts of longer paths, matching `sqlColumns`.
+export function ossieInferenceColumns(expression: string): SqlColumn[]|undefined {
+  if (!expression.trim()) return [];
+  const tree = ossieTree(expression);
+  if (!tree) return undefined;
+  const ignored = new Set<OssieNode>();
+  const insideAgg = new Set<OssieNode>();
+  const cols: SqlColumn[] = [];
+  for (const node of ossieNodes(tree)) {
+    const part = ossieDatePart(node);
+    if (part) ignored.add(part);
+    if (node.kind === 'functionCall' && !insideAgg.has(node)) {
+      const call = node;
+      if (isOssieAggCall(node)) markStrict(node, insideAgg);
+      else if (call.filter && isOssieAggregate(call) &&
+               !collectOssieRefs(ossieAggregateArgs(call)).hasRef) {
+        ossieNodes(call.filter).forEach(d => ignored.add(d));
+      }
+    } else if (node.kind === 'reference' && !ignored.has(node)) {
+      const [first, second] = node.parts;
+      cols.push(second ? columnOf(first, second) : columnOf(undefined, first));
+    }
+  }
+  return cols;
 }
 
 // Parses a 0.3.0 model-level metric's OSSIE_SQL_2026 `expression` once and
 // collects non-AGG references, invalid non-nested AGG calls, valid bare
-// `AGG(E.m)` refs, and deduplicated reached entities in source order, or
-// undefined when unreadable.
+// `AGG(E.m)` refs, aggregate FILTER calls, and deduplicated reached entities in
+// source order (`homeReached` omits FILTER clauses on aggregates whose
+// arguments read no reference), or undefined when unreadable.
 export function ossieMetricSql(
     expression: string, index: EntityMetricsIndex): OssieMetricSql|undefined {
   if (!expression.trim()) {
-    return {columns: [], long: [], invalidAggCalls: [], aggRefs: [], reached: []};
+    return {columns: [], long: [], invalidAggCalls: [], aggRefs: [], reached: [], homeReached: [], filterCalls: []};
   }
   const tree = ossieTree(expression);
   if (!tree) return undefined;
@@ -477,11 +567,14 @@ export function ossieMetricSql(
   const invalidAggCalls: OssieAggCall[] = [];
   const aggRefs: EntityMetricRef[] = [];
   const reached: string[] = [];
+  const homeReached: string[] = [];
+  const filterCalls: OssieAggregateFilter[] = [];
   const skipped = new Set<OssieNode>();
   const insideAgg = new Set<OssieNode>();
+  const emptyArgFilter = new Set<OssieNode>();
   const forbidsAggHost = new Map<OssieNode, string>();
-  const addReached = (e: string|undefined) => {
-    if (e !== undefined && !reached.includes(e)) reached.push(e);
+  const addUnique = (list: string[], e: string|undefined) => {
+    if (e !== undefined && !list.includes(e)) list.push(e);
   };
   for (const node of ossieNodes(tree)) {
     const part = ossieDatePart(node);
@@ -502,31 +595,41 @@ export function ossieMetricSql(
           const ref = ossieAggMetricRef(agg, index);
           if (ref) {
             aggRefs.push(ref);
-            addReached(ref.entity);
+            addUnique(reached, ref.entity);
+            if (!emptyArgFilter.has(node)) addUnique(homeReached, ref.entity);
           } else {
             invalidAggCalls.push(agg);
           }
         }
-        // Valid 0.3.0 AGG takes no modifiers, so skip all strict descendants
-        // (arguments and any disallowed FILTER/OVER/WITHIN GROUP clauses).
-        for (const d of ossieNodes(node)) {
-          if (d !== node) insideAgg.add(d);
-        }
+        // Valid 0.3.0 AGG takes no modifiers, so skip all strict descendants.
+        markStrict(node, insideAgg);
       } else if (!insideAgg.has(call)) {
         // Mirror heldProblem's nested-aggregate boundary so bare E.m advice
         // never recommends writing AGG(E.m) where validateOssieSql refuses it.
         const fnName = upperAscii(call.name.name);
-        if (!call.name.quoted && OSSIE_FUNCTIONS.get(fnName)?.kind === 'aggregate') {
+        if (isOssieAggregate(call)) {
+          const argRoots = ossieAggregateArgs(call);
           const forbidden = !call.over ? [
-            ...call.args,
-            ...(call.withinGroup ?? []).map(s => s.expr),
+            ...argRoots,
             ...(call.filter ? [call.filter] : []),
-          ] : call.withinGroup || READ_AS.get(fnName) === 'PERCENTILE_CONT' ? [
-            ...call.args,
-            ...(call.withinGroup ?? []).map(s => s.expr),
-          ] : [];
+          ] : call.withinGroup || READ_AS.get(fnName) === 'PERCENTILE_CONT' ?
+              argRoots :
+              [];
           for (const root of forbidden) {
             for (const d of ossieNodes(root)) forbidsAggHost.set(d, call.name.written);
+          }
+          if (call.filter) {
+            const args = collectOssieRefs(argRoots, index, true);
+            if (!args.hasRef) ossieNodes(call.filter).forEach(d => emptyArgFilter.add(d));
+            const filter = collectOssieRefs([call.filter], index, false);
+            if (!args.incomplete && !filter.incomplete && filter.entities.length) {
+              filterCalls.push({
+                call: call.name.written,
+                argEntities: args.entities,
+                filterEntities: filter.entities,
+                filterHasAgg: filter.hasAgg,
+              });
+            }
           }
         }
       }
@@ -538,14 +641,16 @@ export function ossieMetricSql(
         const host = forbidsAggHost.get(node);
         columns.push(host ? {...columnOf(parts[0], parts[1]), forbidsAggHost: host} :
                             columnOf(parts[0], parts[1]));
-        addReached(
-            declaredName(parts[0].name, parts[0].quoted, index.entities, 'upper'));
+        const entity =
+            declaredName(parts[0].name, parts[0].quoted, index.entities, 'upper');
+        addUnique(reached, entity);
+        if (!emptyArgFilter.has(node)) addUnique(homeReached, entity);
       } else if (parts.length === 1) {
         columns.push(columnOf(undefined, parts[0]));
       }
     }
   }
-  return {columns, long, invalidAggCalls, aggRefs, reached};
+  return {columns, long, invalidAggCalls, aggRefs, reached, homeReached, filterCalls};
 }
 
 // Every reference `expression` reads in `OSSIE_SQL_2026`, split into 1- or
@@ -1242,10 +1347,9 @@ function functionTable(
 // The functions Apache Ossie's expression_language.md lists, in every
 // category (REQUIRED, RECOMMENDED and EXPERIMENTAL), by their names in ASCII
 // upper case, as the spec compares function names in any case, each with the
-// syntax its table writes. DATE_PART is listed only in a code block, and
-// EXISTS_IN only in "Not Supported in Expressions", as the way to filter on a
-// subquery, with no form, so it takes any arguments, written here as
-// `EXISTS_IN(...)`. AGG's forms are checked with entity-scoped metrics
+// syntax its table writes. DATE_PART is listed only in a code block. EXISTS_IN
+// appears only in "Not Supported in Expressions" with no signature, so
+// vocabularyProblem refuses it. AGG's forms are checked with entity-scoped metrics
 // (b/591942009), so it has no shape here. The date-part functions
 // show a listed part, written as the spec's text writes it ("`DATEDIFF`
 // takes it unquoted, as `DATEADD` does ..., while `DATE_TRUNC` takes it as a
@@ -1312,8 +1416,6 @@ const OSSIE_FUNCTIONS: ReadonlyMap<string, OssieFunction> = functionTable([
       'LAG(expr, offset, default) OVER (...)',
       'LEAD(expr, offset, default) OVER (...)', 'FIRST_VALUE(expr) OVER (...)',
       'LAST_VALUE(expr) OVER (...)', 'NTH_VALUE(expr, n) OVER (...)'),
-  // Not Supported in Expressions: the alternative to a subquery.
-  ...ofKind('scalar', 'EXISTS_IN(...)'),
 ], new Map([['LAG', 1], ['LEAD', 1]]));
 
 // The aggregates that take DISTINCT: the SQL:2003 (10.9) general set functions
@@ -1470,9 +1572,8 @@ const OSSIE_CAST_TYPES: ReadonlyMap<string, CastType> = new Map([
 ]);
 
 // The date parts the spec lists for each form that takes one, in upper case:
-// one list for EXTRACT and DATE_PART, one for DATE_TRUNC, and DATE_TRUNC's for
-// DATEDIFF ("`part` is one of the parts of `DATE_TRUNC`"). The spec lists no
-// parts for DATEADD, so only its form is checked (see PART_FORMS).
+// one list for EXTRACT and DATE_PART, and DATE_TRUNC's list for DATE_TRUNC,
+// DATEDIFF and DATEADD (expression_language.md:364, 377-378, 409-411).
 const EXTRACT_PARTS: ReadonlySet<string> = new Set([
   'YEAR', 'QUARTER', 'MONTH', 'WEEK', 'DAY', 'DAYOFWEEK', 'DAYOFYEAR', 'HOUR',
   'MINUTE', 'SECOND', 'MILLISECOND',
@@ -1483,6 +1584,7 @@ const TRUNCATION_PARTS: ReadonlySet<string> = new Set([
 const OSSIE_DATE_PARTS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['EXTRACT', EXTRACT_PARTS], ['DATE_PART', EXTRACT_PARTS],
   ['DATE_TRUNC', TRUNCATION_PARTS], ['DATEDIFF', TRUNCATION_PARTS],
+  ['DATEADD', TRUNCATION_PARTS],
 ]);
 // How each form that takes a date part writes it, as the spec does: "`DATEDIFF`
 // takes it unquoted, as `DATEADD` does (`DATEDIFF(month, ...)`), while
@@ -1547,6 +1649,12 @@ function typedLiteralAdvice(type: OssieTypedLiteral['type']): string {
 const ARGUMENT_ADVICE = `; write one, such as `;
 const ARGUMENT_ENDS =
     [` of scale 0${ARGUMENT_ADVICE}`, ` and at least 1${ARGUMENT_ADVICE}`];
+// The fraction argument index of each percentile function and its refusal tail.
+const PERCENTILE_FRACTION_ARG: ReadonlyMap<string, number> = new Map([
+  ['PERCENTILE_CONT', 0], ['PERCENTILE_DISC', 0], ['APPROX_PERCENTILE', 1],
+]);
+const PERCENTILE_FRACTION_ADVICE =
+    `, which is outside 0 to 1; write a fraction between 0 and 1, inclusive`;
 // The advice for a window its function does not take (see formProblem).
 const FRAME_ADVICE = `; write it without the frame, as `;
 const SORT_KEY_ADVICE = `; write one sort key, such as `;
@@ -1620,14 +1728,13 @@ function metricReservedMessage(isField?: boolean): string {
 // The date part `node` gives a form that takes one: the form, a lazy reader
 // for the part text without comments (called only for a refusal), where it
 // starts, how it is written (a string, a name of one part without quotes, a
-// quoted name, or any other expression), the name or string it spells in
-// ASCII upper case, and its unquoted or quoted spelling when it is a one-part
-// reference. It is EXTRACT's part, whose slot the grammar reads as a name, or
-// the first argument of a call of DATE_PART, DATE_TRUNC, DATEDIFF or DATEADD.
-// Undefined for any other node.
+// quoted name, or any other expression), and the name or string it spells in
+// ASCII upper case. It is EXTRACT's part, whose slot the grammar reads as a
+// name, or the first argument of a call of DATE_PART, DATE_TRUNC, DATEDIFF or
+// DATEADD. Undefined for any other node.
 function datePartOf(node: OssieNode, text: string): {
   form: string; written: () => string; at: number;
-  shape: 'string'|'name'|'quoted'|'other'; part?: string; raw?: string;
+  shape: 'string'|'name'|'quoted'|'other'; part?: string;
 }|undefined {
   if (node.kind === 'extract') {
     return {
@@ -1651,7 +1758,7 @@ function datePartOf(node: OssieNode, text: string): {
     const [name] = first.parts;
     return {
       ...at, shape: name.quoted ? 'quoted' : 'name',
-      part: upperAscii(name.name), raw: name.name,
+      part: upperAscii(name.name),
     };
   }
   return {...at, shape: 'other'};
@@ -1661,13 +1768,7 @@ function datePartOf(node: OssieNode, text: string): {
 // spells in upper case, when `form` takes it, or else the one the spec's
 // examples write, written as `form` takes it.
 function partExample(form: string, part?: string): string {
-  const listed = OSSIE_DATE_PARTS.get(form);
-  // A part with no list is shown as written when it is a name the grammar
-  // reads as one, never a reserved word such as FROM or a literal such as
-  // NULL.
-  const taken = part !== undefined &&
-      (listed ? listed.has(part) :
-                /^[A-Z_][A-Z0-9_]*$/.test(part) && !OSSIE_RESERVED.has(part));
+  const taken = part !== undefined && OSSIE_DATE_PARTS.get(form)!.has(part);
   const word = taken ? part.toLowerCase() :
       PART_FORMS.get(form) === 'string' ? 'month' : 'day';
   return PART_FORMS.get(form) === 'string' ? `'${word}'` : word;
@@ -1953,6 +2054,14 @@ function vocabularyProblem(
             POSITION_ADVICE}`,
       };
     }
+    if (name === 'EXISTS_IN') {
+      return {
+        at: node.name.start,
+        problem: notInOssieSql(
+            `calls ${node.name.written}, which ${OSSIE_SQL} gives no ` +
+            `signature yet`),
+      };
+    }
     const fn = OSSIE_FUNCTIONS.get(name);
     if (!fn) {
       return {
@@ -1964,6 +2073,8 @@ function vocabularyProblem(
     }
     const shaped = shapeProblem(node, name, fn);
     if (shaped) return {at: node.name.start, problem: shaped};
+    const fraction = percentileFractionProblem(node, name, text);
+    if (fraction) return fraction;
   }
   if (node.kind === 'cast') {
     const type = upperAscii(node.type.name.name);
@@ -2041,25 +2152,14 @@ function vocabularyProblem(
           `as a ${part.shape}${partAdvice(part.form, part.part)}`,
     };
   }
-  const listed = OSSIE_DATE_PARTS.get(part.form);
-  if (part.shape === 'other' || (listed && !listed.has(part.part!))) {
+  if (part.shape === 'other' ||
+      !OSSIE_DATE_PARTS.get(part.form)!.has(part.part!)) {
     return {
       at: part.at,
       problem: notInOssieSql(
           `gives ${part.form} the date part ${part.written()}, which is not ` +
           `an ${OSSIE_SQL} date part for ${part.form}`),
     };
-  }
-  if (!listed && part.shape === 'name' && part.raw !== undefined) {
-    const folded = upperOssie(part.raw);
-    if (OSSIE_RESERVED.has(folded)) {
-      return {
-        at: part.at,
-        problem: `'sql' gives ${part.form} the unquoted name ${
-            part.written()} as its date part, whose upper-case form '${
-            folded}' is a reserved word${partAdvice(part.form)}`,
-      };
-    }
   }
   return undefined;
 }
@@ -2141,7 +2241,7 @@ function hasRangeOffset(frame: OssieFrame|undefined): frame is OssieFrame {
 // against 1 using its significant digits and base-10 exponent. This avoids
 // floating-point rounding and exponent expansion. Returns -1 when less than 1,
 // 0 when equal to 1, and 1 when greater than 1.
-function compareUnsignedToOne(literal: string): -1|0|1 {
+export function compareUnsignedToOne(literal: string): -1|0|1 {
   const [mantissa, expPart] = literal.split(/[eE]/);
   const [whole, frac = ''] = mantissa.split('.');
   const digits = whole + frac;
@@ -2152,6 +2252,30 @@ function compareUnsignedToOne(literal: string): -1|0|1 {
   if (scale !== 0n) return scale < 0n ? -1 : 1;
   if (digits[first] !== '1') return 1;
   return /[1-9]/.test(digits.slice(first + 1)) ? 1 : 0;
+}
+
+// Rejects a literal percentile fraction outside 0 to 1 inclusive using exact
+// decimal comparison via `compareUnsignedToOne`.
+function percentileFractionProblem(node: OssieCall, name: string, text: string) {
+  const idx = PERCENTILE_FRACTION_ARG.get(name);
+  const arg = idx !== undefined ? node.args[idx] : undefined;
+  if (!arg) return undefined;
+  let negative = false;
+  let cur: OssieNode = arg;
+  while (cur.kind === 'parenthesized' || cur.kind === 'unary') {
+    if (cur.kind === 'unary' && cur.op === '-') negative = !negative;
+    cur = cur.kind === 'parenthesized' ? cur.inner : cur.operand;
+  }
+  if (cur.kind !== 'literal' || cur.type !== 'number' ||
+      !/[1-9]/.test(cur.text.split(/[eE]/)[0]) ||
+      (!negative && compareUnsignedToOne(cur.text) <= 0)) {
+    return undefined;
+  }
+  return {
+    at: arg.start,
+    problem: `'sql' calls ${node.name.written} with the fraction ${
+        adviceText(text.slice(arg.start, arg.end))}${PERCENTILE_FRACTION_ADVICE}`,
+  };
 }
 
 // The bounds of `frame`: its first, its last (the current row for a frame of
@@ -2644,7 +2768,8 @@ export interface OssieSqlOptions {
  *   quoted name is a delimited identifier, never a built-in function, and
  *   the spec calls comparing quoted and unquoted names DB specific, so no
  *   quoted spelling is portable. Nor may a call name METRIC, POSITION,
- *   which the spec writes only with IN, or a function the spec does not
+ *   which the spec writes only with IN, EXISTS_IN, which has no signature yet,
+ *   or a function the spec does not
  *   list, nor call a listed one other than as the spec writes it: with the
  *   arguments its forms take, `*` only in COUNT(*), DISTINCT only on the
  *   aggregates that take it, WITHIN GROUP on PERCENTILE_CONT and
@@ -2657,7 +2782,8 @@ export interface OssieSqlOptions {
  *   time zone offsets. EXTRACT,
  *   DATE_PART, DATE_TRUNC, DATEDIFF and DATEADD take their part as the spec
  *   writes it: a string for DATE_TRUNC and DATE_PART, a name without quotes
- *   for the others, and one the spec lists where it lists them.
+ *   for the others, and one the spec lists for it. Percentile calls with a
+ *   literal fraction outside 0 to 1 inclusive are refused.
  *   These names match the spec's lists in ASCII letter case only.
  * - In text order, a quoted name holds at least one character (SQL:2003 5.2
  *   Format), and an unquoted regular identifier's Unicode case-normal form may
@@ -2725,8 +2851,7 @@ export function validateOssieSql(
   // Empty quoted names (SQL:2003 5.2 Format) and unquoted regular identifiers
   // whose Unicode case-normal form is an Ossie reserved word (SQL:2003 5.2 SR
   // 26) are checked in text order after vocabularyProblem, which already
-  // refuses invalid call names, CAST types, and date parts, including
-  // reserved-word folds in DATEADD's open date-part slot.
+  // refuses invalid call names, CAST types, and date parts.
   const sourceColumns = opts.entityMetric ?
       new Set(nodes.flatMap(
           node => node.kind === 'reference' && node.parts.length === 2 &&
@@ -2789,7 +2914,7 @@ export function holdsOssieSqlError(problem: string): boolean {
     CAST_SCALE_ADVICE,
     typedLiteralAdvice('DATE'), typedLiteralAdvice('TIME'),
     typedLiteralAdvice('TIMESTAMP'), typedLiteralAdvice('TIMESTAMP_NTZ'),
-    ...ARGUMENT_ENDS,
+    ...ARGUMENT_ENDS, PERCENTILE_FRACTION_ADVICE,
     FRAME_ADVICE, SORT_KEY_ADVICE, ROWS_OFFSET_ADVICE, RANGE_OFFSET_ADVICE,
     BOUND_ORDER_ADVICE,
     FRAME_START_ADVICE, FRAME_END_ADVICE, AGGREGATE_ONCE_ADVICE,

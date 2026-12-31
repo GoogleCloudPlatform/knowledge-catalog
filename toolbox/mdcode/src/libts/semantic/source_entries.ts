@@ -76,6 +76,29 @@ export interface SourceReaders {
 // set, is said after the message that no location had the entry.
 type Checked<T> = {result: T; unfound?: string}|{problem: string};
 
+function sourceUses(
+    model: Pick<SemanticModel, 'entities'|'profiles'>):
+    Array<{entity: string; profile: string; table: SourceTable}> {
+  const uses: Array<{entity: string; profile: string; table: SourceTable}> = [];
+  const use = (entity: string, profile: string, source: string|undefined) => {
+    const table = source ? sourceTableOf(source) : undefined;
+    if (table) uses.push({entity, profile, table});
+  };
+  for (const e of model.entities) {
+    if (!e.abstract) use(e.name, DEFAULT_PROFILE, writtenSource(e));
+  }
+  for (const p of model.profiles ?? []) {
+    for (const b of p.entities) use(b.name, p.name, b.source);
+  }
+  return uses;
+}
+
+// True when `sourceEntryErrors` has at least one table to look up for `model`.
+export function hasCheckedSources(
+    model: Pick<SemanticModel, 'entities'|'profiles'>): boolean {
+  return sourceUses(model).length > 0;
+}
+
 // One message for each entity, in the inline bindings (named `default`) or in
 // a profile, whose source names a table with no Knowledge Catalog entry, in
 // that order. Then one message for each of those profiles whose BigQuery and
@@ -111,17 +134,7 @@ export async function sourceEntryErrors(
         SemanticModel,
         'name'|'version'|'messageFlavor'|'entities'|'profiles'>,
     readers: SourceReaders): Promise<string[]> {
-  const uses: Array<{entity: string; profile: string; table: SourceTable}> = [];
-  const use = (entity: string, profile: string, source: string|undefined) => {
-    const table = source ? sourceTableOf(source) : undefined;
-    if (table) uses.push({entity, profile, table});
-  };
-  for (const e of model.entities) {
-    if (!e.abstract) use(e.name, DEFAULT_PROFILE, writtenSource(e));
-  }
-  for (const p of model.profiles ?? []) {
-    for (const b of p.entities) use(b.name, p.name, b.source);
-  }
+  const uses = sourceUses(model);
 
   const catalogAndInstanceReads = new Map<string, Promise<unknown>>();
   const locations = new Map<string, Promise<Checked<string[]>>>();

@@ -31,7 +31,9 @@ import {
   linkTypeId,
   sameLinkReferences,
 } from '../../../src/libts/semantic/kc_entries';
+import {semanticAspectTypes} from '../../../src/libts/semantic/kc_read';
 import {KcResources} from '../../../src/libts/semantic/knowledge_catalog';
+import {withOssie03KcMetadata} from '../ossie03';
 
 const MODEL_TYPE =
     'projects/dataplex-types/locations/global/entryTypes/semantic-model';
@@ -324,6 +326,81 @@ describe(
                   'sales/entities/customer',
             ]);
           });
+
+      test(
+          'excludes non-semantic entries whose IDs match ownedPrefixes or ' +
+              'anchorId while keeping semantic types and EntryReferences',
+          () => {
+            const shopResources: KcResources = {
+              entries: [],
+              entryLinks: [],
+              ownedPrefixes: [
+                'shop.entities.',
+                'shop/entities/',
+                'shop/metrics/',
+                'shop/relationships/',
+              ],
+              warnings: [],
+            };
+            const shopAnchor: KcAnchor = {
+              anchorId: 'shop',
+              ownedPrefixes: ['shop.', 'shop/'],
+            };
+            const docType =
+                'projects/dataplex-types/locations/global/entryTypes/document';
+            const conceptType =
+                'projects/dataplex-types/locations/global/entryTypes/concept';
+            const nonSemanticEntries: Entry[] = [
+              makeEntry('shop', docType),
+              makeEntry('shop/entities/Help', docType),
+              makeEntry('shop.entities.Help', conceptType),
+              makeEntry('shop/metrics/KPI', 'generic'),
+              makeEntry('shop/relationships/Notes', 'semantic'),
+              makeEntry('shop/entities/S', 'semantics'),
+              makeEntry('shop/entities/Empty', ''),
+            ];
+            for (const entry of nonSemanticEntries) {
+              expect(isEntryOwner(shopResources, entry)).toBe(false);
+              expect(isEntryOwner(shopAnchor, entry)).toBe(false);
+            }
+            const missingTypeEntry = {
+              name:
+                  'projects/dest/locations/us/entryGroups/eg/entries/' +
+                  'shop/entities/MissingType',
+            } as Entry;
+            expect(isEntryOwner(shopResources, missingTypeEntry)).toBe(false);
+            expect(isEntryOwner(shopAnchor, missingTypeEntry)).toBe(false);
+            expect(
+                collectOwnedEntries(
+                    shopResources, [...nonSemanticEntries, missingTypeEntry]))
+                .toEqual([]);
+            expect(
+                collectOwnedEntries(
+                    shopAnchor, [...nonSemanticEntries, missingTypeEntry]))
+                .toEqual([]);
+
+            const semanticEntries: Entry[] = [
+              makeEntry('shop/entities/Orders', ENTITY_TYPE),
+              makeEntry('shop/metrics/Rev', METRIC_TYPE),
+              makeEntry('shop.entities.Action', ACTION_TYPE),
+              makeEntry('shop.entities.Rule', CONSTRAINT_TYPE),
+              makeEntry('shop/relationships/R', RELATIONSHIP_TYPE),
+              makeEntry('shop/entities/Future',
+                        'projects/p/locations/global/entryTypes/semantic-new'),
+            ];
+            for (const entry of semanticEntries) {
+              expect(isEntryOwner(shopResources, entry)).toBe(true);
+              expect(isEntryOwner(shopAnchor, entry)).toBe(true);
+            }
+            expect(isEntryOwner(shopAnchor, makeEntry('shop', MODEL_TYPE)))
+                .toBe(true);
+
+            const link = makeLink(
+                'shop-link', SEMANTIC_RELATIONSHIP_LINK_TYPE,
+                ['shop/entities/Orders', 'shop/entities/Customers']);
+            expect(isLinkOwner(shopResources, link)).toBe(true);
+            expect(isLinkOwner(shopAnchor, link)).toBe(true);
+          });
     });
 
 describe('entryAspectKeys', () => {
@@ -331,7 +408,7 @@ describe('entryAspectKeys', () => {
   test(
       'entryAspectKeys lists the keys of each entry kind, with a field\'s ' +
           'keys as wildcards',
-      () => {
+      () => withOssie03KcMetadata('0', () => {
         const entity = makeEntry('sales/entities/orders', ENTITY_TYPE, {
           'dataplex-types.global.semantic-entity': {data: {}},
           'dataplex-types.global.schema': {data: {}},
@@ -385,12 +462,12 @@ describe('entryAspectKeys', () => {
               'dataplex-types.global.semantic-extensions',
               'dataplex-types.global.overview',
             ]));
-      });
+      }));
 
   test(
       'entryAspectKeys respects systemTypeProject and systemTypeLocation ' +
           'overrides',
-      () => {
+      () => withOssie03KcMetadata('0', () => {
         const entityEntry = makeEntry('sales/entities/orders', ENTITY_TYPE, {
           'staging-types.us.semantic-entity': {data: {}},
         });
@@ -411,7 +488,44 @@ describe('entryAspectKeys', () => {
           'staging-types.us.semantic-extensions@*',
           'staging-types.us.overview@*',
         ]));
+      }));
+
+  test('entryAspectKeys gates semantic-extended-metadata behind KCMD_OSSIE_0_3_KC_METADATA while semanticAspectTypes always requests it on entity and metric', () => {
+    const entity = makeEntry('sales/entities/orders', ENTITY_TYPE);
+    const metric = makeEntry('sales/metrics/revenue', METRIC_TYPE);
+    const model = makeEntry('sales', MODEL_TYPE);
+    const rel = makeEntry('sales/relationships/o2c', RELATIONSHIP_TYPE);
+    const ext = 'projects/dataplex-types/locations/global/aspectTypes/semantic-extended-metadata';
+
+    // Flag off (unset and '0'): entryAspectKeys omits it; semanticAspectTypes includes it on entity and metric only.
+    for (const fMeta of [undefined, '0'] as const) {
+      withOssie03KcMetadata(fMeta, () => {
+        for (const e of [model, entity, metric, rel]) {
+          expect([...entryAspectKeys(e)].some(k => k.includes('semantic-extended-metadata'))).toBe(false);
+        }
+        expect(semanticAspectTypes(ENTITY_TYPE)).toContain(ext);
+        expect(semanticAspectTypes(METRIC_TYPE)).toContain(ext);
+        expect(semanticAspectTypes(MODEL_TYPE)).not.toContain(ext);
+        expect(semanticAspectTypes(RELATIONSHIP_TYPE)).not.toContain(ext);
       });
+    }
+
+    // KC_METADATA=1: entity gets @*, metric gets entry-level, model and relationship get neither.
+    withOssie03KcMetadata('1', () => {
+      expect(entryAspectKeys(entity).has('dataplex-types.global.semantic-extended-metadata@*')).toBe(true);
+      expect(entryAspectKeys(entity).has('dataplex-types.global.semantic-extended-metadata')).toBe(false);
+      expect(entryAspectKeys(metric).has('dataplex-types.global.semantic-extended-metadata')).toBe(true);
+      expect(entryAspectKeys(model).has('dataplex-types.global.semantic-extended-metadata')).toBe(false);
+      expect(entryAspectKeys(rel).has('dataplex-types.global.semantic-extended-metadata')).toBe(false);
+      expect(entryAspectKeys(entity, {systemTypeProject: 'staging-types', systemTypeLocation: 'us'})
+          .has('staging-types.us.semantic-extended-metadata@*')).toBe(true);
+
+      expect(semanticAspectTypes(ENTITY_TYPE)).toContain(ext);
+      expect(semanticAspectTypes(METRIC_TYPE)).toContain(ext);
+      expect(semanticAspectTypes(MODEL_TYPE)).not.toContain(ext);
+      expect(semanticAspectTypes(RELATIONSHIP_TYPE)).not.toContain(ext);
+    });
+  });
 });
 
 describe('sameLinkReferences', () => {

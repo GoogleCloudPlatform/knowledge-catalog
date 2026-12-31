@@ -1212,7 +1212,9 @@ export class CatalogSync {
     } = entryGroupCoordinates(this._snapshot.manifest.source);
     const workspaceRoot =
       this._snapshot.basePath || path.dirname(layout.bundlePath);
-    const baseState = readSyncState(workspaceRoot, entryGroup);
+    const syncStateMode =
+      this._snapshot.layout instanceof SplitLayout ? 'split' : 'okf';
+    const baseState = readSyncState(workspaceRoot, entryGroup, syncStateMode);
 
     const stubs: gcp.Entry[] = [];
     for await (const stub of this._snapshot.manifest.source.entries(this._catalog.context)) {
@@ -1487,12 +1489,16 @@ export class CatalogSync {
       }
     }
     await layout.writeLinks(links);
-    writeSyncState(workspaceRoot, {
-      version: SYNC_STATE_VERSION,
-      entryGroup,
-      updatedAt: new Date().toISOString(),
-      entries: nextEntries,
-    });
+    writeSyncState(
+      workspaceRoot,
+      {
+        version: SYNC_STATE_VERSION,
+        entryGroup,
+        updatedAt: new Date().toISOString(),
+        entries: nextEntries,
+      },
+      syncStateMode,
+    );
 
     const summaryParts: string[] = [];
     if (unchangedCount) summaryParts.push(`${unchangedCount} unchanged`);
@@ -1529,7 +1535,9 @@ export class CatalogSync {
 
     const workspaceRoot =
       this._snapshot.basePath || path.dirname(layout.bundlePath);
-    const baseState = readSyncState(workspaceRoot, entryGroup);
+    const syncStateMode =
+      this._snapshot.layout instanceof SplitLayout ? 'split' : 'okf';
+    const baseState = readSyncState(workspaceRoot, entryGroup, syncStateMode);
 
     const names = await this._snapshot.listEntries();
     const entries: gcp.Entry[] = [];
@@ -1899,12 +1907,16 @@ export class CatalogSync {
           removeConflictRemoteCopy(workspaceRoot, key);
         }
       }
-      writeSyncState(workspaceRoot, {
-        version: SYNC_STATE_VERSION,
-        entryGroup,
-        updatedAt: new Date().toISOString(),
-        entries: nextEntries,
-      });
+      writeSyncState(
+        workspaceRoot,
+        {
+          version: SYNC_STATE_VERSION,
+          entryGroup,
+          updatedAt: new Date().toISOString(),
+          entries: nextEntries,
+        },
+        syncStateMode,
+      );
     }
 
     let linkFailed = 0;

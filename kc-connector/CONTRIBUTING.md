@@ -69,7 +69,8 @@ DataHub "the extractor". Name DataHub only in the README's section
     the recorded output and the expected import file under
     `tests/testdata/SOURCE_NAME/`. Every recipe template must keep TLS and
     authenticated mode active by default using `${ENV_VAR}` placeholders (never
-    commented-out TLS settings, and never active `http://` or `pulsar://` URLs,
+    commented-out TLS settings, and never active `http://`, `pulsar://`,
+    `neo4j://`, `bolt://`, `neo4j+ssc://`, or `bolt+ssc://` URLs,
     `SASL_PLAINTEXT`, `PLAINTEXT`, `NO_AUTH`, `sslmode` of `disable`/`allow`/
     `prefer`, `verify_ssl: false`, or `tls_enabled: false`); document any
     local-testing opt-outs in comments only. `tests/core/recipe_security_test.py`

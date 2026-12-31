@@ -24,9 +24,8 @@
 // This is the only place kcmd looks up a source's dialect. A command looks
 // every such source up once, before it loads the model, and passes the
 // dialects to the load (LoadOptions.sourceDialects). Push, kcmd profiles and
-// the runtime commands look up no source of a model file whose version is a
-// string this kcmd does not support, nor of that file's profile files (see
-// labeledFiles).
+// the runtime commands look up no source of a model file whose version this
+// kcmd does not support, nor of that file's profile files (see labeledFiles).
 
 import * as yaml from 'yaml';
 
@@ -444,30 +443,22 @@ function databaseOfFqn(fqn: string): string|undefined {
 
 // Every Cloud SQL table, Spanner table and third-party entry the model and
 // profile files `texts` write. A Cloud SQL table counts as a resource name or
-// resource URI anywhere, JSON strings included. A Spanner table or an entry
-// name counts as a `source` value in the YAML or in a GOOGLE block's JSON
-// `data`, unless it sits in ai_context, an action parameter's default or
-// another vendor's block. Values are read from the parsed YAML, so a name in a
-// comment is not collected. A YAML document that does not parse, or whose
-// values cannot be read, collects nothing.
+// resource URI anywhere. A Spanner table or an entry name counts as a `source`
+// value in the YAML, unless it sits in ai_context, an action parameter's
+// default or another vendor's block. Values are read from the parsed YAML, so a
+// name in a comment is not collected. A YAML document that does not parse, or
+// whose values cannot be read, collects nothing.
 export function sourcesToLookUp(texts: Iterable<string>): string[] {
   const found = new Set<string>();
   // `key` names the member that holds `value`. `opaque` marks a value whose
   // `source` names no table: one inside ai_context, an action parameter's
-  // default or another vendor's block, or in JSON written anywhere but a
-  // `data` member.
+  // default or another vendor's block.
   const visit = (value: unknown, key?: string, opaque = false): void => {
     if (typeof value === 'string') {
       if (cloudSqlTableOf(value) ||
           (key === 'source' && !opaque &&
            (thirdPartyEntryOf(value) || spannerDatabaseOf(value)))) {
-        found.add(value.trim());
-      } else if (/^\s*[[{]/.test(value)) {
-        try {
-          visit(JSON.parse(value), undefined, opaque || key !== 'data');
-        } catch {
-          // Not JSON: an ordinary string.
-        }
+        found.add(value);
       }
     } else if (Array.isArray(value)) {
       value.forEach(v => visit(v, undefined, opaque));

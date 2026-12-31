@@ -1,0 +1,57 @@
+# Test fixture -- Apache Ossie 0.3.0 (0.3.0.dev0).
+#
+# A metric that cannot become a single BigQuery graph MEASURE is skipped and
+# reported, never emitted as DDL BigQuery would reject. Read the golden's
+# `-- warnings --` block to see each reason; the graph still emits the valid
+# measures and its edge, proving skips are isolated:
+#   - clv     aggregate spans two tables (orders, customers) so it cannot bind to one KEY.
+#   - spread  STDDEV is outside the SUM/AVG/COUNT/MIN/MAX set BigQuery allows in a measure.
+#   - status  metric name collides with an existing field property.
+# `aov`, a ratio of two aggregates on one entity, is one valid measure beside
+# `revenue`.
+
+version: "0.3.0.dev0"
+name: skips
+datasets:
+  - name: orders
+    source: bigquery.googleapis.com/projects/sqlgen-testing/datasets/demo/tables/orders
+    primary_key: [o_orderkey]
+    fields:
+      - name: o_orderkey
+        expression:
+          nonportable_dialects: [{ dialect: BIGQUERY, expression: o_orderkey }]
+      - name: customer_id
+        expression:
+          nonportable_dialects: [{ dialect: BIGQUERY, expression: customer_id }]
+      - name: status
+        expression:
+          nonportable_dialects: [{ dialect: BIGQUERY, expression: status }]
+  - name: customers
+    source: bigquery.googleapis.com/projects/sqlgen-testing/datasets/demo/tables/customers
+    primary_key: [c_custkey]
+    fields:
+      - name: c_custkey
+        expression:
+          nonportable_dialects: [{ dialect: BIGQUERY, expression: c_custkey }]
+relationships:
+  - name: orders_to_customer
+    from: orders
+    to: customers
+    from_columns: [customer_id]
+    to_columns: [c_custkey]
+metrics:
+  - name: revenue
+    expression:
+      nonportable_dialects: [{ dialect: BIGQUERY, expression: SUM(orders.amount) }]
+  - name: clv
+    expression:
+      nonportable_dialects: [{ dialect: BIGQUERY, expression: "SUM(orders.amount) + SUM(customers.balance)" }]
+  - name: aov
+    expression:
+      nonportable_dialects: [{ dialect: BIGQUERY, expression: "SUM(orders.amount) / COUNT(orders.o_orderkey)" }]
+  - name: spread
+    expression:
+      nonportable_dialects: [{ dialect: BIGQUERY, expression: STDDEV(orders.amount) }]
+  - name: status
+    expression:
+      nonportable_dialects: [{ dialect: BIGQUERY, expression: COUNT(orders.status) }]

@@ -9,9 +9,6 @@ import * as path from 'node:path';
 
 import {parseOssie} from '../../../src/libts/semantic/ossie_parser';
 import {validateOssieSql} from '../../../src/libts/semantic/sql_parser';
-import {pinOssie03, withOssie03} from '../ossie03';
-
-pinOssie03('1');
 
 const FIXTURES = path.join(__dirname, 'fixtures', 'ossie', 'compliance');
 
@@ -40,18 +37,14 @@ describe("Ossie's compliance/expressions fixtures", () => {
   });
 
   test.each(VALID)('reads and takes valid %p as a metric sql', sql => {
-    for (const flag of ['1', '0']) {
-      expect(withOssie03(flag, () => parseOssie(sql))).toHaveProperty('tree');
-    }
+    expect(parseOssie(sql)).toHaveProperty('tree');
     const refusal = SEMANTIC_EXCEPTIONS.get(sql);
     expect(validateOssieSql(sql, {isField: false}))
         .toMatchObject(refusal === undefined ? {ok: true} : {error: refusal});
   });
 
   test.each(INVALID)('refuses invalid %p', sql => {
-    for (const flag of ['1', '0']) {
-      expect(withOssie03(flag, () => parseOssie(sql))).toHaveProperty('error');
-    }
+    expect(parseOssie(sql)).toHaveProperty('error');
     for (const isField of [true, false]) {
       const checked = validateOssieSql(sql, {isField});
       expect('error' in checked && checked.error)
@@ -61,14 +54,12 @@ describe("Ossie's compliance/expressions fixtures", () => {
 });
 
 // Apache Ossie's expression language allows Unicode regular identifiers
-// (OssieExpression.g4:253 at apache/ossie#1085) under KCMD_OSSIE_0_3=1, and
-// caps every identifier at 128 characters (expression_language.md:88). With
-// the flag off, regular identifiers stay ASCII for flag-off parity with main.
+// (OssieExpression.g4:253 at apache/ossie#1085) and caps every identifier at
+// 128 characters (expression_language.md:88).
 describe('spec exceptions and Unicode identifiers (expression_language.md:88, OssieExpression.g4:253)', () => {
-  test('takes Unicode regular identifiers under KCMD_OSSIE_0_3=1 and keeps ASCII under KCMD_OSSIE_0_3=0', () => {
+  test('takes Unicode regular identifiers', () => {
     for (const sql of ['café', 'größe', 'número + 1', 'café_total', 'SUM(precio_unitário)']) {
       expect(validateOssieSql(sql, {isField: false})).toMatchObject({ok: true});
-      expect(withOssie03('0', () => parseOssie(sql))).toHaveProperty('error');
     }
     for (const sql of ['"café"', '"número" + 1', '"café_total"', 'SUM("precio_unitário")']) {
       expect(validateOssieSql(sql, {isField: false})).toMatchObject({ok: true});

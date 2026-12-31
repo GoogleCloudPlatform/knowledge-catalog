@@ -260,14 +260,14 @@ bun cleanup.ts
 ## Skill
 
 This demo generates an [Agent Skill](https://agentskills.io) from a semantic
-model with `kcmd skills-generate`, installs it into a coding agent, and gives
-that agent a support request in English. The agent finds the right record and
-performs a write, and the rules that gate the write are settled by the runtime
-rather than by the agent. The skill is a folder of Markdown, so any harness that
-reads the Agent Skill layout takes it as-is — the guide runs the same generated
-bytes through Claude Code and Gemini CLI.
+model with `kcmd skills-generate` and installs the generated Markdown folder
+into coding agents such as Claude Code and Gemini CLI. `kcmd` publishes the
+model and generates the skill without shipping an action runner or rule judge;
+executing writes and enforcing guards belong to the agent host or tool
+framework.
 
-It needs a Spanner instance rather than BigQuery, and Vertex AI, because the
-model states its rules in words and a judge settles them.
+It uses a Spanner instance for the database bindings and includes an AlloyDB
+binding profile for comparison. Vertex AI is needed only if your own agent host
+uses it.
 
 See [semantic-model/skill/README.md](semantic-model/skill/README.md).

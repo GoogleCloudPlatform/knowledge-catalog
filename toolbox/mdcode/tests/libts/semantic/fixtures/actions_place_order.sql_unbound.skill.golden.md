@@ -21,7 +21,7 @@ Never invent an identifier. When you are given a name or a description where an 
 
 ## Finding a record
 
-This skill offers writes, not reads. When you are given a name or a description where an action wants a key, the key has to come from somewhere else: ask the caller, or read the store directly. A key that matches no record costs you the call rather than the data: a statement that writes no rows fails the action and rolls the whole transaction back, so nothing is half-applied and nothing is silently skipped. Guessing a key is therefore safe to be wrong about, and not safe to be right about by accident.
+This skill offers writes, not reads. When you are given a name or a description where an action wants a key, the key has to come from somewhere else: ask the caller, or read the store directly. For a `sql` action, the caller or host executes the statements against the store. Verify the key before writing, and roll back the transaction if a statement matches no rows so a multi-statement action never commits partially.
 
 ## Running an action
 
@@ -38,12 +38,12 @@ Report that rather than retrying.
 
 ## What happens when you call one
 
-Every rule is settled before the write opens a transaction. So a refusal leaves the store exactly as it was, and no rule ever sees the write it gates. There is nothing to undo after a refusal.
+Check every rule before opening a write transaction. When a rule requires refusing or escalating the call, stop without writing so the store stays unchanged.
 
-A call comes back in one of three states, and they are not two:
+Report every call in one of three states:
 
 - **Applied.** The write landed. Say what changed.
-- **Refused.** The write did not happen, and the reason says why. Repeat the reason plainly. If it says a person has to decide, say so and stop -- you cannot approve it yourself, and rephrasing the request to get past a rule is the one thing you must not do.
-- **Unknown.** The statements ran and the commit could not report its outcome. The write may or may not have landed. Do not retry: say that the outcome is unknown and what to check.
+- **Refused.** The write did not happen, and the reason says why. Repeat the reason plainly. If a person must decide, say so and stop. Never approve an escalation yourself or rephrase the request to get past a rule.
+- **Unknown.** The write ran and the commit could not report its outcome. The write may or may not have landed. Do not retry: say that the outcome is unknown and what to check.
 
-A call can also come back applied **and** carry warnings. That means the change landed and a rule still went unmet, or went unchecked. Report both. Reporting only the success tells the caller the write met every rule the model states, which is the one thing it did not.
+A call can also come back applied **and** carry warnings. That means the change landed and an advisory rule went unmet, or went unchecked. Report both the change and the warnings so the caller knows which rules did not hold.

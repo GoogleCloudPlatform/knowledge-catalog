@@ -10,9 +10,7 @@ import {beforeAll, describe, expect, test} from 'bun:test';
 import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model';
 import {googleBlockProfiles, loadModels} from '../../../src/libts/semantic/loader';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
-import {pinOssie03} from '../ossie03';
 
-pinOssie03('1');
 beforeAll(loadSqlEngine);
 
 const LOAD = 'Semantic model load error: ';

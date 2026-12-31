@@ -1,0 +1,2656 @@
+[
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:f662071d146207021a9287f8c79ffe55",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "platform": "redshift",
+          "instance": "analytics-prod",
+          "env": "PROD",
+          "database": "analytics"
+        },
+        "name": "analytics",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941901613,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:f662071d146207021a9287f8c79ffe55",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941901619,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:f662071d146207021a9287f8c79ffe55",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:redshift",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941901619,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:f662071d146207021a9287f8c79ffe55",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Database"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941901619,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:f662071d146207021a9287f8c79ffe55",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941901619,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:3f31e5e78834ad9c3fd1bd51fee0b10b",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:f662071d146207021a9287f8c79ffe55"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941902533,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:3f31e5e78834ad9c3fd1bd51fee0b10b",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "platform": "redshift",
+          "instance": "analytics-prod",
+          "env": "PROD",
+          "database": "analytics",
+          "schema": "pg_automv"
+        },
+        "name": "pg_automv",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941902534,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:3f31e5e78834ad9c3fd1bd51fee0b10b",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941902534,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:3f31e5e78834ad9c3fd1bd51fee0b10b",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:redshift",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941902534,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:3f31e5e78834ad9c3fd1bd51fee0b10b",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Schema"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941902535,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:3f31e5e78834ad9c3fd1bd51fee0b10b",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)"
+          },
+          {
+            "id": "urn:li:container:f662071d146207021a9287f8c79ffe55",
+            "urn": "urn:li:container:f662071d146207021a9287f8c79ffe55"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941902535,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:ff92947ba03b66c7f0f6d0d116614877",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:f662071d146207021a9287f8c79ffe55"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941918255,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:ff92947ba03b66c7f0f6d0d116614877",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "platform": "redshift",
+          "instance": "analytics-prod",
+          "env": "PROD",
+          "database": "analytics",
+          "schema": "sales"
+        },
+        "name": "sales",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941918255,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:ff92947ba03b66c7f0f6d0d116614877",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941918256,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:ff92947ba03b66c7f0f6d0d116614877",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:redshift",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941918256,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:ff92947ba03b66c7f0f6d0d116614877",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Schema"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941918256,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:ff92947ba03b66c7f0f6d0d116614877",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)"
+          },
+          {
+            "id": "urn:li:container:f662071d146207021a9287f8c79ffe55",
+            "urn": "urn:li:container:f662071d146207021a9287f8c79ffe55"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941918256,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.sales.web_sales,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+      "json": {
+        "schemaName": "analytics.sales.web_sales",
+        "platform": "urn:li:dataPlatform:redshift",
+        "version": 0,
+        "created": {
+          "time": 0,
+          "actor": "urn:li:corpuser:unknown"
+        },
+        "lastModified": {
+          "time": 0,
+          "actor": "urn:li:corpuser:unknown"
+        },
+        "hash": "",
+        "platformSchema": {
+          "com.linkedin.schema.MySqlDDL": {
+            "tableSchema": ""
+          }
+        },
+        "fields": [
+          {
+            "fieldPath": "ws_sold_date_sk",
+            "nullable": true,
+            "description": "Foreign key to date_dim.d_date_sk (role: sold date).",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_sold_time_sk",
+            "nullable": true,
+            "description": "Foreign key to time_dim.t_time_sk (role: sold time).",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_ship_date_sk",
+            "nullable": true,
+            "description": "Foreign key to date_dim.d_date_sk (role: ship date).",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_item_sk",
+            "nullable": false,
+            "description": "Foreign key to item.i_item_sk (role: item).",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": [
+                {
+                  "tag": "urn:li:tag:SORT_KEY"
+                }
+              ]
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_bill_customer_sk",
+            "nullable": true,
+            "description": "Foreign key to customer.c_customer_sk (role: bill customer).",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_bill_cdemo_sk",
+            "nullable": true,
+            "description": "Foreign key to customer_demographics.cd_demo_sk (role: bill cdemo).",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_bill_hdemo_sk",
+            "nullable": true,
+            "description": "Foreign key to household_demographics.hd_demo_sk (role: bill hdemo).",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_bill_addr_sk",
+            "nullable": true,
+            "description": "Foreign key to customer_address.ca_address_sk (role: bill addr).",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_ship_customer_sk",
+            "nullable": true,
+            "description": "Foreign key to customer.c_customer_sk (role: ship customer).",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_ship_cdemo_sk",
+            "nullable": true,
+            "description": "Foreign key to customer_demographics.cd_demo_sk (role: ship cdemo).",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_ship_hdemo_sk",
+            "nullable": true,
+            "description": "Foreign key to household_demographics.hd_demo_sk (role: ship hdemo).",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_ship_addr_sk",
+            "nullable": true,
+            "description": "Foreign key to customer_address.ca_address_sk (role: ship addr).",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_web_page_sk",
+            "nullable": true,
+            "description": "Foreign key to web_page.wp_web_page_sk (role: web page).",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_web_site_sk",
+            "nullable": true,
+            "description": "Foreign key to web_site.web_site_sk (role: web site).",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_ship_mode_sk",
+            "nullable": true,
+            "description": "Foreign key to ship_mode.sm_ship_mode_sk (role: ship mode).",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_warehouse_sk",
+            "nullable": true,
+            "description": "Foreign key to warehouse.w_warehouse_sk (role: warehouse).",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_promo_sk",
+            "nullable": true,
+            "description": "Foreign key to promotion.p_promo_sk (role: promo).",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_order_number",
+            "nullable": false,
+            "description": "Order / ticket number stored on the fact (degenerate dimension); lines sharing it form one order.",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_quantity",
+            "nullable": true,
+            "description": "Units sold on the line.",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_wholesale_cost",
+            "nullable": true,
+            "description": "Wholesale cost per unit.",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "NUMERIC(7,2)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_list_price",
+            "nullable": true,
+            "description": "List price per unit.",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "NUMERIC(7,2)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_sales_price",
+            "nullable": true,
+            "description": "Actual sales price per unit.",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "NUMERIC(7,2)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_ext_discount_amt",
+            "nullable": true,
+            "description": "Extended discount amount for the line.",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "NUMERIC(7,2)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_ext_sales_price",
+            "nullable": true,
+            "description": "Extended sales price (quantity x sales price).",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "NUMERIC(7,2)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_ext_wholesale_cost",
+            "nullable": true,
+            "description": "Extended wholesale cost.",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "NUMERIC(7,2)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_ext_list_price",
+            "nullable": true,
+            "description": "Extended list price.",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "NUMERIC(7,2)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_ext_tax",
+            "nullable": true,
+            "description": "Extended tax.",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "NUMERIC(7,2)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_coupon_amt",
+            "nullable": true,
+            "description": "Coupon amount applied.",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "NUMERIC(7,2)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_ext_ship_cost",
+            "nullable": true,
+            "description": "Extended shipping cost.",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "NUMERIC(7,2)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_net_paid",
+            "nullable": true,
+            "description": "Net amount paid (net revenue basis).",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "NUMERIC(7,2)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_net_paid_inc_tax",
+            "nullable": true,
+            "description": "Net paid including tax.",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "NUMERIC(7,2)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_net_paid_inc_ship",
+            "nullable": true,
+            "description": "Net paid including shipping.",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "NUMERIC(7,2)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_net_paid_inc_ship_tax",
+            "nullable": true,
+            "description": "Net paid including shipping and tax.",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "NUMERIC(7,2)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "ws_net_profit",
+            "nullable": true,
+            "description": "Net profit on the line.",
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "NUMERIC(7,2)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941918290,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.sales.web_sales,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "table_type": "TABLE"
+        },
+        "name": "web_sales",
+        "qualifiedName": "analytics.sales.web_sales",
+        "description": "TPC-DS web sales line. A web order is the set of lines sharing ws_order_number (no header table). CockroachDB web_sales and Kafka orders.web carry the same keys.",
+        "created": {
+          "time": 1797263602401
+        },
+        "lastModified": {
+          "time": 1797336206912
+        },
+        "tags": []
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941918293,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.sales.web_sales,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:ff92947ba03b66c7f0f6d0d116614877"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941918293,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.sales.web_sales,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:redshift",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941918294,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.sales.web_sales,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Table"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941918294,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.sales.web_sales,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)"
+          },
+          {
+            "id": "urn:li:container:f662071d146207021a9287f8c79ffe55",
+            "urn": "urn:li:container:f662071d146207021a9287f8c79ffe55"
+          },
+          {
+            "id": "urn:li:container:ff92947ba03b66c7f0f6d0d116614877",
+            "urn": "urn:li:container:ff92947ba03b66c7f0f6d0d116614877"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941918294,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.sales.mv_web_sales_by_site,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+      "json": {
+        "schemaName": "analytics.sales.mv_web_sales_by_site",
+        "platform": "urn:li:dataPlatform:redshift",
+        "version": 0,
+        "created": {
+          "time": 0,
+          "actor": "urn:li:corpuser:unknown"
+        },
+        "lastModified": {
+          "time": 0,
+          "actor": "urn:li:corpuser:unknown"
+        },
+        "hash": "",
+        "platformSchema": {
+          "com.linkedin.schema.MySqlDDL": {
+            "tableSchema": ""
+          }
+        },
+        "fields": [
+          {
+            "fieldPath": "web_site_sk",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "line_count",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "units_sold",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "net_paid",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "NUMERIC(38,2)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941918296,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.sales.mv_web_sales_by_site,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {},
+        "name": "mv_web_sales_by_site",
+        "qualifiedName": "analytics.sales.mv_web_sales_by_site",
+        "description": "Web sales per web site: a materialized view over sales.web_sales, refreshed by every load.",
+        "tags": []
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941918297,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.sales.mv_web_sales_by_site,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:ff92947ba03b66c7f0f6d0d116614877"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941918297,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.sales.mv_web_sales_by_site,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:redshift",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941918297,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.sales.mv_web_sales_by_site,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "View"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941918297,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.sales.mv_web_sales_by_site,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "viewProperties",
+    "aspect": {
+      "json": {
+        "materialized": true,
+        "viewLogic": "CREATE MATERIALIZED VIEW sales.mv_web_sales_by_site AUTO REFRESH NO AS SELECT ws_web_site_sk AS web_site_sk, COUNT(*) AS line_count, SUM(ws_quantity) AS units_sold, SUM(ws_net_paid) AS net_paid FROM sales.web_sales GROUP BY ws_web_site_sk",
+        "viewLanguage": "SQL"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941918298,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.sales.mv_web_sales_by_site,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)"
+          },
+          {
+            "id": "urn:li:container:f662071d146207021a9287f8c79ffe55",
+            "urn": "urn:li:container:f662071d146207021a9287f8c79ffe55"
+          },
+          {
+            "id": "urn:li:container:ff92947ba03b66c7f0f6d0d116614877",
+            "urn": "urn:li:container:ff92947ba03b66c7f0f6d0d116614877"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941918298,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.sales.v_web_sales_by_item,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+      "json": {
+        "schemaName": "analytics.sales.v_web_sales_by_item",
+        "platform": "urn:li:dataPlatform:redshift",
+        "version": 0,
+        "created": {
+          "time": 0,
+          "actor": "urn:li:corpuser:unknown"
+        },
+        "lastModified": {
+          "time": 0,
+          "actor": "urn:li:corpuser:unknown"
+        },
+        "hash": "",
+        "platformSchema": {
+          "com.linkedin.schema.MySqlDDL": {
+            "tableSchema": ""
+          }
+        },
+        "fields": [
+          {
+            "fieldPath": "item_sk",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "product_name",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.StringType": {}
+              }
+            },
+            "nativeDataType": "CHARACTER VARYING(200)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "category",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.StringType": {}
+              }
+            },
+            "nativeDataType": "CHARACTER VARYING(200)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "brand",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.StringType": {}
+              }
+            },
+            "nativeDataType": "CHARACTER VARYING(200)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "current_price",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "NUMERIC(7,2)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "line_count",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "order_count",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "units_sold",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "net_paid",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "NUMERIC(38,2)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "avg_sales_price",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "NUMERIC(38,2)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "last_sold_date_sk",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941918312,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.sales.v_web_sales_by_item,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {},
+        "name": "v_web_sales_by_item",
+        "qualifiedName": "analytics.sales.v_web_sales_by_item",
+        "description": "Web sales per item with the item's name, category and brand: CTE over stg_web_sales joined to analytics_product.item.",
+        "tags": []
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941918313,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.sales.v_web_sales_by_item,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:ff92947ba03b66c7f0f6d0d116614877"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941918313,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.sales.v_web_sales_by_item,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:redshift",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941918313,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.sales.v_web_sales_by_item,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "View"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941918314,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.sales.v_web_sales_by_item,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "viewProperties",
+    "aspect": {
+      "json": {
+        "materialized": false,
+        "viewLogic": " SELECT t.item_sk, i.i_product_name AS product_name, i.i_category AS category, i.i_brand AS brand, i.i_current_price AS current_price, t.line_count, t.order_count, t.units_sold, t.net_paid, t.avg_sales_price, t.last_sold_date_sk\n   FROM ( SELECT s.ws_item_sk AS item_sk, count(*) AS line_count, count(DISTINCT s.ws_order_number) AS order_count, sum(s.ws_quantity) AS units_sold, sum(s.ws_net_paid) AS net_paid, avg(s.ws_sales_price) AS avg_sales_price, \"max\"(s.ws_sold_date_sk) AS last_sold_date_sk\n           FROM sales.stg_web_sales s\n          GROUP BY s.ws_item_sk) t\n   JOIN analytics_product.item i ON i.i_item_sk = t.item_sk",
+        "viewLanguage": "SQL"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941918314,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.sales.v_web_sales_by_item,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)"
+          },
+          {
+            "id": "urn:li:container:f662071d146207021a9287f8c79ffe55",
+            "urn": "urn:li:container:f662071d146207021a9287f8c79ffe55"
+          },
+          {
+            "id": "urn:li:container:ff92947ba03b66c7f0f6d0d116614877",
+            "urn": "urn:li:container:ff92947ba03b66c7f0f6d0d116614877"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941918314,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:5c8d61339a82380202ff501293e0d1e5",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:f662071d146207021a9287f8c79ffe55"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921195,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:5c8d61339a82380202ff501293e0d1e5",
+    "changeType": "UPSERT",
+    "aspectName": "containerProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "platform": "redshift",
+          "instance": "analytics-prod",
+          "env": "PROD",
+          "database": "analytics",
+          "schema": "edge"
+        },
+        "name": "edge",
+        "env": "PROD"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921196,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:5c8d61339a82380202ff501293e0d1e5",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921196,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:5c8d61339a82380202ff501293e0d1e5",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:redshift",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921196,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:5c8d61339a82380202ff501293e0d1e5",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Schema"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921197,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "container",
+    "entityUrn": "urn:li:container:5c8d61339a82380202ff501293e0d1e5",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)"
+          },
+          {
+            "id": "urn:li:container:f662071d146207021a9287f8c79ffe55",
+            "urn": "urn:li:container:f662071d146207021a9287f8c79ffe55"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921197,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.edge.café_ventes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+      "json": {
+        "schemaName": "analytics.edge.café_ventes",
+        "platform": "urn:li:dataPlatform:redshift",
+        "version": 0,
+        "created": {
+          "time": 0,
+          "actor": "urn:li:corpuser:unknown"
+        },
+        "lastModified": {
+          "time": 0,
+          "actor": "urn:li:corpuser:unknown"
+        },
+        "hash": "",
+        "platformSchema": {
+          "com.linkedin.schema.MySqlDDL": {
+            "tableSchema": ""
+          }
+        },
+        "fields": [
+          {
+            "fieldPath": "id",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "INTEGER",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "col with space",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.StringType": {}
+              }
+            },
+            "nativeDataType": "CHARACTER VARYING(40)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "col.with.dot",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.StringType": {}
+              }
+            },
+            "nativeDataType": "CHARACTER VARYING(40)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "日本_col",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.StringType": {}
+              }
+            },
+            "nativeDataType": "CHARACTER VARYING(40)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921200,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.edge.café_ventes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "table_type": "TABLE"
+        },
+        "name": "café_ventes",
+        "qualifiedName": "analytics.edge.café_ventes",
+        "description": "EX-UNI-NAME: unicode table name; columns with a space, a dot and CJK.",
+        "created": {
+          "time": 1797266745551
+        },
+        "tags": []
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921201,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.edge.café_ventes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:5c8d61339a82380202ff501293e0d1e5"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921201,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.edge.café_ventes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:redshift",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921201,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.edge.café_ventes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Table"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921202,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.edge.café_ventes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)"
+          },
+          {
+            "id": "urn:li:container:f662071d146207021a9287f8c79ffe55",
+            "urn": "urn:li:container:f662071d146207021a9287f8c79ffe55"
+          },
+          {
+            "id": "urn:li:container:5c8d61339a82380202ff501293e0d1e5",
+            "urn": "urn:li:container:5c8d61339a82380202ff501293e0d1e5"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921202,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.edge.type_coverage,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+      "json": {
+        "schemaName": "analytics.edge.type_coverage",
+        "platform": "urn:li:dataPlatform:redshift",
+        "version": 0,
+        "created": {
+          "time": 0,
+          "actor": "urn:li:corpuser:unknown"
+        },
+        "lastModified": {
+          "time": 0,
+          "actor": "urn:li:corpuser:unknown"
+        },
+        "hash": "",
+        "platformSchema": {
+          "com.linkedin.schema.MySqlDDL": {
+            "tableSchema": ""
+          }
+        },
+        "fields": [
+          {
+            "fieldPath": "c_smallint",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "SMALLINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "c_integer",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "INTEGER",
+            "recursive": false,
+            "globalTags": {
+              "tags": [
+                {
+                  "tag": "urn:li:tag:DIST_KEY"
+                },
+                {
+                  "tag": "urn:li:tag:SORT_KEY"
+                }
+              ]
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "c_bigint",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "c_decimal",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "NUMERIC(38,10)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "c_real",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "REAL",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "c_double",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "DOUBLE PRECISION",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "c_boolean",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.BooleanType": {}
+              }
+            },
+            "nativeDataType": "BOOLEAN",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "c_char",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.StringType": {}
+              }
+            },
+            "nativeDataType": "CHARACTER(10)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "c_varchar",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.StringType": {}
+              }
+            },
+            "nativeDataType": "CHARACTER VARYING(100)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "c_varchar_max",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.StringType": {}
+              }
+            },
+            "nativeDataType": "CHARACTER VARYING(65535)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "c_date",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.TimeType": {}
+              }
+            },
+            "nativeDataType": "DATE",
+            "recursive": false,
+            "globalTags": {
+              "tags": [
+                {
+                  "tag": "urn:li:tag:SORT_KEY"
+                }
+              ]
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "c_time",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NullType": {}
+              }
+            },
+            "nativeDataType": "TIME WITHOUT TIME ZONE",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "c_timetz",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NullType": {}
+              }
+            },
+            "nativeDataType": "TIME WITH TIME ZONE",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "c_timestamp",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.TimeType": {}
+              }
+            },
+            "nativeDataType": "TIMESTAMP WITHOUT TIME ZONE",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "c_timestamptz",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NullType": {}
+              }
+            },
+            "nativeDataType": "TIMESTAMP WITH TIME ZONE",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "c_super",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NullType": {}
+              }
+            },
+            "nativeDataType": "SUPER",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "c_varbyte",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NullType": {}
+              }
+            },
+            "nativeDataType": "BINARY VARYING(64)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "c_geometry",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NullType": {}
+              }
+            },
+            "nativeDataType": "GEOMETRY",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "c_geography",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NullType": {}
+              }
+            },
+            "nativeDataType": "GEOGRAPHY",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "c_hllsketch",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NullType": {}
+              }
+            },
+            "nativeDataType": "HLLSKETCH",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "c_interval_ym",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NullType": {}
+              }
+            },
+            "nativeDataType": "INTERVAL YEAR TO MONTH",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "c_interval_ds",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NullType": {}
+              }
+            },
+            "nativeDataType": "INTERVAL DAY TO SECOND",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "c_identity",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.NumberType": {}
+              }
+            },
+            "nativeDataType": "BIGINT",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          },
+          {
+            "fieldPath": "c_encoded",
+            "nullable": true,
+            "type": {
+              "type": {
+                "com.linkedin.schema.StringType": {}
+              }
+            },
+            "nativeDataType": "CHARACTER VARYING(20)",
+            "recursive": false,
+            "globalTags": {
+              "tags": []
+            },
+            "isPartOfKey": false
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921235,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.edge.type_coverage,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {
+          "table_type": "TABLE",
+          "dist_style": "KEY"
+        },
+        "name": "type_coverage",
+        "qualifiedName": "analytics.edge.type_coverage",
+        "description": "WH-SCH-2: one column per Redshift type, with a distribution key, a compound sort key, an identity column and a column encoding.",
+        "created": {
+          "time": 1797266752195
+        },
+        "lastModified": {
+          "time": 1797336154922
+        },
+        "tags": []
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921237,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.edge.type_coverage,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:5c8d61339a82380202ff501293e0d1e5"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921237,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.edge.type_coverage,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:redshift",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921237,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.edge.type_coverage,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "Table"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921238,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.edge.type_coverage,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)"
+          },
+          {
+            "id": "urn:li:container:f662071d146207021a9287f8c79ffe55",
+            "urn": "urn:li:container:f662071d146207021a9287f8c79ffe55"
+          },
+          {
+            "id": "urn:li:container:5c8d61339a82380202ff501293e0d1e5",
+            "urn": "urn:li:container:5c8d61339a82380202ff501293e0d1e5"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921238,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.edge.v_broken,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "schemaMetadata",
+    "aspect": {
+      "json": {
+        "schemaName": "analytics.edge.v_broken",
+        "platform": "urn:li:dataPlatform:redshift",
+        "version": 0,
+        "created": {
+          "time": 0,
+          "actor": "urn:li:corpuser:unknown"
+        },
+        "lastModified": {
+          "time": 0,
+          "actor": "urn:li:corpuser:unknown"
+        },
+        "hash": "",
+        "platformSchema": {
+          "com.linkedin.schema.MySqlDDL": {
+            "tableSchema": ""
+          }
+        },
+        "fields": []
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921442,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.edge.v_broken,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "datasetProperties",
+    "aspect": {
+      "json": {
+        "customProperties": {},
+        "name": "v_broken",
+        "qualifiedName": "analytics.edge.v_broken",
+        "description": "EX-BROKEN-VIEW: a late-binding view over edge.broken_view_source, which does not exist; selecting from it fails.",
+        "tags": []
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921442,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.edge.v_broken,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "container",
+    "aspect": {
+      "json": {
+        "container": "urn:li:container:5c8d61339a82380202ff501293e0d1e5"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921442,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.edge.v_broken,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+      "json": {
+        "platform": "urn:li:dataPlatform:redshift",
+        "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921443,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.edge.v_broken,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "subTypes",
+    "aspect": {
+      "json": {
+        "typeNames": [
+          "View"
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921443,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.edge.v_broken,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "viewProperties",
+    "aspect": {
+      "json": {
+        "materialized": false,
+        "viewLogic": "CREATE OR REPLACE VIEW edge.v_broken AS SELECT id, note FROM edge.broken_view_source WITH NO SCHEMA BINDING",
+        "viewLanguage": "SQL"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921443,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.edge.v_broken,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+      "json": {
+        "path": [
+          {
+            "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)",
+            "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:redshift,analytics-prod)"
+          },
+          {
+            "id": "urn:li:container:f662071d146207021a9287f8c79ffe55",
+            "urn": "urn:li:container:f662071d146207021a9287f8c79ffe55"
+          },
+          {
+            "id": "urn:li:container:5c8d61339a82380202ff501293e0d1e5",
+            "urn": "urn:li:container:5c8d61339a82380202ff501293e0d1e5"
+          }
+        ]
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921443,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.sales.mv_web_sales_by_site,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921460,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.sales.v_web_sales_by_item,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921461,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.sales.web_sales,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921462,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.edge.café_ventes,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921467,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.edge.type_coverage,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921470,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "dataset",
+    "entityUrn": "urn:li:dataset:(urn:li:dataPlatform:redshift,analytics-prod.analytics.edge.v_broken,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+      "json": {
+        "removed": false
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921470,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "tag",
+    "entityUrn": "urn:li:tag:DIST_KEY",
+    "changeType": "UPSERT",
+    "aspectName": "tagKey",
+    "aspect": {
+      "json": {
+        "name": "DIST_KEY"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921471,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  },
+  {
+    "entityType": "tag",
+    "entityUrn": "urn:li:tag:SORT_KEY",
+    "changeType": "UPSERT",
+    "aspectName": "tagKey",
+    "aspect": {
+      "json": {
+        "name": "SORT_KEY"
+      }
+    },
+    "systemMetadata": {
+      "lastObserved": 1797941921472,
+      "runId": "redshift-2026_12_22-12_17_06-1r22hp",
+      "lastRunId": "no-run-id-provided"
+    }
+  }
+]

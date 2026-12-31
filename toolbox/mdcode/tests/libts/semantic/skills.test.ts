@@ -29,14 +29,11 @@ import {Action, SemanticModel} from '../../../src/libts/semantic/ir';
 import {loadModels} from '../../../src/libts/semantic/loader';
 import {SemanticRuntime} from '../../../src/libts/semantic/runtime/runtime';
 import {generateSkill, skillNameFor, whyNameIsInvalid} from '../../../src/libts/semantic/skills';
-import {pinOssie03} from '../ossie03';
-
-pinOssie03('0');
 
 const FIXTURES = path.join(__dirname, 'fixtures');
 
 function loadFixtureModel(name: string): SemanticModel {
-  return loadModels(fs.readFileSync(path.join(FIXTURES, name), 'utf8'))
+  return loadModels(fs.readFileSync(path.join(FIXTURES, 'ossie03', name), 'utf8'))
       .models[0];
 }
 
@@ -61,9 +58,8 @@ function rt(model: SemanticModel, over: Partial<SemanticRuntime> = {}):
   };
 }
 
-// The fixture's action is performed by MCP, which the runtime will not wrap.
-// Most tests here want the case an agent actually meets, so they give it a
-// `sql` executor and no guard.
+// The fixture's action is performed by MCP, which omits SQL transaction rules.
+// Most tests here want a `sql` executor and no guard.
 const RUNNABLE: Partial<Action> = {
   executor: {
     kind: 'sql',
@@ -95,7 +91,6 @@ function frontmatter(document: string): Record<string, unknown> {
 function body(document: string): string {
   return document.replace(/^---\n[\s\S]*?\n---\n/, '');
 }
-
 
 describe('the skill name', () => {
   test('a model name becomes a name the spec accepts', () => {
@@ -143,7 +138,6 @@ describe('the skill name', () => {
     expect(frontmatter(out.files['SKILL.md']).name).toBe(out.name);
   });
 });
-
 
 describe('SKILL.md frontmatter', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
@@ -197,7 +191,6 @@ describe('SKILL.md frontmatter', () => {
     expect(skill).not.toContain('name: no\n');
   });
 });
-
 
 describe('SKILL.md is a router', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
@@ -258,7 +251,6 @@ describe('SKILL.md is a router', () => {
   });
 });
 
-
 describe('an action reference', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
   const out = generate(rt(withAction(model, RUNNABLE)));
@@ -282,8 +274,17 @@ describe('an action reference', () => {
         // drifting from the column.
         expect(reference).toContain(
             '| `customer` | integer | yes | The customer\'s account number. |');
-        expect(reference).toContain('| `quantity` | integer | yes |');
+        expect(reference).toContain(
+            '| `quantity` | integer | yes | Number of units to order. |');
       });
+
+  test('an undescribed scalar argument gets the fallback description', () => {
+    const singleParam = withAction(
+        model, {...RUNNABLE, parameters: [{name: 'quantity', type: 'Integer'}]});
+    const page = generate(rt(singleParam)).files['references/place-order.md'];
+    expect(page).toContain(
+        '| `quantity` | integer | yes | The quantity, as a whole number. |');
+  });
 
   test('carries the action\'s own guidance for a caller', () => {
     expect(reference).toContain(
@@ -304,7 +305,6 @@ describe('an action reference', () => {
             '| `customer` | unspecified | unspecified |');
       });
 });
-
 
 describe('the rules on a reference page', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
@@ -346,19 +346,25 @@ describe('the rules on a reference page', () => {
   });
 });
 
-
-describe('when the runtime would refuse the call', () => {
+describe('when an action is runnable or blocked', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
 
-  test('a guarded action is runnable, because the runtime settles it', () => {
-    // The guard is settled in words, which is the runtime's job and not the
-    // reading agent's: an agent that judged its own call would be the
-    // constrained thing certifying itself. So the skill is written for a
-    // runtime that has a judge, and carries no flag about one.
+  test('a guarded action is runnable when its executor, store, and guards resolve', () => {
+    // `skills-generate` takes no judge flag; guard evaluation belongs to the
+    // host framework that wraps these actions as tools.
     const out = generate(rt(withAction(model, {executor: RUNNABLE.executor})));
     expect(out.files['SKILL.md']).not.toContain('--judge');
     expect(out.files['SKILL.md'])
         .toContain('puts the action\'s guards to a judge');
+    expect(out.files['SKILL.md'])
+        .toContain('Check every rule before opening a write transaction.');
+    expect(out.files['SKILL.md'])
+        .not.toContain('Every rule is settled before the write opens a transaction');
+    expect(out.files['references/place-order.md'])
+        .toContain(
+            'Check each rule before writing. If a rule depends on stored data, ' +
+            'obtain that data before deciding; do not treat a rule as passed ' +
+            'when the required data is missing.');
     expect(out.warnings.join(' ')).not.toContain('runnable');
   });
 
@@ -425,8 +431,7 @@ describe('when the runtime would refuse the call', () => {
   });
 });
 
-
-describe('what a key matching nothing costs', () => {
+describe('what a key matching nothing requires from the caller or host', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
 
   // The model-level instruction tells an agent never to invent an identifier,
@@ -445,26 +450,29 @@ describe('what a key matching nothing costs', () => {
     expect(out).toContain('the key has to come from somewhere else');
   });
 
-  test('a sql executor promises the refusal it performs', () => {
-    // Every argument is a scalar, so a wrong key reaches the statement rather
-    // than failing a resolve ahead of it. This runtime runs the statement, so
-    // it can say what happens next: no rows written, action failed, rolled
-    // back. An agent that does not know this hedges on a call that is safe to
-    // get wrong.
-    expect(generate(rt(noEntities)).files['SKILL.md'])
-        .toContain('costs you the call rather than the data');
+  test('a sql executor instructs the caller or host to verify keys and roll back empty matches', () => {
+    // No in-repo runner executes `sql` actions or rolls back zero-row writes;
+    // the skill frames key verification and empty-match rollback as caller or
+    // host responsibilities.
+    const out = generate(rt(noEntities)).files['SKILL.md'];
+    expect(out).toContain(
+        'For a `sql` action, the caller or host executes the statements ' +
+        'against the store.');
+    expect(out).toContain(
+        'Verify the key before writing, and roll back the transaction if a ' +
+        'statement matches no rows');
+    expect(out).not.toContain('costs you the call rather than the data');
   });
 
-  test('another kind does not promise what it does not perform', () => {
-    // The fixture's own executor is MCP. Another system does the write, and
-    // nothing here knows whether that system refuses a statement matching no
-    // row -- so the section is still emitted, without the promise.
+  test('a remote executor omits the sql transaction guidance', () => {
+    // The fixture's own executor is MCP, which calls another system rather
+    // than running SQL statements directly.
     const out = generate(rt(model)).files['SKILL.md'];
     expect(out).toContain('## Finding a record');
+    expect(out).not.toContain('For a `sql` action');
     expect(out).not.toContain('costs you the call rather than the data');
   });
 });
-
 
 describe('the binding is one section', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
@@ -568,7 +576,6 @@ describe('the binding is one section', () => {
   });
 });
 
-
 describe('text that would otherwise break the output', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
 
@@ -618,6 +625,103 @@ describe('text that would otherwise break the output', () => {
         .toBe(header.split('|').length);
   });
 
+  test('defaults preserve consecutive spaces, pipes, and backticks in Markdown code cells', () => {
+    const withDefaults = withAction(model, {
+      ...RUNNABLE,
+      parameters: [
+        {name: 'code', type: 'String', default: 'A  12'},
+        {name: 'padded', type: 'String', default: '  padded  '},
+        {name: 'piped', type: 'String', default: 'a |  b'},
+        {name: 'oneTick', type: 'String', default: 'a`b'},
+        {name: 'twoTicks', type: 'String', default: '``x``'},
+        // Non-JSON inline code spans that start/end with backtick or space
+        // exercise CommonMark 6.1 padding and the all-spaces exception.
+        {name: '`edge`', type: 'String', required: false},
+        {name: '  spaced  ', type: 'String', required: false},
+        {name: '   ', type: 'String', required: false},
+      ],
+    });
+    const page = generate(rt(withDefaults)).files['references/place-order.md'];
+    const header = page.split('\n').find(l => l.startsWith('| Name |'))!;
+    const rowFor = (needle: string) =>
+        page.split('\n').find(l => l.includes(needle))!;
+
+    expect(rowFor('`code`')).toContain('| `"A  12"` |');
+    expect(rowFor('`padded`')).toContain('| `"  padded  "` |');
+    expect(rowFor('`piped`')).toContain('| `"a \\|  b"` |');
+    expect(rowFor('`piped`').replace(/\\\|/g, '').split('|').length)
+        .toBe(header.split('|').length);
+    expect(rowFor('`oneTick`')).toContain('| ``"a`b"`` |');
+    expect(rowFor('`twoTicks`')).toContain('| ```"``x``"``` |');
+    expect(page).toContain('| `` `edge` `` |');
+    expect(page).toContain('| `   spaced   ` |');
+    expect(page).toContain('| `   ` |');
+  });
+
+  test('quoted physical columns render safely in SKILL.md for GoogleSQL and PostgreSQL', () => {
+    const gsqlModel: SemanticModel = {
+      ...withAction(model, RUNNABLE),
+      entities: [{
+        name: 'orders',
+        dataSource:
+            '//spanner.googleapis.com/projects/p/instances/i/databases/d/tables/orders',
+        keys: ['id'],
+        fields: [
+          {name: 'id', type: 'Integer', expression: '`customer_id`'},
+          {name: 'ord', type: 'String', expression: '`order`'},
+          {name: 'uid', type: 'String', expression: '`user-id`'},
+          {name: 'dt', type: 'Date', expression: '`current_date`'},
+          {name: 'bt', type: 'String', expression: '`a\\`b`'},
+          {name: 'bs', type: 'String', expression: '`a\\\\b`'},
+          {name: 'lit', type: 'Boolean', expression: 'TRUE'},
+          {name: 'ts', type: 'DateTime', expression: 'CURRENT_TIMESTAMP'},
+        ],
+      }],
+    };
+    const gsqlSkill = generate(rt(gsqlModel)).files['SKILL.md'];
+    expect(gsqlSkill).toContain('  column customer_id (Integer) = orders.id');
+    expect(gsqlSkill).toContain('  column `order` (String) = orders.ord');
+    expect(gsqlSkill).toContain('  column `user-id` (String) = orders.uid');
+    expect(gsqlSkill).toContain('  column `current_date` (Date) = orders.dt');
+    expect(gsqlSkill).toContain('  column `a\\`b` (String) = orders.bt');
+    expect(gsqlSkill).toContain('  column `a\\\\b` (String) = orders.bs');
+    expect(gsqlSkill).not.toContain('orders.lit');
+    expect(gsqlSkill).not.toContain('orders.ts');
+
+    const pgModel: SemanticModel = {
+      ...withAction(model, RUNNABLE),
+      entities: [{
+        name: 'orders',
+        dataSource:
+            '//alloydb.googleapis.com/projects/p/locations/l/clusters/c/databases/d/schemas/public/tables/orders',
+        keys: ['id'],
+        fields: [
+          {name: 'id', type: 'Integer', expression: '"OrderId"'},
+          {name: 'ord', type: 'String', expression: '"order"'},
+          {name: 'q', type: 'String', expression: '"a""b"'},
+          {name: 'who', type: 'String', expression: 'CURRENT_USER'},
+          {name: 'nil', type: 'String', expression: 'NULL'},
+        ],
+      }],
+    };
+    const pgSkill = generate(rt(pgModel, {
+                      store: {
+                        kind: 'alloydb',
+                        name: 'projects/p/locations/l/clusters/c/databases/d',
+                        project: 'p',
+                        location: 'l',
+                        cluster: 'c',
+                        instance: 'i',
+                        database: 'd',
+                      },
+                    })).files['SKILL.md'];
+    expect(pgSkill).toContain('  column "OrderId" (Integer) = orders.id');
+    expect(pgSkill).toContain('  column "order" (String) = orders.ord');
+    expect(pgSkill).toContain('  column "a""b" (String) = orders.q');
+    expect(pgSkill).not.toContain('orders.who');
+    expect(pgSkill).not.toContain('orders.nil');
+  });
+
   test('a pipe in an action name does not split a table row', () => {
     // `action.name` is `z.string()`, and a pipe in one splits the row even
     // inside backticks -- in the router table an agent reads to pick a page.
@@ -657,7 +761,6 @@ describe('text that would otherwise break the output', () => {
     }
   });
 });
-
 
 // -- Golden corpus: the whole generated skill, reviewable as files. --
 //
@@ -752,7 +855,6 @@ describe('a description that does not fit', () => {
   });
 });
 
-
 describe('golden skill: the fixture generates these exact files', () => {
   const model = loadFixtureModel('actions_place_order.yaml');
 
@@ -760,17 +862,15 @@ describe('golden skill: the fixture generates these exact files', () => {
   // executor the action carries, and whether the profile bound a store. Each
   // golden is named for its pair, so the axis reads off the filename.
   //
-  //   sql_bound     sql executor, store bound      -- runs
-  //   sql_unbound   sql executor, no store         -- nothing to run against
-  //   mcp           mcp executor, store bound      -- store is fine, the write
-  //                                                   cannot be rolled back
+  //   sql_bound     sql executor, store bound      -- runnable
+  //   sql_unbound   sql executor, no store         -- no bound store
+  //   mcp           mcp executor, store bound      -- runnable with MCP coords
   //
-  // The fourth pair is not here on purpose: an unbound profile refuses every
-  // action whatever its executor, so mcp_unbound would re-check sql_unbound.
+  // The fourth pair is omitted because an unbound profile still marks an MCP
+  // executor runnable; sql_unbound covers the no-store case.
   //
-  // The fixture performs PlaceOrder over MCP, which `kcmd` does not wrap, so
-  // the two `sql` cases swap the executor in. Guards are untouched throughout
-  // -- `guardedSql` changes the executor and nothing else.
+  // The two `sql` cases swap a `sql` executor into the fixture while leaving
+  // its guards untouched.
   const guardedSql = withAction(model, {
     executor: {
       kind: 'sql',
@@ -780,25 +880,22 @@ describe('golden skill: the fixture generates these exact files', () => {
 
   const CASES = [
     {
-      // The case an agent actually meets: bound to a store, so the guarded
-      // action is runnable and the section carries a command line.
+      // Bound to a store, so the guarded `sql` action is runnable and the read
+      // snippet is emitted.
       golden: 'actions_place_order.sql_bound.skill.golden.md',
       runtime: rt(guardedSql),
     },
     {
-      // The same action under a profile that binds no store. Calling one
-      // needs a store, so nothing here runs -- and the snippet that reads the
-      // store directly goes too, which is the one thing a binding changes
-      // outside "Running an action".
+      // The same action under a profile that binds no store. A `sql` action
+      // needs a store, so nothing here is runnable and the store read snippet
+      // is omitted.
       golden: 'actions_place_order.sql_unbound.skill.golden.md',
       runtime: rt(guardedSql, {store: undefined}),
     },
     {
-      // The authored MCP executor, still bound to a store. Reads work and the
-      // `gcloud` snippet stays; only the write is refused, because it would
-      // commit outside the transaction. The one case whose executor kind is
-      // not `sql`, so it is what checks that the reference page does not move
-      // when the executor does.
+      // The authored MCP executor, bound to a store. Emits MCP coordinates in
+      // "Running an action" and verifies that the reference page stays
+      // byte-identical when the executor changes.
       golden: 'actions_place_order.mcp.skill.golden.md',
       runtime: rt(model),
     },

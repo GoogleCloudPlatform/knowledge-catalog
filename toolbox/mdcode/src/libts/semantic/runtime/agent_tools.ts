@@ -9,6 +9,7 @@
  */
 
 import {boundTable} from '../binding';
+import {parseLoneColumn} from '../graph_ddl';
 import {Action, ActionParameter, Entity, expressionForDialect, SemanticModel} from '../ir';
 import {fieldBindingWithoutComments, sqlWithoutComments} from '../sql_expr_utils';
 
@@ -209,6 +210,7 @@ function article(dataType: string|undefined): string {
     case 'Time':
       return 'a time, HH:MM:SS';
     case 'DateTime':
+      return 'a date and time, YYYY-MM-DDTHH:MM:SS, with no timezone';
     case 'DateTimeTz':
       return 'a timestamp in RFC 3339 form';
     default:
@@ -281,8 +283,105 @@ interface BoundField {
   name: string;
   type: string;
   column: string;
+  /** The column identifier formatted for SQL statements in the target dialect. */
+  quoted: string;
   /** What the model says this field holds, if it says anything. */
   description?: string;
+}
+
+
+// SQL:2003 and PostgreSQL unquoted value literals and zero-argument SQL-value
+// functions. Bare or parenthesized occurrences evaluate to a value, not a
+// table column; double-quoted forms still name a column.
+const POSTGRES_VALUE_KEYWORDS = new Set<string>([
+  'TRUE', 'FALSE', 'NULL',
+  'CURRENT_DATE', 'CURRENT_TIME', 'CURRENT_TIMESTAMP',
+  'LOCALTIME', 'LOCALTIMESTAMP',
+  'CURRENT_USER', 'SESSION_USER', 'SYSTEM_USER', 'USER',
+  'CURRENT_CATALOG', 'CURRENT_ROLE', 'CURRENT_SCHEMA',
+]);
+
+// PostgreSQL keywords that cannot appear unquoted as a column name in
+// expressions (reserved and type_func_name keywords in PostgreSQL Table C.1).
+// Rejected when parenthesized, matching GoogleSQL's loneColumn.
+const POSTGRES_RESERVED_KEYWORDS = new Set<string>([
+  'ALL', 'ANALYSE', 'ANALYZE', 'AND', 'ANY', 'ARRAY', 'AS', 'ASC',
+  'ASYMMETRIC', 'AUTHORIZATION', 'BINARY', 'BOTH', 'CASE', 'CAST', 'CHECK',
+  'COLLATE', 'COLLATION', 'COLUMN', 'CONCURRENTLY', 'CONSTRAINT', 'CREATE',
+  'CROSS', 'DEFAULT', 'DEFERRABLE', 'DESC', 'DISTINCT', 'DO', 'ELSE', 'END',
+  'EXCEPT', 'FETCH', 'FOR', 'FOREIGN', 'FREEZE', 'FROM', 'FULL', 'GRANT',
+  'GROUP', 'HAVING', 'ILIKE', 'IN', 'INITIALLY', 'INNER', 'INTERSECT', 'INTO',
+  'IS', 'ISNULL', 'JOIN', 'LATERAL', 'LEADING', 'LEFT', 'LIKE', 'LIMIT',
+  'NATURAL', 'NOT', 'NOTNULL', 'OFFSET', 'ON', 'ONLY', 'OR', 'ORDER', 'OUTER',
+  'OVERLAPS', 'PLACING', 'PRIMARY', 'REFERENCES', 'RETURNING', 'RIGHT',
+  'SELECT', 'SIMILAR', 'SOME', 'SYMMETRIC', 'TABLE', 'TABLESAMPLE', 'THEN',
+  'TO', 'TRAILING', 'UNION', 'UNIQUE', 'USING', 'VARIADIC', 'VERBOSE', 'WHEN',
+  'WHERE', 'WINDOW', 'WITH',
+]);
+
+/**
+ * Returns the unquoted column name when `sql` is a single unqualified
+ * PostgreSQL column reference (with optional balanced outer parentheses).
+ * Preserves authored casing on unquoted identifiers so downstream quoting
+ * matches the binding profile. Returns undefined for literals, niladic value
+ * functions, parenthesized reserved keywords, invalid quotes, expressions, and
+ * qualified references.
+ */
+export function postgresLoneColumn(sql: string): string|undefined {
+  let s = sql.trim();
+  let wrapped = false;
+  while (s.startsWith('(') && s.endsWith(')')) {
+    let depth = 0;
+    let inQuote = false;
+    let closesAtEnd = true;
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (inQuote) {
+        if (c === '"') {
+          if (s[i + 1] === '"') i++;
+          else inQuote = false;
+        }
+      } else if (c === '"') {
+        inQuote = true;
+      } else if (c === '(') {
+        depth++;
+      } else if (c === ')') {
+        depth--;
+        if (depth === 0 && i < s.length - 1) {
+          closesAtEnd = false;
+          break;
+        }
+      }
+    }
+    if (!closesAtEnd || depth !== 0 || inQuote) return undefined;
+    s = s.slice(1, -1).trim();
+    wrapped = true;
+  }
+  if (!s) return undefined;
+  if (s.startsWith('"')) {
+    if (s.length < 3 || !s.endsWith('"') || /[\r\n]/.test(s)) return undefined;
+    let name = '';
+    for (let i = 1; i < s.length - 1; i++) {
+      if (s[i] === '"') {
+        if (s[i + 1] === '"' && i + 1 < s.length - 1) {
+          name += '"';
+          i++;
+        } else {
+          return undefined;
+        }
+      } else {
+        name += s[i];
+      }
+    }
+    return name.length ? name : undefined;
+  }
+  if (!/^[A-Za-z_][A-Za-z0-9_$]*$/.test(s)) return undefined;
+  const upper = s.toUpperCase();
+  if (POSTGRES_VALUE_KEYWORDS.has(upper) ||
+      (wrapped && POSTGRES_RESERVED_KEYWORDS.has(upper))) {
+    return undefined;
+  }
+  return s;
 }
 
 
@@ -302,12 +401,29 @@ function boundFields(entity: Entity, dialect: SqlDialect): BoundField[] {
         sqlWithoutComments(runs, 'POSTGRES') :
         fieldBindingWithoutComments(field, postgres ? 'POSTGRES' : undefined);
     const expr = read?.trim() ?? '';
-    if (!expr || !/^[A-Za-z_]\w*$/.test(expr)) continue;
+    if (!expr) continue;
+    let column: string;
+    let quoted: string;
+    if (postgres) {
+      const col = postgresLoneColumn(expr);
+      if (col === undefined) continue;
+      column = col;
+      quoted = dialect.quote(col);
+    } else {
+      const parsed = parseLoneColumn(expr);
+      if (!parsed) continue;
+      column = parsed.name;
+      // Preserve backslash-escaped GoogleSQL backtick tokens verbatim so
+      // quoting `column` does not double-escape them.
+      quoted = parsed.raw?.includes('\\') ? parsed.raw :
+                                            dialect.quote(parsed.name);
+    }
     const said = field.description?.trim();
     bound.push({
       name: field.name,
       type: field.type ?? 'String',
-      column: expr,
+      column,
+      quoted,
       ...(said ? {description: said} : {}),
     });
   }

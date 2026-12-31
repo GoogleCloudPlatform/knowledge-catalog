@@ -19,7 +19,7 @@
 
 import {CatalogClient, Entry} from '../gcp/dataplex';
 
-import {missingEntryGroupMessage} from './deploy_knowledge_catalog';
+import {InitFlag, missingEntryGroupMessage} from './deploy_knowledge_catalog';
 import {FirstGenerationModel, modelNameOf, modelsFromCatalogResources, ReadResult, unsupportedVersionMessage} from './kc_converter';
 import {PUSH_STATE_LABEL, PUSH_WRITING} from './kc_custom_types';
 import {entryIdOf} from './kc_ids';
@@ -33,6 +33,9 @@ export interface KcPullOptions {
   location: string;
   // Id of the source entry group to pull from.
   entryGroup: string;
+  // Flag for `kcmd init` in missing-entry-group advice. Defaults to
+  // `'--semantic-model'`.
+  initFlag?: InitFlag;
 }
 
 // What a pull reads: the reader's result, and the listing of the model's
@@ -100,6 +103,18 @@ export async function pullKnowledgeCatalog(
       unsupportedVersionMessage(
           'pull', modelNameOf(anchor), opts.entryGroup, anchor);
   if (unsupported) throw new Error(unsupported);
+  // Every push labels the model entry as writing when it writes the model entry
+  // and as finished with its last. Check this before hydrating child entries so
+  // an unfinished push stops immediately without reading or failing on
+  // half-written child entries.
+  const writingReason =
+      anchor?.entrySource?.labels?.[PUSH_STATE_LABEL] === PUSH_WRITING ?
+      `its model entry's ${PUSH_STATE_LABEL} label still says ${PUSH_WRITING}` :
+      undefined;
+  if (writingReason) {
+    throw new UnfinishedPushError(
+        modelNameOf(anchor!), writingReason, anchor?.updateTime);
+  }
   // The hydrated entries keep the order of `targets`.
   const hydrated = await mapConcurrent(
       targets, READ_CONCURRENCY,
@@ -107,17 +122,6 @@ export async function pullKnowledgeCatalog(
           anchor! :
           fetchEveryAspect(cat, opts, t.entry, t.aspectTypes));
   const read = modelsFromCatalogResources(hydrated);
-  // Every push labels the model entry as writing when it writes the model entry
-  // and as finished with its last.
-  const writingReason =
-      anchor?.entrySource?.labels?.[PUSH_STATE_LABEL] === PUSH_WRITING ?
-      `its model entry's ${PUSH_STATE_LABEL} label still says ${PUSH_WRITING}` :
-      undefined;
-  if (writingReason) {
-    // A model an older kcmd pushed is not in `read.models`, so the model is
-    // named from its entry, as the reader names it.
-    throw notFinished(modelNameOf(anchor!), writingReason);
-  }
   const warnings = [...read.warnings];
   for (const m of read.firstGeneration ?? []) {
     warnings.push(firstGenerationWarning(opts, m));
@@ -129,11 +133,17 @@ export async function pullKnowledgeCatalog(
   };
 }
 
-// The error for a model whose last push stopped partway, for `reason`.
-function notFinished(model: string, reason: string): Error {
-  return new Error(
-      `the last push of model '${model}' did not finish: ${reason}, so pull ` +
-      `writes nothing. Push again, then pull.`);
+/** Error thrown when a model entry's `kcmd-push-state` label still says `writing`. */
+export class UnfinishedPushError extends Error {
+  constructor(
+      readonly model: string, reason: string,
+      readonly anchorUpdateTime?: string) {
+    super(
+        `the last push of model '${model}' did not finish: ${reason}, so pull ` +
+        `writes nothing. Retry 'kcmd push' from the workspace that started ` +
+        `the push, then pull.`);
+    this.name = 'UnfinishedPushError';
+  }
 }
 
 

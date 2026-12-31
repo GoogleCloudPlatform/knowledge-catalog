@@ -21,14 +21,16 @@ import {deploySpanner} from './deploy_spanner';
 import {alloyDbTargets, graphDeploymentProfiles, isGraphEngine, ResolvedDeployment, resolveModelDeployments, SpannerGraphTarget, spannerGraphTargets, tablesOutsideTarget} from './deployment_target';
 import {expressionProblems, ifResolvable, inlineDialectProblems, placementProblems, resolvableFieldNames} from './expression_checks';
 import {GraphElement, resolveKeyFieldColumn} from './graph_ddl';
-import {Action, ActionParameter, allMetrics, checkedJoinSides, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionDialectFor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, hasUsableKey, isFieldBound, isOssie03Version, matchesKey, Metric, ProfileSpec, referencedSide, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
-import {article, databaseOf, dialectLookupKey, entitiesWord, entityWord, expressionFormFor, extensionsKey, flavorOf, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, uncoveredJoinMessage, undefinedEndpointProblem, writtenSource} from './loader';
-import {declaredName, lowerAscii, MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem} from './names';
-import {bindScalar, followedBy, storeCodeFor, storeMessage} from './parameters';
+import {Action, ActionParameter, allMetrics, CANONICAL_DATA_TYPES, checkedJoinSides, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionDialectFor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, hasUsableKey, isFieldBound, matchesKey, Metric, ProfileSpec, referencedSide, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
+import {actionEntryId} from './kc_actions';
+import {constraintEntryId} from './kc_constraints';
+import {article, databaseOf, dialectLookupKey, entitiesWord, entityWord, FLAVOR_PLACEMENT, flavorOf, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, uncoveredJoinMessage, undefinedEndpointProblem, writtenSource} from './loader';
+import {declaredName, lowerAscii, MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem, overlongFileNameError} from './names';
+import {bindScalar, followedBy, storeCodeFor, storeDefaultError, storeMessage} from './parameters';
 import {DeclaredConcept, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance, survivingModel} from './resolve_inheritance';
 import {appliedProfileWarnings, applyProfile, AvailabilityReport, columnBinding, DeclaredProfiles, DEFAULT_PROFILE, DialectLoad, effectiveProfileJoin, effectiveProfileKeys, excludedEntitiesOf, fieldLabel, hasStatedProfileJoin, importHint, inheritanceErrorOf, isHalfBoundProfileJoin, keyAndJoinFieldRoles, loadProfileFile, LocalCheckError, MissingTextRecord, missingTextRecord, namedProfileErrors, profileDeployed, ProfileFiles, profileKeyState, profileUncoveredJoinMessage, ProfileWarning, pruneUnavailable, readProfileSpecs, reservedProfileNameError, resolvedEntities, sourcesDialect, targetKeysFor, transpileAdvice, TranspileOutcomes, undeclaredProfileError, unknownKeyOrJoinFieldErrors, unresolvedEntities} from './resolve_profiles';
 import {fieldExpression as spannerFieldExpression, generateSpannerPropertyGraph} from './spanner';
-import {columnsForSource, entryQuotedMatch, isColumnName, measureAggregates, measureEntities, projectlessFunction, standInQualified, unusedName} from './sql_expr_utils';
+import {columnsForSource, entryQuotedMatch, measureAggregates, measureEntities, projectlessFunction, standInQualified, unusedName} from './sql_expr_utils';
 import {boundParameter, hashStartsComment, leadingDmlVerb, referencedParameters, SQL_CODE_DIALECTS} from './sql_identifiers';
 import {aggSourceCalls} from './sql_parser';
 import {YAML_OPTIONS} from './yaml_options';
@@ -56,6 +58,7 @@ export function validatePushRequirements(
       load?: DialectLoad;
       transpileOutcomes?: TranspileOutcomes;
       graphBinding?: boolean;
+      spannerSqlActions?: ReadonlySet<string>;
     } = {}): string[] {
   const errors: string[] = [];
   for (const {document, model} of models) {
@@ -89,7 +92,7 @@ export function validatePushRequirements(
         if (!rel.source.columns.length && !rel.destination.columns.length) {
           errors.push(
               `relationship '${rel.name}' in model '${model.name}' (${
-                  document}) targets a graph but has no ${isOssie03Version(model.version) ? 'join fields' : 'join columns'}; add its ` +
+                  document}) targets a graph but has no join fields; add its ` +
               `from_columns and to_columns to the relationship in the model ` +
               `before a BigQuery or Spanner Graph deploy.`);
         }
@@ -110,14 +113,15 @@ export function validatePushRequirements(
           opts.load?.siblingProfiles?.get(document)));
     }
 
-    // An action reaches Knowledge Catalog only, so its checks are
+    // An action reaches Knowledge Catalog only, so most checks are
     // target-independent: each parameter's type must resolve to something in
     // the ontology, the executor must carry the coordinates a runtime needs to
     // dispatch it, and each guard must name a constraint the model declares.
-    // (The "exactly one executor kind" rule is already guaranteed by the loader
-    // schema, so it cannot reach here.)
+    // SQL actions targeting BigQuery or Spanner also check parameter defaults
+    // against that store's type limits.
     errors.push(...validateActions(
-        model, document, !!opts.fieldsPruned, true, opts.load ?? {}));
+        model, document, !!opts.fieldsPruned, true, opts.load ?? {},
+        opts.spannerSqlActions));
 
     // Constraints are logical invariants, target-independent like actions.
     errors.push(...validateConstraints(model, document, !!opts.fieldsPruned));
@@ -170,6 +174,32 @@ function nameAndDescriptionErrors(
   return errors;
 }
 
+/**
+ * Checks every filename component that `kcmd pull` reconstructs for `model`
+ * against the 255-byte POSIX limit: `<model>.yaml` and Google-flavor
+ * `<model>.profile.<profile>.yaml`.
+ */
+export function reconstructedFileNameErrors(
+    model: SemanticModel, document: string): string[] {
+  if (nameProblem('model', model.name, model.version)) return [];
+  const errors: string[] = [];
+  const check = (filePath: string) => {
+    const error = overlongFileNameError(model.name, filePath, document);
+    if (error) errors.push(error);
+  };
+  check(`${model.name}.yaml`);
+  if (FLAVOR_PLACEMENT[flavorOf(model.version)].model.profiles === 'file') {
+    for (const p of model.profiles ?? []) {
+      if (p.name.toLowerCase() === DEFAULT_PROFILE ||
+          nameProblem('profile', p.name)) {
+        continue;
+      }
+      check(`${model.name}.profile.${p.name}.yaml`);
+    }
+  }
+  return errors;
+}
+
 // Checks each deployment of `model` against the rules of its engine, under the
 // profile it names in `model.profiles` or the model file's own bindings, and
 // returns one message per problem, naming every deployment it applies to.
@@ -178,10 +208,9 @@ export function validateDeployments(
   // The deployments each problem applies to, keyed by the text that follows
   // their names in the message.
   const problems = new Map<string, string[]>();
-  const ossie03 = isOssie03Version(model.version);
   const add = (deployment: string, problem: string) => {
     const names = problems.get(problem) ?? [];
-    if (ossie03 && names.includes(deployment)) return;
+    if (names.includes(deployment)) return;
     problems.set(problem, [...names, deployment]);
   };
   const baseByName = new Map((model.entities ?? []).map(e => [e.name, e]));
@@ -216,10 +245,8 @@ export function validateDeployments(
     const available = allMetrics(bound.model);
     if (isGraphEngine(engine)) {
       for (const p of graphNameProblems(bound.model, engine)) add(d.name, p);
-      if (isOssie03Version(model.version)) {
-        for (const p of graphKeyColumnProblems(bound.model, engine, named)) {
-          add(d.name, p);
-        }
+      for (const p of graphKeyColumnProblems(bound.model, engine, named)) {
+        add(d.name, p);
       }
     }
     if (parsed?.engine === 'spanner') {
@@ -230,10 +257,9 @@ export function validateDeployments(
     if (named) {
       if (isGraphEngine(engine)) {
         const target = engine === 'bigquery' ? 'BigQuery' : 'Spanner';
-        const is03 = isOssie03Version(model.version);
-        // An entity whose model file states primary_key is left to
-        // validateProfileCompleteness (0.2.0dev) or inherited (0.3.0). In 0.3.0
-        // applyProfile already refuses any profile key where the model has none.
+        // An entity whose model file states primary_key inherits it when the
+        // profile omits it. applyProfile rejects any profile key where the
+        // model has none.
         const excluded = new Set(bound.model.excludedEntities ?? []);
         const keyless =
             (bound.model.entities ?? [])
@@ -246,9 +272,8 @@ export function validateDeployments(
           const many = keyless.length > 1;
           // A vanilla model calls an entity a dataset.
           const one = entityWord(model);
-          const fix = is03 ?
-              `declare primary_key on ${many ? 'each' : 'the'} ${one} in the model file; a profile keeps the model file's key shape` :
-              `state primary_key for ${many ? 'each' : 'the'} ${one} in profile '${named.name}'`;
+          const fix =
+              `declare primary_key on ${many ? 'each' : 'the'} ${one} in the model file; a profile keeps the model file's key shape`;
           add(d.name,
               `targets ${target}, and profile '${named.name}' leaves ${
                   many ? entitiesWord(model) : one} ${
@@ -301,12 +326,8 @@ export function validateDeployments(
                           `reads field '${field}'`;
       add(d.name,
           `uses the model file's own bindings, under which metric '${
-              name}' ${reads}, which ${
-              bound.report.unboundFields.includes(field) ?
-                  'has no expression' :
-                  'reads a field with no expression, directly or through ' +
-                      'other fields'}; a deployment needs every field its ` +
-              `metrics read bound.`);
+              name}' ${reads}, which has no expression; a deployment needs ` +
+              `every field its metrics read bound.`);
     }
     if (engine !== 'bigquery') continue;
     // Skip entities shadowed by a declared or inherited field named `source`,
@@ -428,7 +449,7 @@ function bigQueryMeasure(
     written = standInQualified(text, placed[0], quotedMatch).text;
   }
   if (!columnsForSource(written, 'BIGQUERY')) return undefined;
-  return measureAggregates(written, 'BIGQUERY', isOssie03Version(model.version));
+  return measureAggregates(written, 'BIGQUERY', true);
 }
 
 // The BigQuery graph's rules for placing each metric of `model` as a measure
@@ -563,8 +584,7 @@ function unboundInline(model: SemanticModel): string {
                      '';
   return [
     part(sourceless, 'entity', 'entities', 'a source'),
-    part(unjoined, 'relationship', 'relationships',
-         isOssie03Version(model.version) ? 'join fields' : 'join columns'),
+    part(unjoined, 'relationship', 'relationships', 'join fields'),
   ].filter(p => p).join(' and ');
 }
 
@@ -585,7 +605,7 @@ function keylessGraphEntities(
   return `which leave ${many ? entitiesWord(model) : one} ${
              listed(entities)} without a primary_key; a ${
              target} graph deployment needs a primary_key on every concrete ` +
-      `leaf ${one}. Declare primary_key on ${many ? 'each' : 'the'} ${one}${isOssie03Version(model.version) ? '' : ', or use a named profile that states one'}.`;
+      `leaf ${one}. Declare primary_key on ${many ? 'each' : 'the'} ${one}.`;
 }
 
 // The relationships of `model` whose referenced join list (`to_columns` for
@@ -598,32 +618,27 @@ function keylessGraphEntities(
 function bigQueryEdgeKeyProblems(
     model: SemanticModel, named?: ProfileSpec, unpruned = model): string[] {
   const problems: string[] = [];
-  const is03 = isOssie03Version(model.version);
-  const vanilla = is03 && flavorOf(model.version) === 'ossie';
-  const leaves = is03 ? new Set(graphNodeEntities(model).map(e => e.name)) : undefined;
-  const fieldNamesOf = is03 ? resolvableFieldNames(unpruned) : undefined;
+  const vanilla = flavorOf(model.version) === 'ossie';
+  const leaves = new Set(graphNodeEntities(model).map(e => e.name));
+  const fieldNamesOf = resolvableFieldNames(unpruned);
   const byName = new Map((model.entities ?? []).map(e => [e.name, e]));
   for (const rel of model.relationships ?? []) {
     if (rel.association) continue;
-    if (leaves && !(leaves.has(rel.source.entity) && leaves.has(rel.destination.entity))) continue;
-    if (!is03 && named) {
-      const join = named.relationships.find(x => x.name === rel.name);
-      if (!join?.toColumns?.length) continue;
-    }
-    const side = is03 ? referencedSide(rel) : 'to';
+    if (!(leaves.has(rel.source.entity) && leaves.has(rel.destination.entity))) continue;
+    const side = referencedSide(rel);
     const refEnd = side === 'from' ? rel.source : rel.destination;
     const listName = side === 'from' ? 'from_columns' : 'to_columns';
     const cols = refEnd.columns;
     const target = byName.get(refEnd.entity);
     if (!target || target.abstract || !cols.length || !target.keys.length) continue;
     const resolved = targetKeysFor(
-        cols, target.keys, target.uniqueKeys ?? [], target.name, is03, fieldNamesOf, vanilla);
-    const once = resolved && is03 ? [...new Set(resolved.to)] : resolved?.to;
+        cols, target.keys, target.uniqueKeys ?? [], target.name, true, fieldNamesOf, vanilla);
+    const once = resolved ? [...new Set(resolved.to)] : undefined;
     if (!resolved || !coversKey(resolved.to, resolved.primaryKey, resolved.uniqueKeys) ||
         matchesKey(once!, resolved.primaryKey)) {
       continue;
     }
-    const detail = `which ${primaryKeyMismatch(target, is03)}`;
+    const detail = `which ${primaryKeyMismatch(target)}`;
     problems.push(
         named ?
             `targets BigQuery, and profile '${
@@ -638,13 +653,7 @@ function bigQueryEdgeKeyProblems(
 
 // The end of an error about a BigQuery graph edge whose referenced join list,
 // named just before it, does not match the primary key of `target`.
-function primaryKeyMismatch(target: Entity, ossie03 = false): string {
-  if (!ossie03) {
-    return `do not match primary_key ${JSON.stringify(target.keys)} of '${
-               target.name}'; a BigQuery graph edge must join on its target's ` +
-        `primary_key columns, in any order, and not on a unique key or ` +
-        `extra columns.`;
-  }
+function primaryKeyMismatch(target: Entity): string {
   return `do not match primary_key ${JSON.stringify(target.keys)} of '${
              target.name}'; a BigQuery graph edge must join on the ` +
       `primary_key of the node it references through the join, in any order, ` +
@@ -670,9 +679,8 @@ function graphNodeEntities(model: SemanticModel): Entity[] {
 // each concrete leaf entity, counting the fields it inherits, as the end of a
 // deployment's error, or undefined when there are none.
 function unboundGraphFields(model: SemanticModel): string|undefined {
-  const is03 = isOssie03Version(model.version);
   const reported = new Set(
-      (is03 ? unboundKeyAndJoinFields(model) ?? [] : [])
+      (unboundKeyAndJoinFields(model) ?? [])
           .map(u => `${u.entity}.${u.field}`));
   const items = graphNodeEntities(model)
       .flatMap(e => (e.fields ?? []).filter(f => !isFieldBound(f))
@@ -681,12 +689,11 @@ function unboundGraphFields(model: SemanticModel): string|undefined {
   if (!items.length) return undefined;
   const fields = items.map(i => `'${i.entity}.${i.field}'`);
   const many = fields.length > 1;
-  const keyJoinRoles = is03 ?
-      keyAndJoinFieldRoles(
-          model, declaredFieldNames(model), undefined, undefined,
-          flavorOf(model.version) === 'ossie') : undefined;
+  const keyJoinRoles = keyAndJoinFieldRoles(
+      model, declaredFieldNames(model), undefined, undefined,
+      flavorOf(model.version) === 'ossie');
   const excludable = items
-      .filter(i => !keyJoinRoles?.get(i.entity)?.has(i.field))
+      .filter(i => !keyJoinRoles.get(i.entity)?.has(i.field))
       .map(i => `'${i.entity}.${i.field}'`);
   const excludeHint = excludable.length === items.length ?
       `, or use a named profile that lists ${many ? 'them' : 'it'} in 'fields_exclude'` :
@@ -714,14 +721,11 @@ function graphKeyColumnProblems(
   const vanilla = flavorOf(boundModel.version) === 'ossie';
   const fieldExpression = engine === 'bigquery' ? bigQueryFieldExpression :
                                                   spannerFieldExpression;
-  // Resolve inheritance with `requalify: true`, matching generateGraphDdl, so
-  // in 0.2.0dev an inherited sibling-field reference stays qualified and is
-  // rejected here; in 0.3.0 inherited field expressions stay verbatim.
+  // Resolve inheritance matching generateGraphDdl; inherited field expressions
+  // stay verbatim.
   const resolved = (() => {
     try {
-      return resolveInheritance(boundModel, undefined, {requalify: true})
-                 .model.entities ??
-          [];
+      return resolveInheritance(boundModel).model.entities ?? [];
     } catch (err) {
       if (err instanceof InheritanceError) return boundModel.entities ?? [];
       throw err;
@@ -1078,10 +1082,14 @@ function bigQueryFunctionProblems(
 // concept that does not exist.
 export function validateActions(
     model: SemanticModel, document: string, fieldsPruned: boolean,
-    checkDescriptions: boolean, load: DialectLoad = {}): string[] {
+    checkDescriptions: boolean, load: DialectLoad = {},
+    spannerSqlActions?: ReadonlySet<string>): string[] {
   const errors: string[] = [];
   const actions = model.actions ?? [];
   if (!actions.length) return errors;
+  errors.push(...duplicateEntryIdErrors(
+      'action', actions.map(a => a.name),
+      name => actionEntryId(model.name, name), model.name, document));
   const constraintNames = new Set((model.constraints ?? []).map(c => c.name));
   // Built when an `affects` entry or a projected parameter will actually read
   // it, and through `ifResolvable` because declaredConcepts resolves
@@ -1103,7 +1111,7 @@ export function validateActions(
   const needsConcepts = actions.some(
       a => a.affects?.length ||
           a.parameters.some(
-              p => p.concept ||
+              p => p.concept !== undefined ||
                   (p.type &&
                    !(DATA_TYPES as readonly string[]).includes(p.type))));
   const concepts = !fieldsPruned && needsConcepts ?
@@ -1111,9 +1119,9 @@ export function validateActions(
       undefined;
   // A deployment that applies a profile refuses a sql executor in the model
   // file, and reads the profile's own statements in its tables' dialect.
-  const dialects = actions.some(a => a.executor?.kind === 'sql') ?
-      modelStatementDialects(model, load) :
-      [];
+  const hasSql = actions.some(a => a.executor?.kind === 'sql');
+  const dialects = hasSql ? modelStatementDialects(model, load) : [];
+  const stores: Array<'bigquery'|'spanner'> = hasSql ? actionStores(model) : [];
   for (const action of actions) {
     const where =
         `action '${action.name}' in model '${model.name}' (${document})`;
@@ -1137,10 +1145,26 @@ export function validateActions(
       // including one on a parameter whose definition came from a field.
       if (param.default !== undefined && param.default !== null &&
           param.type !== undefined) {
-        const bound = bindScalar(param, param.default);
+        const declaringEntity = param.concept && param.field ?
+            declaringEntityOf(model, param.concept, param.field) :
+            undefined;
+        const spannerSql =
+            (action.executor?.kind === 'sql' && stores.includes('spanner')) ||
+            !!spannerSqlActions?.has(action.name);
+        const bound =
+            bindScalar(param, param.default, {declaringEntity, spannerSql});
         if ('error' in bound) {
           errors.push(`${where} has parameter '${param.name}' whose default '${
               param.default}' is invalid: ${bound.error}`);
+        } else if (action.executor?.kind === 'sql') {
+          for (const store of stores) {
+            const storeErr = storeDefaultError(param, store, declaringEntity);
+            if (storeErr) {
+              errors.push(
+                  `${where} has parameter '${param.name}' whose default '${
+                      param.default}' is invalid: ${storeErr}`);
+            }
+          }
         }
       }
       const identity = param.type ?? '';
@@ -1237,6 +1261,38 @@ export function validateActions(
     }
   }
   return errors;
+}
+
+// The distinct SQL target stores declared on `model`. Scoped intentionally to
+// declared deployments (matching `runtime/store.ts`): catalog-only models have
+// no runtime store and profiles may rebind their sources before deployment.
+function actionStores(model: SemanticModel): Array<'bigquery'|'spanner'> {
+  const {bigQuery, spanner} = googleDeploymentTargets(model);
+  return [
+    ...(bigQuery.length ? ['bigquery' as const] : []),
+    ...(spanner.length ? ['spanner' as const] : []),
+  ];
+}
+
+// Resolves the entity that declares `fieldName` along `entityName`'s `extends`
+// chain, preferring the highest ancestor so advice names the supertype instead
+// of a subtype (which may not redeclare an inherited field's `datatype`).
+function declaringEntityOf(
+    model: SemanticModel, entityName: string, fieldName: string): string {
+  const byName = new Map((model.entities ?? []).map(e => [e.name, e]));
+  const seen = new Set<string>();
+  const find = (name: string): string|undefined => {
+    if (seen.has(name)) return undefined;
+    seen.add(name);
+    const entity = byName.get(name);
+    if (!entity) return undefined;
+    for (const parent of entity.extends ?? []) {
+      const ancestor = find(parent);
+      if (ancestor) return ancestor;
+    }
+    return entity.fields.some(f => f.name === fieldName) ? name : undefined;
+  };
+  return find(entityName) ?? entityName;
 }
 
 // The dialect the statements of `model` are read in: that of its tables, or
@@ -1538,11 +1594,7 @@ function writtenStatements(text: string): WrittenStatement[] {
     const seq = nodeAt(n, ...path);
     return yaml.isSeq(seq) ? seq.items : [];
   };
-  const actions = [
-    ...listAt(doc.contents, 'semantic_model')
-        .flatMap(m => listAt(m, 'actions')),
-    ...listAt(doc.contents, 'actions'),
-  ];
+  const actions = listAt(doc.contents, 'actions');
   // The collection that holds each node. A block collection's column is its
   // indent as the yaml library reads it, which an anchor or tag on its first
   // item does not move.
@@ -1735,7 +1787,7 @@ function affectedConceptErrors(
   for (const affected of action.affects ?? []) {
     // A `delete` takes the whole instance, so naming fields alongside one is
     // self-contradictory whatever the ontology says.
-    if (affected.fields?.length && affected.operation === 'delete') {
+    if (affected.fields !== undefined && affected.operation === 'delete') {
       errors.push(
           `${where} affects '${affected.concept}' with operation 'delete' ` +
           `and also names fields. A 'delete' takes the whole instance; drop ` +
@@ -1816,8 +1868,8 @@ function parameterTypeErrors(
               // at the action instead of at the field that is missing one.
               `${where} has parameter '${param.name}' projected from field '${
                   param.concept}.${param.field}', which declares no ` +
-                  `datatype. Give that field a scalar 'type' (${
-                      DATA_TYPES.join('/')}) and the parameter takes it.` :
+                  `datatype. Give that field a scalar 'datatype' (${
+                      CANONICAL_DATA_TYPES.join('/')}) and the parameter takes it.` :
               `${where} has parameter '${param.name}' with no type. A ` +
                   `parameter states a scalar 'type' (${
                       DATA_TYPES.join('/')}), or projects one from a field ` +
@@ -1876,6 +1928,9 @@ function validateConstraints(
   const errors: string[] = [];
   const constraints = model.constraints ?? [];
   if (!constraints.length) return errors;
+  errors.push(...duplicateEntryIdErrors(
+      'constraint', constraints.map(c => c.name),
+      name => constraintEntryId(model.name, name), model.name, document));
   const fieldsByEntity = fieldsPruned ? undefined : resolvableFieldNames(model);
   // Names the model declares that are not fields of any one entity, which a
   // token's tail may legitimately carry, plus each entity-scoped metric as
@@ -1897,6 +1952,29 @@ function validateConstraints(
     }
     errors.push(
         ...judgedConstraintErrors(c, where, fieldsByEntity, nonFieldNames));
+  }
+  return errors;
+}
+
+// Rejects two actions or two constraints in one model that map to the same
+// Knowledge Catalog entry ID so push never drops an entry silently.
+function duplicateEntryIdErrors(
+    kind: 'action'|'constraint', names: readonly string[],
+    idOfName: (name: string) => string, modelName: string,
+    document: string): string[] {
+  const errors: string[] = [];
+  const seen = new Map<string, string>();
+  for (const name of names) {
+    const id = idOfName(name);
+    const first = seen.get(id);
+    if (first !== undefined) {
+      errors.push(
+          `${kind} '${name}' in model '${modelName}' (${document}) maps to ` +
+          `the same Knowledge Catalog entry ID '${id}' as ${kind} '${first}'. ` +
+          `Rename one.`);
+      continue;
+    }
+    seen.set(id, name);
   }
   return errors;
 }
@@ -2031,15 +2109,14 @@ function inheritanceFailure(model: SemanticModel):
 }
 
 // The authored name of each property that defines a field rather than binds
-// it, for messages about a model of `version`.
-function authoredName(key: keyof Field, version: SemanticModel['version']):
-    string {
+// it.
+function authoredName(key: keyof Field): string {
   const names: Partial<Record<keyof Field, string>> = {
     type: 'datatype',
     displayName: 'display_name',
     aiContext: 'ai_context',
     extendedMetadata: 'extended_metadata',
-    customExtensions: extensionsKey(version),
+    customExtensions: 'nonportable_extensions',
   };
   return names[key] ?? key;
 }
@@ -2115,16 +2192,12 @@ function inheritanceRuleErrors(
         if (!inherited.has(field.name)) continue;
         const defined =
             FIELD_DEFINITION_KEYS.filter(k => field[k] !== undefined)
-                .map(k => `'${authoredName(k, model.version)}'`);
+                .map(k => `'${authoredName(k)}'`);
         if (defined.length) {
           errors.push(
-              expressionFormFor(model.version) === '0.3' ?
-                  `${where(entity.name)}: field '${field.name}' is inherited, ` +
-                      `so remove ${defined.join(', ')}; a subtype may only ` +
-                      `rebind an inherited field.` :
-                  `${where(entity.name)}: field '${field.name}' is inherited, ` +
-                      `so it may only be rebound to a column; remove ${
-                          defined.join(', ')}, which an ancestor defines.`);
+              `${where(entity.name)}: field '${field.name}' is inherited, ` +
+              `so remove ${defined.join(', ')}; a subtype may only ` +
+              `rebind an inherited field.`);
         }
         if (!isFieldBound(field)) {
           // A redeclaration sets `expression` and nothing else, so a line
@@ -2202,44 +2275,13 @@ function inheritanceRuleErrors(
   return errors;
 }
 
-// True when a rejected column string could be a column name written without
-// backticks, such as `order date`, `order-date`, `margin%` or `R&D cost`. An
-// empty value gets no hint. Neither does a value that starts or ends with
-// whitespace, because the fix there is to delete the whitespace. BigQuery
-// allows only letters, numeric characters, marks, connector punctuation,
-// dashes, whitespace and `& % = + : ' < > # |` in a column name, so any other
-// character rules out the hint. Of the operators isColumnName rejects,
-// BigQuery allows `- + % = < > | &`. Each of those counts as an operator at
-// the start of the value, or next to whitespace unless it ends the value. No
-// operator among them can end an expression, so `growth %` keeps the hint. A
-// value made only of words, such as `a AND b`, passes this test, so the hint
-// is worded as a condition.
-function couldBeUnquotedColumnName(col: string): boolean {
-  return col === col.trim() &&
-      /^[\p{L}\p{N}\p{Pc}\p{Pd}\p{M}\s&%=+:'<>#|]+$/u.test(col) &&
-      !/^[-+%=<>|&]|\s[-+%=<>|&](?!$)|[-+%=<>|&]\s/.test(col);
-}
-
-function invalidColumnNameError(
-    owner: string, modelName: string, document: string, slot: string,
-    col: string): string {
-  const hint = couldBeUnquotedColumnName(col) ?
-      ' (if it names a column with spaces or special characters, wrap it ' +
-          'in backticks, for example `order date`)' :
-      '';
-  return `${owner} in model '${modelName}' (${document}): ${slot} column '${
-      col}' is not a physical column name; keys and join columns must name ` +
-      `physical table columns, not expressions or field references${hint}.`;
-}
-
 // Checks that every key entry (`primary_key`, `unique_keys`) and join entry
-// (`from_columns`, `to_columns`) is valid: a physical column name in 0.2.0dev,
-// or a declared/inherited field name in 0.3.0 (standing down when inheritance
-// fails or fields were pruned). In 0.3.0, also requires every concrete entity
-// declaring a `source` to bind each key and join field directly. Also checks
-// that every relationship's endpoints name declared entities, that its two join
-// lists have equal length, and in 0.2.0dev that no self-relationship or
-// opposite-direction pair exists (0.3.0 accepts both).
+// (`from_columns`, `to_columns`) names a declared or inherited field (standing
+// down when inheritance fails or fields were pruned), and requires every
+// concrete entity declaring a `source` to bind each key and join field
+// directly. Also checks that every relationship's endpoints name declared
+// entities and that its two join lists have equal length. Self-relationships
+// and opposite-direction pairs are accepted.
 // Push runs this on the model with its profile applied. An abstract entity's
 // keys and an association's direct join lists are not checked.
 function validateColumnsAndRelationships(
@@ -2247,41 +2289,20 @@ function validateColumnsAndRelationships(
   const errors: string[] = [];
   const entityNames = new Set((model.entities ?? []).map(e => e.name));
   const word = entityWord(model);
-  const is03 = isOssie03Version(model.version);
-  const vanilla = is03 && flavorOf(model.version) === 'ossie';
-  const resolved03 = is03 && !fieldsPruned ? resolved03Entities(model) : undefined;
+  const vanilla = flavorOf(model.version) === 'ossie';
+  const resolved03 = !fieldsPruned ? resolved03Entities(model) : undefined;
   const fieldNames03 = resolved03 ? declaredFieldNames(model) : undefined;
-  // The first relationship from each entity to each other entity.
-  const firstFrom = new Map<string, string>();
 
   for (const entity of model.entities ?? []) {
-    if (entity.abstract) continue;
+    if (entity.abstract || !fieldNames03) continue;
     const owner = `${word} '${entity.name}'`;
-    if (is03) {
-      if (!fieldNames03) continue;
-      const known = fieldNames03.get(entity.name)?.names;
-      const where = `${owner} in model '${model.name}' (${document})`;
-      errors.push(...unknownKeyOrJoinFieldErrors(
-          where, 'primary_key', entity.name, entity.keys, known, vanilla, true));
-      for (const uk of entity.uniqueKeys ?? []) {
-        errors.push(...unknownKeyOrJoinFieldErrors(
-            where, 'unique_keys', entity.name, uk, known, vanilla, true));
-      }
-      continue;
-    }
-    for (const col of entity.keys) {
-      if (!isColumnName(col)) {
-        errors.push(invalidColumnNameError(
-            owner, model.name, document, 'primary_key', col));
-      }
-    }
+    const known = fieldNames03.get(entity.name)?.names;
+    const where = `${owner} in model '${model.name}' (${document})`;
+    errors.push(...unknownKeyOrJoinFieldErrors(
+        where, 'primary_key', entity.name, entity.keys, known, vanilla, true));
     for (const uk of entity.uniqueKeys ?? []) {
-      for (const col of uk) {
-        if (!isColumnName(col)) {
-          errors.push(invalidColumnNameError(
-              owner, model.name, document, 'unique_keys', col));
-        }
-      }
+      errors.push(...unknownKeyOrJoinFieldErrors(
+          where, 'unique_keys', entity.name, uk, known, vanilla, true));
     }
   }
 
@@ -2296,23 +2317,6 @@ function validateColumnsAndRelationships(
       errors.push(`${at}: ${
           undefinedEndpointProblem('to', rel.destination.entity, word)}.`);
     }
-    const [from, to] = [rel.source.entity, rel.destination.entity];
-    if (!is03 && from === to) {
-      errors.push(
-          `${at} runs from '${from}' to itself; a relationship joins two ` +
-          `different ${entitiesWord(model)}.`);
-    } else if (!is03) {
-      const back = firstFrom.get(`${to}\0${from}`);
-      if (back !== undefined) {
-        errors.push(
-            `${at} runs from '${from}' to '${to}', and relationship '${back}' ` +
-            `runs the other way; keep the relationships between two ${
-                entitiesWord(model)} in one direction.`);
-      }
-      if (!firstFrom.has(`${from}\0${to}`)) {
-        firstFrom.set(`${from}\0${to}`, rel.name);
-      }
-    }
     if (rel.association) continue;
     const fromCount = rel.source.columns.length;
     const toCount = rel.destination.columns.length;
@@ -2321,37 +2325,20 @@ function validateColumnsAndRelationships(
     } else if (fromCount !== toCount) {
       errors.push(`${at}: ${joinLengthProblem(fromCount, toCount)}.`);
     }
-    if (is03) {
-      if (!fieldNames03) continue;
-      if (entityNames.has(rel.source.entity)) {
-        errors.push(...unknownKeyOrJoinFieldErrors(
-            at, 'from_columns', rel.source.entity, rel.source.columns,
-            fieldNames03.get(rel.source.entity)?.names, vanilla, true));
-      }
-      if (entityNames.has(rel.destination.entity)) {
-        errors.push(...unknownKeyOrJoinFieldErrors(
-            at, 'to_columns', rel.destination.entity, rel.destination.columns,
-            fieldNames03.get(rel.destination.entity)?.names, vanilla, true));
-      }
-      continue;
+    if (!fieldNames03) continue;
+    if (entityNames.has(rel.source.entity)) {
+      errors.push(...unknownKeyOrJoinFieldErrors(
+          at, 'from_columns', rel.source.entity, rel.source.columns,
+          fieldNames03.get(rel.source.entity)?.names, vanilla, true));
     }
-    for (const col of rel.source.columns) {
-      if (!isColumnName(col)) {
-        errors.push(invalidColumnNameError(
-            owner, model.name, document, 'from_columns', col));
-      }
-    }
-    for (const col of rel.destination.columns) {
-      if (!isColumnName(col)) {
-        errors.push(invalidColumnNameError(
-            owner, model.name, document, 'to_columns', col));
-      }
+    if (entityNames.has(rel.destination.entity)) {
+      errors.push(...unknownKeyOrJoinFieldErrors(
+          at, 'to_columns', rel.destination.entity, rel.destination.columns,
+          fieldNames03.get(rel.destination.entity)?.names, vanilla, true));
     }
   }
 
-  // In 0.3.0 a sourced entity binds every key and join field directly
-  // (spec.md:907-910 forbids sibling-field references; sibling PR b/591942402
-  // disables 0.2.0dev sibling-field dependencies for 0.3.0).
+  // A sourced entity binds every key and join field directly.
   for (const {entity, field, slot, relName} of
            resolved03 ? unboundKeyAndJoinFields(model, resolved03, fieldNames03) ?? [] : []) {
     const at = relName !== undefined ?
@@ -2392,35 +2379,33 @@ function unboundKeyAndJoinFields(
 }
 
 // Checks key coverage on the referenced join side (`to_columns` for ManyToOne
-// and OneToOne, `from_columns` for OneToMany) plus `from_columns` for 0.3.0
-// OneToOne. 0.2.0dev always refuses; 0.3.0 refuses on graph-deployed bindings
-// (even if keyless) and warns otherwise when the entity has a usable key.
+// and OneToOne, `from_columns` for OneToMany) plus `from_columns` for
+// OneToOne. Refuses on graph-deployed bindings (even if keyless) and warns
+// otherwise when the entity has a usable key.
 function relationshipKeyErrors(
     model: SemanticModel, document: string, graphBinding?: boolean,
     warnings?: string[]): string[] {
   const errors: string[] = [];
-  const is03 = isOssie03Version(model.version);
-  const vanilla = is03 && flavorOf(model.version) === 'ossie';
-  const fieldNames03 = is03 ? resolvableFieldNames(model) : undefined;
-  const isGraph = !is03 ? true : graphBinding ??
+  const vanilla = flavorOf(model.version) === 'ossie';
+  const fieldNames03 = resolvableFieldNames(model);
+  const isGraph = graphBinding ??
       graphDeploymentProfiles(model.deployments).has(DEFAULT_PROFILE);
   const byName = new Map((model.entities ?? []).map(e => [e.name, e]));
   for (const rel of model.relationships ?? []) {
     if (rel.association) continue;
-    const sides = !is03 ? [{side: 'to' as const, required: true}] : checkedJoinSides(rel);
-    for (const {side, required} of sides) {
+    for (const {side, required} of checkedJoinSides(rel)) {
       const end = side === 'from' ? rel.source : rel.destination;
       const target = end.columns.length ? byName.get(end.entity) : undefined;
       if (!target || target.abstract) continue;
       const resolved = targetKeysFor(
-          end.columns, target.keys, target.uniqueKeys ?? [], target.name, is03,
+          end.columns, target.keys, target.uniqueKeys ?? [], target.name, true,
           fieldNames03, vanilla);
-      const isError = !is03 || (required && isGraph);
+      const isError = required && isGraph;
       if (!resolved || (!isError && !hasUsableKey(resolved.primaryKey, resolved.uniqueKeys)) ||
           coversKey(resolved.to, resolved.primaryKey, resolved.uniqueKeys)) continue;
       const msg = uncoveredJoinMessage(
           rel.name, model.name, document, side === 'from' ? 'from_columns' : 'to_columns',
-          end.columns, target.name, is03, isError);
+          end.columns, target.name, true, isError);
       if (isError) errors.push(msg);
       else warnings?.push(msg);
     }
@@ -2442,7 +2427,6 @@ export function modelFileJoinKeyProblems(
 export function bindingJoinKeyWarnings(
     model: SemanticModel, document: string,
     profile?: {spec: ProfileSpec; label: string}): string[] {
-  if (!isOssie03Version(model.version)) return [];
   const graphProfiles = graphDeploymentProfiles(model.deployments);
   if (!profile) {
     return modelFileJoinKeyProblems(model, document, graphProfiles.has(DEFAULT_PROFILE)).warnings;
@@ -2634,14 +2618,11 @@ export async function localChecks(
     const items: string[] = [];
     const errors = validateInlineDialects(
         model, document, load,
-        isOssie03Version(model.version) &&
-                !profileDeployed(everyByDoc.get(document), DEFAULT_PROFILE) ?
+        !profileDeployed(everyByDoc.get(document), DEFAULT_PROFILE) ?
             warnings :
             undefined,
         items);
-    if (isOssie03Version(model.version)) {
-      missingText.inline.set(document, new Set(items));
-    }
+    missingText.inline.set(document, new Set(items));
     return [document, {errors, warnings}];
   }));
   const profileWarnings: string[] = [];
@@ -2685,10 +2666,8 @@ export async function localChecks(
       // profile binds as the model file does.
       const checked = missingText.profiles.find(
           c => c.document === document && c.profile === name);
-      const reported = new Set(
-          isOssie03Version(model.version) && checked ?
-              [...checked.items, ...checked.deferred] :
-              []);
+      const reported =
+          new Set(checked ? [...checked.items, ...checked.deferred] : []);
       profileWarnings.push(
           ...appliedProfileWarnings(
               doc, declared, name, loaded.warnings, load, reported));
@@ -2701,11 +2680,53 @@ export async function localChecks(
         d => (d.profile ?? DEFAULT_PROFILE) === DEFAULT_PROFILE &&
             every.some(r => r.name === d.name && r.engine === 'alloydb'));
     const graphBinding = graphDeploymentProfiles(every).has(DEFAULT_PROFILE);
+    const spannerDeployments = every.filter(d => d.engine === 'spanner');
+    const spannerSqlActions = new Set<string>();
+    if (spannerDeployments.length && m.model.actions?.length) {
+      const filesByProfile = new Map(
+          profileDocs(m.document).map(f => [f.name, f]));
+      const loadedSpannerProfiles = new Map<string, ProfileSpec|undefined>();
+      for (const d of spannerDeployments) {
+        if (d.profile === DEFAULT_PROFILE || loadedSpannerProfiles.has(d.profile)) {
+          continue;
+        }
+        const pf = filesByProfile.get(d.profile);
+        let spec = m.model.profiles?.find(p => p.name === d.profile);
+        if (pf) {
+          try {
+            spec = loadProfileFile(pf.text, pf.name);
+          } catch {
+            // Invalid profile files are reported in profileErrors above or
+            // deploymentPlan below.
+          }
+        }
+        loadedSpannerProfiles.set(d.profile, spec);
+      }
+      for (const action of m.model.actions) {
+        const runsOnSpanner = spannerDeployments.some(d => {
+          if (d.profile === DEFAULT_PROFILE) {
+            return action.executor?.kind === 'sql';
+          }
+          const prof = loadedSpannerProfiles.get(d.profile);
+          // Match applyBindings: apply profile action overrides in order so
+          // the last entry with a defined executor wins (null withdraws it).
+          let eff = action.executor;
+          for (const ov of prof?.actions ?? []) {
+            if (ov.name === action.name && ov.executor !== undefined) {
+              eff = ov.executor ?? undefined;
+            }
+          }
+          return eff?.kind === 'sql';
+        });
+        if (runsOnSpanner) spannerSqlActions.add(action.name);
+      }
+    }
     return ofModel(
         m.document,
+        ...reconstructedFileNameErrors(m.model, m.document),
         ...validatePushRequirements(
             [{...m, model: {...m.model, deployments: inlineAlloyDb}}],
-            {warnings: kcWarnings, load, graphBinding}));
+            {warnings: kcWarnings, load, graphBinding, spannerSqlActions}));
   });
   for (const w of [...profileWarnings, ...kcWarnings]) warn(w);
   if (profileErrors.length || kcErrors.length) {
@@ -2908,7 +2929,6 @@ export function pruningLines({deployment, model, report: r}: DeploymentPlan):
   return [
     ...r.unboundFields.filter(f => !excluded.has(f))
         .map(f => omits(f, 'has no expression')),
-    ...r.droppedFields.map(d => omits(d.name, d.reason)),
     ...note ? [`Note: ${where} ${note}`] : [],
   ];
 }
@@ -3056,12 +3076,14 @@ function probeableRef(dataSource: string|undefined): string|null {
 }
 
 
-// The schema objects of a Spanner database's default schema, other than
-// property graphs, and the database's roles, whose name matches @graph
-// ignoring case: each row gives the kind of object and its name. A graph
-// cannot share a name with any of them. The constraints Spanner names for a
-// primary key or a NOT NULL column are left out, since a graph can take their
-// names.
+// The schema objects of a Spanner database's default schema, including any
+// existing property graph whose name differs only in letter case, and the
+// database's roles, whose name matches @graph ignoring case: each row gives
+// the kind of object and its name. A graph cannot share a name with any of
+// them. An exact-case match on an existing property graph is allowed because
+// push replaces it with CREATE OR REPLACE PROPERTY GRAPH. The constraints
+// Spanner names for a primary key or a NOT NULL column are left out, since a
+// graph can take their names.
 const SPANNER_NAMES_SQL = `SELECT kind, name FROM (
   SELECT IF(TABLE_TYPE = 'VIEW', 'view', 'table') AS kind, TABLE_NAME AS name
     FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = ''
@@ -3080,6 +3102,9 @@ const SPANNER_NAMES_SQL = `SELECT kind, name FROM (
       AND NOT STARTS_WITH(CONSTRAINT_NAME, 'CK_IS_NOT_NULL_')
   UNION ALL SELECT 'model', MODEL_NAME FROM INFORMATION_SCHEMA.MODELS
     WHERE MODEL_SCHEMA = ''
+  UNION ALL SELECT 'property graph', PROPERTY_GRAPH_NAME
+    FROM INFORMATION_SCHEMA.PROPERTY_GRAPHS
+    WHERE PROPERTY_GRAPH_SCHEMA = '' AND PROPERTY_GRAPH_NAME != @graph
 ) WHERE LOWER(name) = LOWER(@graph)`;
 
 // The key columns of each primary key and unique index on the tables whose
@@ -3151,10 +3176,16 @@ export async function validateSpannerGraph(
     if (named.status !== 200) return [failed('read the schema of', named)];
     for (const [kind, found] of named.result?.rows ?? []) {
       errors.push(
-          `${at}: Spanner database ${name} already has ${
-              kind === 'index' ? 'an' : 'a'} ${kind} named '${found}', and ` +
-          `a graph cannot share its name with another object of its ` +
-          `database, compared ignoring case; rename the graph in the target.`);
+          kind === 'property graph' ?
+              `${at}: Spanner database ${name} already has a property graph ` +
+                  `named '${found}'. Spanner cannot replace a property graph ` +
+                  `under a different letter case; use '${found}' to replace ` +
+                  `it, or rename the graph in the target.` :
+              `${at}: Spanner database ${name} already has ${
+                  kind === 'index' ? 'an' : 'a'} ${kind} named '${found}', ` +
+                  `and a graph cannot share its name with another object of ` +
+                  `its database, compared ignoring case; rename the graph ` +
+                  `in the target.`);
     }
 
     // The table each element reads as written, its name, and its schema and
@@ -3323,6 +3354,7 @@ export async function validateSpannerGraph(
 interface PendingStatement {
   document: string;
   model: string;
+  declaringModel: SemanticModel;
   action: Action;
   // 0-based position in the executor's `statements` list; reported 1-based.
   index: number;
@@ -3340,7 +3372,8 @@ function pendingStatements({document, model}: LoadedModel): PendingStatement[] {
     const executor = action.executor as Extract<Executor, {kind: 'sql'}>;
     executor.sql.statements.forEach((sql, index) => {
       if (!sql.trim()) return;
-      pending.push({document, model: model.name, action, index, sql});
+      pending.push(
+          {document, model: model.name, declaringModel: model, action, index, sql});
     });
   }
   return pending;
@@ -3378,11 +3411,43 @@ function statementParameterTypes(
   return types;
 }
 
-// BigQuery's type for a declared parameter type. BigQuery has DATETIME, a date
-// and time with no time zone, for `DateTime`. Spanner has no such type and
-// takes TIMESTAMP for it, as storeCodeFor gives.
+// BigQuery's type for a declared parameter type. BigQuery has DATETIME for
+// `DateTime` and TIME for `Time`. Spanner has neither type and binds them as
+// TIMESTAMP and STRING, as storeCodeFor returns.
 function bigQueryCodeFor(type: string): string {
-  return type === 'DateTime' ? 'DATETIME' : storeCodeFor(type);
+  if (type === 'DateTime') return 'DATETIME';
+  if (type === 'Time') return 'TIME';
+  return storeCodeFor(type);
+}
+
+// Store-specific parameter default errors for parameters referenced by
+// `pending.sql`, deduplicated by declared parameter name.
+function statementStoreDefaultErrors(
+    pending: PendingStatement, names: string[],
+    store: 'bigquery'|'spanner'): string[] {
+  const byName = new Map(pending.action.parameters.map(p => [p.name, p]));
+  const declared = [...byName.keys()];
+  const seen = new Set<string>();
+  const errors: string[] = [];
+  for (const name of names) {
+    const paramName = boundParameter(name, declared);
+    if (!paramName || seen.has(paramName)) continue;
+    seen.add(paramName);
+    const param = byName.get(paramName)!;
+    const declaringEntity = param.concept && param.field ?
+        declaringEntityOf(pending.declaringModel, param.concept, param.field) :
+        undefined;
+    const error = storeDefaultError(param, store, declaringEntity);
+    if (error) {
+      errors.push(
+          `action '${pending.action.name}' in model '${pending.model}' (${
+              pending.document}): statement ${
+              pending.index + 1} binds parameter '${
+              param.name}' whose default '${param.default}' is invalid: ${
+              error}`);
+    }
+  }
+  return errors;
 }
 
 
@@ -3426,6 +3491,18 @@ export async function validateSpannerActionStatements(
 
   const errors: string[] = [];
   for (const {target, statements} of byDatabase.values()) {
+    const toPlan: Array<{pending: PendingStatement; names: string[]}> = [];
+    for (const pending of statements) {
+      const names = referencedParameters(pending.sql);
+      const defaultErrors =
+          statementStoreDefaultErrors(pending, names, 'spanner');
+      if (defaultErrors.length) {
+        errors.push(...defaultErrors);
+      } else {
+        toPlan.push({pending, names});
+      }
+    }
+    if (!toPlan.length) continue;
     const store = `Spanner database '${target.project}/${target.instance}/${
         target.database}'`;
     const opened = await spanner.createSession(
@@ -3437,15 +3514,14 @@ export async function validateSpannerActionStatements(
       // statements must not proceed as though it had.
       errors.push(
           `could not open a session on ${store} to verify the sql executor ` +
-          `statements in model '${statements[0].model}' (${
-              statements[0].document}): ${
+          `statements in model '${toPlan[0].pending.model}' (${
+              toPlan[0].pending.document}): ${
               storeMessage(opened.message, opened.status)}`);
       continue;
     }
     try {
-      for (const pending of statements) {
-        const types = statementParameterTypes(
-            pending.action, referencedParameters(pending.sql));
+      for (const {pending, names} of toPlan) {
+        const types = statementParameterTypes(pending.action, names);
         const params: Record<string, null> = {};
         const paramTypes: Record<string, {code: string}> = {};
         for (const [name, code] of Object.entries(types)) {
@@ -3496,6 +3572,12 @@ export async function validateBigQueryActionStatements(
       // BigQuery infers parameter types only when the request declares none,
       // so a statement that reads an untyped parameter declares none.
       const names = referencedParameters(pending.sql);
+      const defaultErrors =
+          statementStoreDefaultErrors(pending, names, 'bigquery');
+      if (defaultErrors.length) {
+        errors.push(...defaultErrors);
+        continue;
+      }
       const types =
           statementParameterTypes(pending.action, names, bigQueryCodeFor);
       const declared = pending.action.parameters.map(p => p.name);

@@ -1,0 +1,1295 @@
+[
+{
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:fivetran",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:fivetran,shop-fivetran)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445783,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataFlowInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {},
+            "name": "salesforce_prod",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445783,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:fivetran,shop-fivetran)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:fivetran,shop-fivetran)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445784,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD),decent_dropsy)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInputOutput",
+    "aspect": {
+        "json": {
+            "inputDatasets": [],
+            "outputDatasets": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445785,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD),decent_dropsy)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:fivetran",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:fivetran,shop-fivetran)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445785,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD),decent_dropsy)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "connector_id": "decent_dropsy",
+                "connector_type": "salesforce",
+                "paused": "False",
+                "sync_frequency": "360",
+                "destination_id": "warehouse_prod",
+                "source.platform": "salesforce",
+                "source.env": "PROD",
+                "destination.platform": "bigquery",
+                "destination.env": "PROD",
+                "destination.database": "shop-analytics"
+            },
+            "name": "salesforce_prod",
+            "type": {
+                "string": "COMMAND"
+            },
+            "flowUrn": "urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD)",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445785,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD),decent_dropsy)",
+    "changeType": "UPSERT",
+    "aspectName": "ownership",
+    "aspect": {
+        "json": {
+            "owners": [
+                {
+                    "owner": "urn:li:corpuser:fivetran-admin@example.test",
+                    "type": "TECHNICAL_OWNER"
+                }
+            ],
+            "ownerTypes": {},
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445786,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD),decent_dropsy)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:fivetran,shop-fivetran)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:fivetran,shop-fivetran)"
+                },
+                {
+                    "id": "urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD)",
+                    "urn": "urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445786,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD),decent_dropsy.salesforce.account_to_raw_salesforce.account)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:fivetran",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:fivetran,shop-fivetran)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445787,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD),decent_dropsy.salesforce.account_to_raw_salesforce.account)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "connector_id": "decent_dropsy",
+                "connector_type": "salesforce",
+                "paused": "False",
+                "sync_frequency": "360",
+                "destination_id": "warehouse_prod",
+                "source.platform": "salesforce",
+                "source.env": "PROD",
+                "destination.platform": "bigquery",
+                "destination.env": "PROD",
+                "destination.database": "shop-analytics",
+                "source_table": "salesforce.account",
+                "destination_table": "raw_salesforce.account"
+            },
+            "name": "salesforce.account \u2192 raw_salesforce.account",
+            "type": {
+                "string": "COMMAND"
+            },
+            "flowUrn": "urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD)",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445787,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD),decent_dropsy.salesforce.account_to_raw_salesforce.account)",
+    "changeType": "UPSERT",
+    "aspectName": "ownership",
+    "aspect": {
+        "json": {
+            "owners": [
+                {
+                    "owner": "urn:li:corpuser:fivetran-admin@example.test",
+                    "type": "TECHNICAL_OWNER"
+                }
+            ],
+            "ownerTypes": {},
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445787,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD),decent_dropsy.salesforce.account_to_raw_salesforce.account)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInputOutput",
+    "aspect": {
+        "json": {
+            "inputDatasets": [
+                "urn:li:dataset:(urn:li:dataPlatform:salesforce,salesforce.account,PROD)"
+            ],
+            "outputDatasets": [
+                "urn:li:dataset:(urn:li:dataPlatform:bigquery,shop-analytics.raw_salesforce.account,PROD)"
+            ],
+            "fineGrainedLineages": [
+                {
+                    "upstreamType": "FIELD_SET",
+                    "upstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:salesforce,salesforce.account,PROD),id)"
+                    ],
+                    "downstreamType": "FIELD",
+                    "downstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:bigquery,shop-analytics.raw_salesforce.account,PROD),id)"
+                    ],
+                    "confidenceScore": 1.0
+                },
+                {
+                    "upstreamType": "FIELD_SET",
+                    "upstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:salesforce,salesforce.account,PROD),name)"
+                    ],
+                    "downstreamType": "FIELD",
+                    "downstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:bigquery,shop-analytics.raw_salesforce.account,PROD),name)"
+                    ],
+                    "confidenceScore": 1.0
+                },
+                {
+                    "upstreamType": "FIELD_SET",
+                    "upstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:salesforce,salesforce.account,PROD),owner_id)"
+                    ],
+                    "downstreamType": "FIELD",
+                    "downstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:bigquery,shop-analytics.raw_salesforce.account,PROD),owner_id)"
+                    ],
+                    "confidenceScore": 1.0
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445788,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD),decent_dropsy.salesforce.account_to_raw_salesforce.account)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:fivetran,shop-fivetran)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:fivetran,shop-fivetran)"
+                },
+                {
+                    "id": "urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD)",
+                    "urn": "urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445789,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD),decent_dropsy.salesforce.opportunity_to_raw_salesforce.opportunity)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:fivetran",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:fivetran,shop-fivetran)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445789,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD),decent_dropsy.salesforce.opportunity_to_raw_salesforce.opportunity)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "connector_id": "decent_dropsy",
+                "connector_type": "salesforce",
+                "paused": "False",
+                "sync_frequency": "360",
+                "destination_id": "warehouse_prod",
+                "source.platform": "salesforce",
+                "source.env": "PROD",
+                "destination.platform": "bigquery",
+                "destination.env": "PROD",
+                "destination.database": "shop-analytics",
+                "source_table": "salesforce.opportunity",
+                "destination_table": "raw_salesforce.opportunity"
+            },
+            "name": "salesforce.opportunity \u2192 raw_salesforce.opportunity",
+            "type": {
+                "string": "COMMAND"
+            },
+            "flowUrn": "urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD)",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445789,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD),decent_dropsy.salesforce.opportunity_to_raw_salesforce.opportunity)",
+    "changeType": "UPSERT",
+    "aspectName": "ownership",
+    "aspect": {
+        "json": {
+            "owners": [
+                {
+                    "owner": "urn:li:corpuser:fivetran-admin@example.test",
+                    "type": "TECHNICAL_OWNER"
+                }
+            ],
+            "ownerTypes": {},
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445790,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD),decent_dropsy.salesforce.opportunity_to_raw_salesforce.opportunity)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInputOutput",
+    "aspect": {
+        "json": {
+            "inputDatasets": [
+                "urn:li:dataset:(urn:li:dataPlatform:salesforce,salesforce.opportunity,PROD)"
+            ],
+            "outputDatasets": [
+                "urn:li:dataset:(urn:li:dataPlatform:bigquery,shop-analytics.raw_salesforce.opportunity,PROD)"
+            ],
+            "fineGrainedLineages": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445790,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD),decent_dropsy.salesforce.opportunity_to_raw_salesforce.opportunity)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:fivetran,shop-fivetran)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:fivetran,shop-fivetran)"
+                },
+                {
+                    "id": "urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD)",
+                    "urn": "urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445790,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:a092209eebd11dcaa420215ff636bfac",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {},
+            "name": "sync-1001",
+            "type": "BATCH_SCHEDULED",
+            "created": {
+                "time": 1797900000000,
+                "actor": "urn:li:corpuser:datahub"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445791,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:a092209eebd11dcaa420215ff636bfac",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRelationships",
+    "aspect": {
+        "json": {
+            "parentTemplate": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD),decent_dropsy)",
+            "upstreamInstances": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445791,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:a092209eebd11dcaa420215ff636bfac",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:fivetran",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:fivetran,shop-fivetran)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445791,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:a092209eebd11dcaa420215ff636bfac",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+        "json": {
+            "timestampMillis": 1797900000000,
+            "partitionSpec": {
+                "partition": "FULL_TABLE_SNAPSHOT",
+                "type": "FULL_TABLE"
+            },
+            "status": "STARTED"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445792,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:a092209eebd11dcaa420215ff636bfac",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+        "json": {
+            "timestampMillis": 1797900180000,
+            "partitionSpec": {
+                "partition": "FULL_TABLE_SNAPSHOT",
+                "type": "FULL_TABLE"
+            },
+            "status": "COMPLETE",
+            "result": {
+                "type": "SUCCESS",
+                "nativeResultType": "fivetran"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445792,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:b69f3d95e95acf59981cdbd1b44efd40",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {},
+            "name": "sync-1002",
+            "type": "BATCH_SCHEDULED",
+            "created": {
+                "time": 1797921600000,
+                "actor": "urn:li:corpuser:datahub"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445793,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:b69f3d95e95acf59981cdbd1b44efd40",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRelationships",
+    "aspect": {
+        "json": {
+            "parentTemplate": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD),decent_dropsy)",
+            "upstreamInstances": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445793,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:b69f3d95e95acf59981cdbd1b44efd40",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:fivetran",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:fivetran,shop-fivetran)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445793,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:b69f3d95e95acf59981cdbd1b44efd40",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+        "json": {
+            "timestampMillis": 1797921600000,
+            "partitionSpec": {
+                "partition": "FULL_TABLE_SNAPSHOT",
+                "type": "FULL_TABLE"
+            },
+            "status": "STARTED"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445793,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:b69f3d95e95acf59981cdbd1b44efd40",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+        "json": {
+            "timestampMillis": 1797921690000,
+            "partitionSpec": {
+                "partition": "FULL_TABLE_SNAPSHOT",
+                "type": "FULL_TABLE"
+            },
+            "status": "COMPLETE",
+            "result": {
+                "type": "FAILURE",
+                "nativeResultType": "fivetran"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445794,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:4e5d4e9fc6e2e6c2115a222769302a8f",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceProperties",
+    "aspect": {
+        "json": {
+            "customProperties": {},
+            "name": "sync-1003",
+            "type": "BATCH_SCHEDULED",
+            "created": {
+                "time": 1797943200000,
+                "actor": "urn:li:corpuser:datahub"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445794,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:4e5d4e9fc6e2e6c2115a222769302a8f",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRelationships",
+    "aspect": {
+        "json": {
+            "parentTemplate": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD),decent_dropsy)",
+            "upstreamInstances": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445795,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:4e5d4e9fc6e2e6c2115a222769302a8f",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:fivetran",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:fivetran,shop-fivetran)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445795,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:4e5d4e9fc6e2e6c2115a222769302a8f",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+        "json": {
+            "timestampMillis": 1797943200000,
+            "partitionSpec": {
+                "partition": "FULL_TABLE_SNAPSHOT",
+                "type": "FULL_TABLE"
+            },
+            "status": "STARTED"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445795,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:4e5d4e9fc6e2e6c2115a222769302a8f",
+    "changeType": "UPSERT",
+    "aspectName": "dataProcessInstanceRunEvent",
+    "aspect": {
+        "json": {
+            "timestampMillis": 1797943230000,
+            "partitionSpec": {
+                "partition": "FULL_TABLE_SNAPSHOT",
+                "type": "FULL_TABLE"
+            },
+            "status": "COMPLETE",
+            "result": {
+                "type": "SKIPPED",
+                "nativeResultType": "fivetran"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020445795,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(fivetran,shop-fivetran.calm_meadow,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:fivetran",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:fivetran,shop-fivetran)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020446013,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(fivetran,shop-fivetran.calm_meadow,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "dataFlowInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {},
+            "name": "postgres_orders",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020446014,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(fivetran,shop-fivetran.calm_meadow,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:fivetran,shop-fivetran)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:fivetran,shop-fivetran)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020446015,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.calm_meadow,PROD),calm_meadow)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInputOutput",
+    "aspect": {
+        "json": {
+            "inputDatasets": [],
+            "outputDatasets": []
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020446017,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.calm_meadow,PROD),calm_meadow)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:fivetran",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:fivetran,shop-fivetran)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020446017,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.calm_meadow,PROD),calm_meadow)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "connector_id": "calm_meadow",
+                "connector_type": "postgres",
+                "paused": "True",
+                "sync_frequency": "60",
+                "destination_id": "snowflake_dw",
+                "source.platform": "postgres",
+                "source.env": "PROD",
+                "source.database": "shopdb",
+                "destination.platform": "snowflake",
+                "destination.env": "PROD",
+                "destination.database": "analytics"
+            },
+            "name": "postgres_orders",
+            "type": {
+                "string": "COMMAND"
+            },
+            "flowUrn": "urn:li:dataFlow:(fivetran,shop-fivetran.calm_meadow,PROD)",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020446018,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.calm_meadow,PROD),calm_meadow)",
+    "changeType": "UPSERT",
+    "aspectName": "ownership",
+    "aspect": {
+        "json": {
+            "owners": [
+                {
+                    "owner": "urn:li:corpuser:fivetran-ops@example.test",
+                    "type": "TECHNICAL_OWNER"
+                }
+            ],
+            "ownerTypes": {},
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020446018,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.calm_meadow,PROD),calm_meadow)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:fivetran,shop-fivetran)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:fivetran,shop-fivetran)"
+                },
+                {
+                    "id": "urn:li:dataFlow:(fivetran,shop-fivetran.calm_meadow,PROD)",
+                    "urn": "urn:li:dataFlow:(fivetran,shop-fivetran.calm_meadow,PROD)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020446019,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.calm_meadow,PROD),calm_meadow.public.orders_to_raw_pg.orders)",
+    "changeType": "UPSERT",
+    "aspectName": "dataPlatformInstance",
+    "aspect": {
+        "json": {
+            "platform": "urn:li:dataPlatform:fivetran",
+            "instance": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:fivetran,shop-fivetran)"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020446019,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.calm_meadow,PROD),calm_meadow.public.orders_to_raw_pg.orders)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInfo",
+    "aspect": {
+        "json": {
+            "customProperties": {
+                "connector_id": "calm_meadow",
+                "connector_type": "postgres",
+                "paused": "True",
+                "sync_frequency": "60",
+                "destination_id": "snowflake_dw",
+                "source.platform": "postgres",
+                "source.env": "PROD",
+                "source.database": "shopdb",
+                "destination.platform": "snowflake",
+                "destination.env": "PROD",
+                "destination.database": "analytics",
+                "source_table": "public.orders",
+                "destination_table": "raw_pg.orders"
+            },
+            "name": "public.orders \u2192 raw_pg.orders",
+            "type": {
+                "string": "COMMAND"
+            },
+            "flowUrn": "urn:li:dataFlow:(fivetran,shop-fivetran.calm_meadow,PROD)",
+            "env": "PROD"
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020446019,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.calm_meadow,PROD),calm_meadow.public.orders_to_raw_pg.orders)",
+    "changeType": "UPSERT",
+    "aspectName": "ownership",
+    "aspect": {
+        "json": {
+            "owners": [
+                {
+                    "owner": "urn:li:corpuser:fivetran-ops@example.test",
+                    "type": "TECHNICAL_OWNER"
+                }
+            ],
+            "ownerTypes": {},
+            "lastModified": {
+                "time": 0,
+                "actor": "urn:li:corpuser:unknown"
+            }
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020446020,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.calm_meadow,PROD),calm_meadow.public.orders_to_raw_pg.orders)",
+    "changeType": "UPSERT",
+    "aspectName": "dataJobInputOutput",
+    "aspect": {
+        "json": {
+            "inputDatasets": [
+                "urn:li:dataset:(urn:li:dataPlatform:postgres,shopdb.public.orders,PROD)"
+            ],
+            "outputDatasets": [
+                "urn:li:dataset:(urn:li:dataPlatform:snowflake,analytics.raw_pg.orders,PROD)"
+            ],
+            "fineGrainedLineages": [
+                {
+                    "upstreamType": "FIELD_SET",
+                    "upstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:postgres,shopdb.public.orders,PROD),order_id)"
+                    ],
+                    "downstreamType": "FIELD",
+                    "downstreams": [
+                        "urn:li:schemaField:(urn:li:dataset:(urn:li:dataPlatform:snowflake,analytics.raw_pg.orders,PROD),order_id)"
+                    ],
+                    "confidenceScore": 1.0
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020446020,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.calm_meadow,PROD),calm_meadow.public.orders_to_raw_pg.orders)",
+    "changeType": "UPSERT",
+    "aspectName": "browsePathsV2",
+    "aspect": {
+        "json": {
+            "path": [
+                {
+                    "id": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:fivetran,shop-fivetran)",
+                    "urn": "urn:li:dataPlatformInstance:(urn:li:dataPlatform:fivetran,shop-fivetran)"
+                },
+                {
+                    "id": "urn:li:dataFlow:(fivetran,shop-fivetran.calm_meadow,PROD)",
+                    "urn": "urn:li:dataFlow:(fivetran,shop-fivetran.calm_meadow,PROD)"
+                }
+            ]
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020446021,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(fivetran,shop-fivetran.calm_meadow,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020446021,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataFlow",
+    "entityUrn": "urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020446021,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.calm_meadow,PROD),calm_meadow)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020446022,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.calm_meadow,PROD),calm_meadow.public.orders_to_raw_pg.orders)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020446022,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD),decent_dropsy)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020446022,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD),decent_dropsy.salesforce.account_to_raw_salesforce.account)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020446022,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataJob",
+    "entityUrn": "urn:li:dataJob:(urn:li:dataFlow:(fivetran,shop-fivetran.decent_dropsy,PROD),decent_dropsy.salesforce.opportunity_to_raw_salesforce.opportunity)",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020446023,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:4e5d4e9fc6e2e6c2115a222769302a8f",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020446023,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:a092209eebd11dcaa420215ff636bfac",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020446023,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+},
+{
+    "entityType": "dataProcessInstance",
+    "entityUrn": "urn:li:dataProcessInstance:b69f3d95e95acf59981cdbd1b44efd40",
+    "changeType": "UPSERT",
+    "aspectName": "status",
+    "aspect": {
+        "json": {
+            "removed": false
+        }
+    },
+    "systemMetadata": {
+        "lastObserved": 1798020446023,
+        "runId": "fivetran-2026_12_23-10_07_24-6f3mgf",
+        "lastRunId": "no-run-id-provided",
+        "pipelineName": "kc-fivetran-shop-fivetran"
+    }
+}
+]

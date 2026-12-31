@@ -148,7 +148,7 @@ describe('manifest & snapshot integration', () => {
 
     const modelFile = path.join(root, 'catalog', 'EntryGroups', 'eg', 'commerce.yaml');
     fs.mkdirSync(path.dirname(modelFile), {recursive: true});
-    fs.writeFileSync(modelFile, 'version: "0.2.0.dev0/google"\n');
+    fs.writeFileSync(modelFile, 'version: "0.3.0.dev0/google"\n');
 
     const layout = createLayout(Layouts.SPLIT, root, GROUP_NAME);
     expect(layout).toBeInstanceOf(SplitLayout);

@@ -5,8 +5,26 @@
 
 import * as yaml from 'yaml';
 
+import {numberSourceLosesPrecision} from './block_data';
 import {isGoogleVendor, isRecord} from './loader';
 import {YAML_OPTIONS} from './yaml_options';
+
+// Wraps a precision-losing numeric scalar's raw source while parseForUpdate
+// rewrites a JSON or flow-mapping document into block YAML.
+class RawNumber {
+  constructor(readonly source: string) {}
+}
+const RAW_NUMBER_TAG = {
+  identify: (v: unknown) => v instanceof RawNumber,
+  default: true,
+  tag: '!raw-number',
+  resolve: (s: string) => s,
+  stringify: (item: yaml.Scalar) => (item.value as RawNumber).source,
+};
+
+// Plain JSON/YAML 1.2 decimal number text (excluding leading-zero octals).
+const DECIMAL_NUMBER_SOURCE =
+    /^[-+]?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/;
 
 /**
  * Parses `text` for `updateText`. A JSON file, which is one flow mapping, is
@@ -25,6 +43,8 @@ export function parseForUpdate(text: string):
   // collection's first item is dropped, since it would print as a line of
   // spaces or a `- ` alone on its line. A string a YAML 1.1 reader takes for
   // another type, such as `yes`, is quoted, as in every changed part.
+  // Numbers that IEEE 754 rounds keep their exact raw source text.
+  let hasRawNumber = false;
   yaml.visit(document, {
     Collection: (_, n) => {
       n.flow = n.items.length === 0;
@@ -32,9 +52,23 @@ export function parseForUpdate(text: string):
       const owner = yaml.isPair(first) ? first.key : first;
       if (yaml.isNode(owner)) owner.spaceBefore = false;
     },
-    Scalar: (_, n) => void delete n.type,
+    Scalar: (_, n) => {
+      delete n.type;
+      const src = n.source ??
+          (n.srcToken as {source?: string}|undefined)?.source;
+      if (typeof n.value === 'number' && typeof src === 'string' && !n.tag &&
+          DECIMAL_NUMBER_SOURCE.test(src) &&
+          numberSourceLosesPrecision(src, n.value)) {
+        n.value = new RawNumber(src);
+        hasRawNumber = true;
+      }
+    },
   });
-  document.setSchema('1.2', {...YAML_OPTIONS, compat: 'yaml-1.1'});
+  document.setSchema('1.2', {
+    ...YAML_OPTIONS,
+    compat: 'yaml-1.1',
+    ...(hasRawNumber ? {customTags: [RAW_NUMBER_TAG]} : {}),
+  });
   const yamlText = document.toString({lineWidth: 0});
   return {document: parse(yamlText), text: yamlText};
 }
@@ -53,7 +87,8 @@ export function linkNodes(
     links.set(value, node);
     for (const pair of node.items) {
       if (yaml.isScalar(pair.key)) {
-        linkNodes(value[keyOf(pair)], pair.value, links);
+        const k = keyOf(pair);
+        if (Object.hasOwn(value, k)) linkNodes(value[k], pair.value, links);
       }
     }
   }
@@ -87,9 +122,7 @@ function aliasNodes(doc: yaml.Document):
  * that changes is written again in block style. A value that would be written
  * as a block scalar that keeps its final line breaks, as `|+` does, is
  * double-quoted instead, and so is a string that comes to hold a character
- * that YAML writes only as an escape, such as DEL. The JSON `data` of a GOOGLE
- * block written as a quoted string over several lines that changes is written
- * on one line as compact JSON, quoted as kcmd quotes a new block. Each edit it
+ * that YAML writes only as an escape, such as DEL. Each edit it
  * makes to `text`, which replaces the text from one offset to another, is
  * added to `edits` in offset order.
  */
@@ -529,7 +562,8 @@ function patchItems(
       // them as they are.
       if (yaml.isScalar(key) && typeof key.value === 'string' &&
           key.source !== key.value) {
-        setScalar(u, key, key.value, {...slotOf(at[i]), props: undefined});
+        setScalar(
+            u, key, key.value, {...slotOf(at[i]), flow: true, props: undefined});
       }
       if (yaml.isAlias(key)) keepKey(u, key, String(k));
       patch(u, v, item.value, slotOf(at[i]));
@@ -537,7 +571,7 @@ function patchItems(
       patch(u, v, item, slotOf(at[i]));
     } else {
       const before = follows[i];
-      const key = yaml.isMap(node) ? `${scalarText(u, k, 0, flow)}:` : '-';
+      const key = yaml.isMap(node) ? `${keyText(u, k)}:` : '-';
       const text = !flow ? block(u, key, v, col, String(k)) :
           yaml.isMap(node) ? [`${key} ${flowValue(u, String(k), v)}`] :
                              [scalarText(u, v, 0, true)];
@@ -670,17 +704,8 @@ function setScalar(
   // that comes to need one is double-quoted.
   const indent = blockIndent(u.text, node, slot.col);
   const step = indent === undefined ? 0 : indent - slot.col;
-  // The JSON `data` of a GOOGLE block written as a quoted string over several
-  // lines is written on one line as compact JSON, quoted as kcmd quotes a new
-  // block. Only the whitespace outside its JSON strings goes, so its numbers,
-  // escapes and key order stay as written.
-  const compact = /^QUOTE/.test(type ?? '') && written.includes('\n') &&
-      isGoogleData(u, node) && isJson(node.value) && isJson(value);
-  let s = compact ?
-      scalarText(u, compactJson(value), slot.col, slot.flow) :
-      scalarText(
-          step >= 1 ? {...u, step} : u, value, slot.col, slot.flow, type,
-          escaped);
+  let s = scalarText(
+      step >= 1 ? {...u, step} : u, value, slot.col, slot.flow, type, escaped);
   // A value of several lines in place of a plain or double-quoted scalar is
   // double-quoted. As a block scalar it would take the comment after it into
   // its text. A single-quoted one stays single-quoted.
@@ -891,8 +916,7 @@ function block(
 function items(u: Update, value: object, col: number): string[] {
   release(u, value);
   return entriesOf(value).flatMap(([k, v]) => {
-    const prefix =
-        Array.isArray(value) ? '-' : `${scalarText(u, k, 0, false)}:`;
+    const prefix = Array.isArray(value) ? '-' : `${keyText(u, k)}:`;
     return block(u, prefix, v, col, String(k));
   });
 }
@@ -925,18 +949,24 @@ function movedText(
     u: Update, key: string|undefined, value: unknown,
     col?: number): string[]|undefined {
   if (u.fresh) return undefined;
-  const node = isObject(value) ? u.links.get(value) : undefined;
+  const obj = isObject(value);
+  const node = obj ? u.links.get(value) : undefined;
+  if (obj && !node) return undefined;
+  const sk = !obj && key !== undefined ? scalarKey(key, value) : undefined;
   const candidates = node ? u.byValue.get(node) : [
     ...(u.byValue.get(u.replacing) ?? []),
-    ...(key !== undefined ? u.byScalar.get(scalarKey(key, value)) ?? [] : []),
+    ...(sk !== undefined ? u.byScalar.get(sk) ?? [] : []),
   ];
-  const found = candidates?.find(([p, parent]) => !u.used.has(p) &&
-      (node ? p.value === node && u.held.get(node) === value :
-              yaml.isScalar(p.value) && p.value.value === value &&
-              (p.value === u.replacing ||
-               key !== undefined && keyOf(p) === key &&
-               (u.held.get(parent) as Record<string, unknown>|undefined)?.[key] !==
-                   value)));
+  const found = candidates?.find(([p, parent]) => {
+    if (u.used.has(p)) return false;
+    if (node) return p.value === node && u.held.get(node) === value;
+    if (!yaml.isScalar(p.value) || p.value.value !== value) return false;
+    if (p.value === u.replacing) return true;
+    if (key === undefined || keyOf(p) !== key) return false;
+    const heldParent = u.held.get(parent) as Record<string, unknown>|undefined;
+    return !(heldParent !== undefined && Object.hasOwn(heldParent, key) &&
+             heldParent[key] === value);
+  });
   const p = found?.[0];
   const v = p?.value as yaml.Node|undefined;
   if (!p || !v?.range || !yaml.isNode(p.key) || keeps(u, v)) return undefined;
@@ -1012,7 +1042,7 @@ function readsInBlock(text: string, value: unknown, clean = false): boolean {
 }
 
 /** Whether the text of `node`, in `text`, spans lines. */
-export function spansLines(text: string, node: yaml.Node): boolean {
+function spansLines(text: string, node: yaml.Node): boolean {
   return text.slice(node.range![0], node.range![1]).includes('\n');
 }
 
@@ -1036,157 +1066,9 @@ export function spliced(
   return out + text.slice(at);
 }
 
-/**
- * `text`, which `doc` parses and whose root is a block mapping, with each root
- * key but `kept` moved, with the lines under it, into a mapping that is the
- * one item of a new list under `key`, in the file's list style. Each moved
- * line keeps its text and moves by the same number of columns, so comments,
- * blank lines and block scalars stay as written. The comments above the first
- * moved key stay above `key`. A `kept` key after it moves above `key`, with
- * the comments above it.
- */
-export function wrappedRoot(
-    text: string, doc: yaml.Document.Parsed, key: string,
-    kept: string): string {
-  const root = doc.contents as yaml.YAMLMap;
-  const g = geometry({text, doc}, root, false);
-  const {seqIndent, itemIndent, itemAlone} = indents(doc, text);
-  const nl = /\r?\n/.exec(text)?.[0] ?? '\n';
-  const at = lineStart(text, g[root.items.findIndex(p => keyOf(p) !== kept)].start);
-  const col = g[0].start - lineStart(text, g[0].start);
-  const above: string[] = [];
-  const edits: Array<[number, number, string]> = [];
-  root.items.forEach((p, i) => {
-    if (keyOf(p) !== kept || g[i].head < at) return;
-    const lines = text.slice(g[i].head, g[i].end);
-    above.push(lines.endsWith('\n') ? lines : lines + nl);
-    edits.push([g[i].head - at, g[i].end - at, '']);
-  });
-  const lines = shifted(spliced(text.slice(at), edits), seqIndent + itemIndent)
-                    .split('\n');
-  // The first moved key goes after the `-` of the new item.
-  const dash = ' '.repeat(col + seqIndent) + '-';
-  lines[0] = itemAlone ? dash + nl + lines[0] :
-                         dash + lines[0].slice(col + seqIndent + 1);
-  return text.slice(0, at) + above.join('') + ' '.repeat(col) + key + ':' + nl +
-      lines.join('\n');
-}
-
-/**
- * `text`, which `doc` parses, with the items of the block list under `key` in
- * each of the block mappings `sources` moved, in order, to the end of the
- * block list under `key` in the block mapping `target`, which gets the key
- * last when it has none. A `key` of `target` with no value, as in `metrics:`
- * with only a comment, or with an empty flow list takes the items as its
- * list. Each source's `key` goes, and the comments above it and on its line
- * go above its first item. The items keep their comments and their text, each
- * line moved by the same number of columns. An empty flow list under a
- * source's `key` goes with it. Undefined for any other value under `key`, for
- * a source that holds `key` alone, and for a source that writes `key` as
- * something other than a scalar, such as an alias.
- */
-export function movedItems(
-    text: string, doc: yaml.Document.Parsed, sources: yaml.YAMLMap[],
-    target: yaml.YAMLMap, key: string): string|undefined {
-  const nl = /\r?\n/.exec(text)?.[0] ?? '\n';
-  const blockList = (v: unknown): v is yaml.YAMLSeq =>
-      yaml.isSeq(v) && !v.flow && v.items.length > 0;
-  const index = target.items.findIndex(p => keyOf(p) === key);
-  const own = target.items[index]?.value;
-  const empty = yaml.isScalar(own) && own.value === null ||
-      yaml.isSeq(own) && own.flow && !own.items.length;
-  if (target.flow || own !== undefined && !empty && !blockList(own)) {
-    return undefined;
-  }
-  const column = (p: number) => p - lineStart(text, p);
-  const keyCol = column(pairStart(target.items[0]));
-  const to = blockList(own) ? dashes(own)[0] - lineStart(text, dashes(own)[0]) :
-                              keyCol + indents(doc, text).seqIndent;
-  const edits: Array<[number, number, string]> = [];
-  let moved = '';
-  for (const source of sources) {
-    const i = source.items.findIndex(p => keyOf(p) === key);
-    const pair = source.items[i];
-    if (i < 0 || source.flow || source.items.length < 2) return undefined;
-    const {head, start, end} = geometry({text, doc}, source, false)[i];
-    edits.push([head, end, '']);
-    if (yaml.isSeq(pair.value) && pair.value.flow && !pair.value.items.length) {
-      continue;
-    }
-    if (!blockList(pair.value)) return undefined;
-    const keyEnd = (pair.key as yaml.Node).range![1];
-    const comment = /\s(#.*)$/.exec(text.slice(keyEnd, lineEnd(text, keyEnd)));
-    const items = geometry({text, doc}, pair.value, false);
-    moved += text.slice(head, lineStart(text, start))
-                 .replace(/^[ \t]*(?=#)/gm, ' '.repeat(to)) +
-        (comment ? ' '.repeat(to) + comment[1] + nl : '') +
-        shifted(text.slice(items[0].head, end),
-                to - (dashes(pair.value)[0] - lineStart(text, items[0].start)));
-  }
-  if (moved) {
-    // An empty flow list under `key` goes, with the spaces before it.
-    if (yaml.isSeq(own) && own.flow) {
-      let from = own.range![0];
-      while (/[ \t]/.test(text[from - 1])) from--;
-      edits.push([from, own.range![1], '']);
-    }
-    const at = blockList(own) ?
-        geometry({text, doc}, own, false).at(-1)!.end :
-        geometry({text, doc}, target, false).at(empty ? index : -1)!.end;
-    // The text before `at` once a removal that ends there is made.
-    const before = edits.find(([, end]) => end === at)?.[0] ?? at;
-    const lead = before > 0 && text[before - 1] !== '\n' ? nl : '';
-    edits.push([at, at, lead + (own ? '' : ' '.repeat(keyCol) + key + ':' + nl) +
-                         (moved.endsWith('\n') ? moved : moved + nl)]);
-  }
-  return spliced(text, edits);
-}
-
 // The tags of YAML's core schema.
 const CORE_TAGS = new Set(['str', 'int', 'float', 'bool', 'null', 'map', 'seq']
                               .map(t => `tag:yaml.org,2002:${t}`));
-
-/**
- * The value of `node`, a node of `doc`, as compact JSON, with each mapping's
- * keys in the order written. A number keeps its text when that is a JSON
- * number, such as `1.50`. Undefined when JSON cannot hold the value: a key
- * that is not a scalar, two keys JSON writes alike, a number such as `.inf`,
- * or a value with a tag outside YAML's core schema.
- */
-export function nodeJson(node: unknown, doc: yaml.Document): string|undefined {
-  const n = yaml.isAlias(node) ? node.resolve(doc) : node;
-  if (yaml.isNode(n) && n.tag && !CORE_TAGS.has(n.tag)) return undefined;
-  if (yaml.isMap(n)) {
-    const keys = new Set<string>();
-    const parts: string[] = [];
-    for (const p of n.items) {
-      const k = yaml.isAlias(p.key) ? p.key.resolve(doc) : p.key;
-      if (!yaml.isScalar(k) || k.tag && !CORE_TAGS.has(k.tag)) return undefined;
-      const key = typeof k.value === 'string' ?
-          k.value :
-          (k as yaml.Scalar.Parsed).source ?? String(k.value);
-      const value = nodeJson(p.value, doc);
-      if (keys.has(key) || value === undefined) return undefined;
-      keys.add(key);
-      parts.push(`${JSON.stringify(key)}:${value}`);
-    }
-    return `{${parts.join(',')}}`;
-  }
-  if (yaml.isSeq(n)) {
-    const items = n.items.map(v => nodeJson(v, doc));
-    return items.includes(undefined) ? undefined : `[${items.join(',')}]`;
-  }
-  const value = yaml.isScalar(n) ? n.value : null;
-  if (typeof value !== 'number') return JSON.stringify(value);
-  const text = (n as yaml.Scalar.Parsed).source;
-  if (/^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?$/.test(text)) return text;
-  return Number.isFinite(value) ? JSON.stringify(value) : undefined;
-}
-
-/** `text` with each line moved as shiftedLine moves it. */
-function shifted(text: string, shift: number): string {
-  return text.split('\n').map(l => shiftedLine(l, shift)).join('\n');
-}
 
 /**
  * `line` moved `shift` columns right, or left as far as its indentation
@@ -1217,6 +1099,26 @@ function indentOf(line: string): number {
 }
 
 /**
+ * Formats a YAML mapping key on a single line so a key containing line breaks
+ * or punctuation never emits a multi-line block scalar or breaks key parsing.
+ */
+function keyText(u: Update, key: unknown): string {
+  const forceDouble = typeof key === 'string' &&
+      (/[\r\n\x7f-\x9f\u2028\u2029]/.test(key) || /[:#]$/.test(key));
+  const s = scalarText(
+      u, key, 0, true, forceDouble ? 'QUOTE_DOUBLE' : undefined, true);
+  if (!forceDouble && typeof key === 'string' &&
+      !/^(?:["']|[A-Za-z0-9_-]+$)/.test(s)) {
+    try {
+      const parsed = yaml.parse(`${s}: 1`, YAML_OPTIONS);
+      if (isRecord(parsed) && Object.hasOwn(parsed, key)) return s;
+    } catch {}
+    return scalarText(u, key, 0, true, 'QUOTE_DOUBLE', true);
+  }
+  return s;
+}
+
+/**
  * `value` written as a scalar or flow collection. Each line after the first
  * that is not empty is indented under column `col`. In a flow collection, or
  * when `oneLine` is set, a double-quoted string of several lines is one line.
@@ -1230,10 +1132,10 @@ function scalarText(
     const pad = seq ? u.pad.seq : u.pad.map;
     const parts = entriesOf(value).map(([k, v]) => seq ?
         scalarText(u, v, col, true) :
-        `${scalarText(u, k, 0, true)}: ${flowValue(u, String(k), v)}`);
+        `${keyText(u, k)}: ${flowValue(u, String(k), v)}`);
     return `${seq ? '[' : '{'}${pad}${parts.join(', ')}${pad}${seq ? ']' : '}'}`;
   }
-  const lines = flow && typeof value === 'string' && value.includes('\n');
+  const lines = flow && typeof value === 'string' && /[\r\n]/.test(value);
   // YAML allows DEL and the C1 controls other than NEL only as escapes, and
   // YAML 1.1 reads NEL, U+2028 and U+2029 as line breaks where YAML 1.2 does
   // not, so a string that holds one is double-quoted and writes them as
@@ -1489,7 +1391,8 @@ function pairsIndexed(doc: yaml.Document): Pick<Update, 'byValue'|'byScalar'> {
       const entry: [yaml.Pair, unknown] = [p, path.at(-1)];
       if (p.value != null) add(byValue, p.value, entry);
       if (yaml.isScalar(p.value)) {
-        add(byScalar, scalarKey(keyOf(p), p.value.value), entry);
+        const sk = scalarKey(keyOf(p), p.value.value);
+        if (sk !== undefined) add(byScalar, sk, entry);
       }
     },
   });
@@ -1497,35 +1400,17 @@ function pairsIndexed(doc: yaml.Document): Pick<Update, 'byValue'|'byScalar'> {
 }
 
 /** The text byScalar files a pair under: its key, value type and value. */
-function scalarKey(key: string, value: unknown): string {
+function scalarKey(key: string, value: unknown): string|undefined {
+  if (isObject(value) || typeof value === 'symbol') return undefined;
   return `${key}\0${typeof value}\0${String(value)}`;
 }
 
 function keyOf(pair: yaml.Pair): string {
   const key = yaml.isScalar(pair.key) ? pair.key.value : pair.key;
-  return key === null ? '' : String(key);
-}
-
-/** Whether `node` is the `data` of a GOOGLE block. */
-function isGoogleData(u: Update, node: yaml.Node): boolean {
-  const [pair, map] = u.byValue.get(node)?.[0] ?? [];
-  return !!pair && keyOf(pair) === 'data' && yaml.isMap(map) &&
-      isGoogleVendor(map.get('vendor_name'));
-}
-
-/** Whether `value` is a string that parses as JSON. */
-function isJson(value: unknown): value is string {
-  try {
-    JSON.parse(value as string);
-    return typeof value === 'string';
-  } catch {
-    return false;
-  }
-}
-
-/** `json`, a JSON text, without the whitespace outside its strings. */
-function compactJson(json: string): string {
-  return json.replace(/("(?:[^"\\]|\\.)*")|[ \t\n\r]+/g, (_, s) => s ?? '');
+  if (key === null) return '';
+  if (typeof key === 'symbol') return key.toString();
+  if (isObject(key) && !yaml.isNode(key)) return canonical(key);
+  return String(key);
 }
 
 function entriesOf(value: object): Array<[string|number, unknown]> {

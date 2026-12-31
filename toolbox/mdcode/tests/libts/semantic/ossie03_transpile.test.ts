@@ -1,7 +1,7 @@
 // Tests for 0.3.0 `--transpile` (fields, entity-scoped and model-level metrics,
 // BigQuery sibling and vanilla GOOGLE-block profiles, `source.<column>`
-// shadowing, `AGG(E.m)` expansion), push/profiles `--transpile` advice, and
-// KCMD_OSSIE_0_3=0 parity (b/591942968 PR 2).
+// shadowing, `AGG(E.m)` expansion), and push/profiles `--transpile` advice
+// (b/591942968 PR 2).
 
 import {afterEach, beforeAll, beforeEach, describe, expect, mock, spyOn, test} from 'bun:test';
 import * as fs from 'node:fs';
@@ -21,10 +21,8 @@ import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {bigQueryTranslation, spannerTranslation, transpileModel} from '../../../src/libts/semantic/transpile';
 import {validateInlineDialects, validatePushRequirements} from '../../../src/libts/semantic/validate';
 import {importModel, profiles as runProfilesCmd, skillsGenerate} from '../../../src/tool/commands';
-import {pinOssie03, withOssie03} from '../ossie03';
 import {CTX, runPush, writeScope} from '../../tool/two_phase/harness';
 
-pinOssie03('1');
 beforeAll(loadSqlEngine);
 
 const BQ = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
@@ -471,7 +469,7 @@ describe('0.3.0 entity-scoped source.<column> shadowing and AGG(E.m) warnings', 
   });
 });
 
-describe('0.3.0 push/profiles --transpile advice and flag-off parity', () => {
+describe('0.3.0 push/profiles --transpile advice', () => {
   let dir = '';
   let prevCwd = '';
   beforeEach(() => {
@@ -951,31 +949,6 @@ describe('0.3.0 push/profiles --transpile advice and flag-off parity', () => {
     const transpiledMetric = transpiled.model.entities.find(e => e.name === 'orders')!.metrics![0];
     expect(transpiledMetric.dialects?.find(d => d.dialect === 'BIGQUERY')?.expression).toBe('SUM(amount)');
   });
-
-  test('KCMD_OSSIE_0_3=0 keeps #692 root 0.3.0 -> 0.2.0dev conversion using 0.2.0 DAYOFWEEK and DATEDIFF', () =>
-    withOssie03('0', async () => {
-      const root03 = toYaml({
-        version: '0.3.0.dev0', name: 'retail',
-        datasets: [{
-          name: 'orders', source: BQ('orders'), primary_key: ['id'],
-          fields: [
-            fld('id', {sql: 'o_id'}),
-            fld('dow', {sql: 'EXTRACT(DAYOFWEEK FROM d)'}),
-            fld('days', {sql: 'DATEDIFF(day, s, e)'}),
-          ],
-        }],
-      });
-      const res = await importSemanticModelYaml(root03, {flavor: 'google', strict: false, transpile: true});
-      expect(res.errors).toEqual([]);
-      const out = yaml.parse(res.files[0].content);
-      const fields = out.semantic_model[0].entities[0].fields;
-      expect(fields[1].expression.dialects.find((d: any) => d.dialect === 'BIGQUERY').expression)
-          .toBe('EXTRACT(DAYOFWEEK FROM d)');
-      expect(fields[2].expression.dialects.find((d: any) => d.dialect === 'BIGQUERY').expression)
-          .toBe('DATE_DIFF(e, s, DAY)');
-      expect(fields[2].expression.dialects.find((d: any) => d.dialect === 'SPANNER')).toBeUndefined();
-      expect(res.warnings.some(w => w.includes('Sunday as 1'))).toBe(true);
-    }));
 
   test('0.3.0 import --transpile quotes Unicode columns and resolves folded metric refs for BigQuery and Spanner', async () => {
     const unicodeYaml = toYaml(doc('google', {
@@ -1608,44 +1581,5 @@ describe('0.3.0 Spanner --transpile, profiles, shadowing, advice, and CLI wiring
     expect(spannerTranslation(
         loadModels(fs.readFileSync(path.join(dir, 'catalog/EntryGroups/commerce_eg/retail.yaml'), 'utf8')).models[0].entities[0].fields[0],
         ['orders'])).toBeUndefined();
-
-    // Flag-off parity: with KCMD_OSSIE_0_3=0, `scopeTranspileOutcomes` does not override runtime's Spanner dialect for 0.2.0dev models.
-    const v02Model = toYaml({
-      version: '0.2.0.dev0/google',
-      semantic_model: [{
-        name: 'retail',
-        entities: [{
-          name: 'orders', source: BQ('orders'), primary_key: ['o_id'],
-          fields: [
-            {name: 'id', expression: {dialects: [{dialect: 'BIGQUERY', expression: 'o_id'}]}},
-            {name: 'sf', expression: {dialects: [{dialect: 'SNOWFLAKE', expression: 'IFF(TRUE, 1, 0)'}]}},
-          ],
-        }],
-      }],
-    });
-    const v02SpProf = toYaml({
-      name: 'sp',
-      entities: [{
-        name: 'orders', source: SP('orders'),
-        fields: [
-          {name: 'id', expression: {dialects: [{dialect: 'SPANNER', expression: 'o_id'}]}},
-          {name: 'sf', expression: {dialects: [{dialect: 'SNOWFLAKE', expression: 'IFF(TRUE, 1, 0)'}]}},
-        ],
-      }],
-    });
-    writeScope(dir, {noModel: true, files: {'retail.yaml': v02Model, 'retail.profile.sp.yaml': v02SpProf}});
-    mock.restore();
-    spyOn(ApiContext, 'default').mockReturnValue(CTX);
-    spyOn(SpannerClient.prototype, 'getDatabase').mockResolvedValue(
-        {status: 200, result: {databaseDialect: 'POSTGRESQL'}} as any);
-    const offOut: string[] = [];
-    spyOn(console, 'log').mockImplementation((...a: unknown[]) => offOut.push(a.join(' ')));
-    spyOn(console, 'warn').mockImplementation((...a: unknown[]) => offOut.push(a.join(' ')));
-    spyOn(console, 'error').mockImplementation((...a: unknown[]) => offOut.push(a.join(' ')));
-    expect(await withOssie03('0', () => skillsGenerate({
-      profile: 'sp', out: path.join(dir, 'skills-flag-off'), force: true,
-    }))).toBe(0);
-    expect(offOut.join('\n')).toContain("the SPANNER table of entity 'orders' cannot run it");
-    expect(offOut.join('\n')).not.toContain('POSTGRES');
   });
 });

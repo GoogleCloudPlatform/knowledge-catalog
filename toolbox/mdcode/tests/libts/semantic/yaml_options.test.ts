@@ -27,11 +27,11 @@ const FLOW_SEQ = 'Flow sequence in block collection must be sufficiently ' +
     'indented and end with a ]';
 test.each([
   ['a flow map ending in a key with no value',
-   'version: "0.2.0.dev0/google"\nsemantic_model:\n  - name: retail\n' +
-       '    ai_context: {\n      owner: sales,\n      notes:\n' +
-       '    entities: []\n',
-   `${FLOW_MAP} at line 4, column 17:\n\n    ai_context: {\n` +
-       '                ^\n'],
+   'version: "0.3.0.dev0/google"\nname: retail\n' +
+       'ai_context: {\n  owner: sales,\n  notes:\n' +
+       'entities: []\n',
+   `${FLOW_MAP} at line 3, column 13:\n\nai_context: {\n` +
+       '            ^\n'],
   ['a root flow map ending in a key with no value', '{"a":\n',
    'Flow map must end with a } at line 1, column 1:\n\n{"a":\n^\n'],
   ['a flow sequence ending in a key with no value', 'a: [x:\n',

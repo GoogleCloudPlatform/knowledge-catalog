@@ -153,7 +153,22 @@ describe('ApiClient._delete', () => {
     const {client, core} = clientReturning([status], 0);
     const res = await client._delete('entries/a');
     expect(res.status).toBe(status);
+    expect(res.retriedServerError).toBeUndefined();
     expect(core).toHaveBeenCalledTimes(1);
+  });
+
+  test('a retried delete marks retriedServerError after a 5xx followed by 404, but not after 429', async () => {
+    const {client: c5xx, core: core5xx} = clientReturning([503, 404], 0);
+    const res5xx = await c5xx._delete('entries/a');
+    expect(res5xx.status).toBe(404);
+    expect(res5xx.retriedServerError).toBe(true);
+    expect(core5xx).toHaveBeenCalledTimes(2);
+
+    const {client: c429, core: core429} = clientReturning([429, 404], 0);
+    const res429 = await c429._delete('entries/a');
+    expect(res429.status).toBe(404);
+    expect(res429.retriedServerError).toBeUndefined();
+    expect(core429).toHaveBeenCalledTimes(2);
   });
 
   test('SpannerClient.deleteSession disables transient retries', async () => {

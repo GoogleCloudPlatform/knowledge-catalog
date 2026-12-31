@@ -1,7 +1,6 @@
 // Unit tests for BigQuery measures on 0.3.0 entity-scoped metrics:
 // bare-field operand splicing, measure placement and warnings, BigQuery push
-// checks (placement, aggregates, collisions, options, UDFs), golden fixture,
-// and KCMD_OSSIE_0_3=0 flag-off parity.
+// checks (placement, aggregates, collisions, options, UDFs), and golden fixture.
 
 import {beforeAll, describe, expect, test} from 'bun:test';
 import * as fs from 'node:fs';
@@ -16,9 +15,7 @@ import {applyProfile, loadProfileFile, pruneUnavailable, validateProfileComplete
 import {bareFieldsSpliced, columnReferences, measureAggregates} from '../../../src/libts/semantic/sql_expr_utils';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {validateDeployments, validatePushRequirements} from '../../../src/libts/semantic/validate';
-import {pinOssie03, withOssie03} from '../ossie03';
 
-pinOssie03('1');
 beforeAll(loadSqlEngine);
 
 const FIXTURES = path.join(__dirname, 'fixtures', 'ossie03');
@@ -630,26 +627,5 @@ describe('BigQuery push checks for 0.3.0 entity-scoped metrics', () => {
       "model 'sales' (sales.yaml) deployment 'bq' targets BigQuery, where metric 'orders.total' has the synonyms 'rev' and 'REV', which BigQuery treats as one; remove one.",
       "model 'sales' (sales.yaml) deployment 'bq' targets BigQuery, where metric 'orders.total' calls user-defined function 'ds.f' without its project; BigQuery creates the graph, but every query on it then fails with \"Function not found: ds.f\". Name the project, for example `my-project.ds.f`.",
     ]);
-  });
-});
-
-describe('flag-off parity (KCMD_OSSIE_0_3=0)', () => {
-  test('0.2.0.dev0 BigQuery DDL and validation stay identical with flag off', () => {
-    const raw = fs.readFileSync(
-        path.join(__dirname, 'fixtures', 'star_orders_customer.yaml'), 'utf8');
-    const golden = fs.readFileSync(
-        path.join(__dirname, 'fixtures', 'star_orders_customer.bigquery.golden.sql'),
-        'utf8');
-    withOssie03('0', () => {
-      const {models, warnings: lw} = loadModels(raw);
-      const {ddl, warnings: gw} = generatePropertyGraph(
-          models[0], {project: 'sqlgen-testing', dataset: 'demo'});
-      const all = [...lw, ...gw];
-      const rendered = `${ddl}\n-- warnings --\n${
-          all.length ? all.map(w => `-- ${w}`).join('\n') : '-- (none)'}\n`;
-      expect(rendered).toBe(golden);
-      expect(validatePushRequirements([{document: 'star_orders_customer.yaml', model: models[0]}]))
-          .toEqual([]);
-    });
   });
 });

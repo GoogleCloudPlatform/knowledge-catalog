@@ -24,7 +24,7 @@ with thirty actions costs the same at startup as a model with one:
    model-wide instructions (`How this model wants to be used`), how to look
    up record keys and the physical table/column map (`Finding a record`), the
    active profile's store and executor coordinates (`Running an action`), and
-   how pre-commit guard evaluation works (`What happens when you call one`).
+   the call protocol and outcome states (`What happens when you call one`).
 3. **Execution (`references/<action>.md`)**: Read on demand only when the agent
    chooses an action from the router table. Contains that action's arguments,
    caller instructions, gating business rules (`guards`), and blast radius
@@ -134,12 +134,17 @@ description: "Customers, their orders, and the lines that make up an order. Decl
   `snake_case` to lowercase `kebab-case` (or overridden with `--name`). Always
   quoted in YAML frontmatter so names like `on` or `no` are never parsed as
   booleans by YAML 1.1 loaders.
-- **`description`**: Built from the first sentence of `model.description`, the
-  count and names of declared actions, and the routing sentence
-  (`Use when a request asks to change this data rather than only read it.`). If
-  a model declares so many actions that the list would exceed the
-  1,024-character limit, the action names are abridged
-  (`Declares 60 actions: Act1, Act2, and 48 more.`) while keeping the routing
+- **`description`**: Built from the full whitespace-collapsed
+  `model.description` (or `The <model.name> model.` when absent), followed by
+  the count and names of declared actions and the routing sentence
+  (`Use when a request asks to change this data rather than only read it.`).
+  When a model declares no actions, the trailing text is
+  `Declares no actions; it describes the data, and changes none.` To stay
+  within the 1,024-character limit, `model.description` is truncated (or
+  omitted when fewer than 8 characters of room remain) while keeping the action
+  list and routing sentence intact. If the action list itself exceeds the
+  1,024-character limit with the routing sentence, action names are abridged
+  (`Declares 60 actions: Act1, Act2, and 58 more.`) while keeping the routing
   sentence intact.
 
 ### `What you can do here`
@@ -159,8 +164,8 @@ If a model declares no actions, the router table is replaced by:
 This model declares no actions, so there is nothing here to call. It describes what commerce means; it does not offer a way to change it.
 ```
 
-Only `SKILL.md` is written in that case — no `references/` directory is created
-— and `kcmd skills-generate` warns:
+Only `SKILL.md` is written in that case (no `references/` directory is created),
+and `kcmd skills-generate` warns:
 
 ```text
 Warning: [commerce] Model 'commerce' declares no actions, so the skill describes nothing an agent can do. Generated anyway.
@@ -183,7 +188,7 @@ Never invent an identifier. When you are given a name or a description where an 
 
 Actions take keys (`order_id`, `customer_id`), whereas users typically refer to
 records by name or date. Without a schema map in `SKILL.md`, an agent given a
-database command spends its first turns querying `INFORMATION_SCHEMA`—and if the
+database command spends its first turns querying `INFORMATION_SCHEMA`. If the
 map does not explicitly distinguish physical column names from logical model
 names, an agent writes `o.customerId` in SQL, hits a column-not-found error, and
 falls back to `INFORMATION_SCHEMA` anyway.
@@ -209,7 +214,7 @@ both the read entry point and the physical schema map:
 ```text
 Customer -> table Customer
   column customer_id (Integer) = Customer.customerId
-  column name (String) = Customer.name. The customer's display name, e.g. "Morgan Ellis".
+  column name (String) = Customer.name. The customer's display name, such as "Morgan Ellis".
   column email (String) = Customer.email
 Order -> table Orders
   column order_id (Integer) = Order.orderId. The order's number, which is how both the customer and the desk refer to it.
@@ -254,11 +259,11 @@ binding rather than the logical model:
     `https://api.acme.example/v1/orders` ``
   - `grpc`: ``- `PlaceOrder` (`place_order`): gRPC
     `acme.orders.v1.OrderService/PlaceOrder` ``
-- **Guard evaluation**: Whether an action's guards are settled is a property of
-  the model, not a `--judge` flag on `skills-generate`. An agent framework that
-  exposes these actions as tools puts the action's guards to a judge before
-  opening a transaction, and refuses rather than writing unchecked when it
-  cannot settle one the model requires.
+- **Guard evaluation**: `skills-generate` has no `--judge` flag because `kcmd`
+  writes static Markdown files and executes nothing. Evaluating guards before
+  opening a write transaction, and refusing rather than writing unchecked when a
+  required guard cannot be settled, belongs to the host or agent framework that
+  exposes these actions as tools.
 - **Unrunnable actions (`Not runnable under this profile`)**: An action is
   marked not runnable in `SKILL.md` (while keeping its `references/<action>.md`
   page intact) only when:
@@ -270,20 +275,21 @@ binding rather than the logical model:
 
 ### `What happens when you call one`
 
-States the execution and outcome rules:
-- Every guard is evaluated **before** opening a write transaction, so a refusal
-  leaves the store untouched.
-- Every call returns one of three states: **Applied**, **Refused** (repeat the
-  reason plainly; if a supervisor must decide, stop rather than rephrasing the
-  request to get past the rule), or **Unknown** (the commit could not report its
-  outcome; do not blindly retry).
-- If a call comes back **Applied** alongside advisory warnings, the agent must
-  report both the applied change and the warnings.
+States the protocol the caller or host must follow when invoking an action:
+- Check every guard before opening a write transaction. When a guard requires
+  refusing or escalating the call, stop without writing so the store stays
+  unchanged.
+- Report every call in one of three states: **Applied**, **Refused** (repeat
+  the reason plainly, and if a person must decide, stop without approving it
+  yourself or rephrasing the request), or **Unknown** (the write ran and the
+  commit could not report its outcome; do not retry).
+- If a call is **Applied** with advisory warnings, report both the change and
+  the warnings.
 
 ## Inside `references/<action>.md`
 
 Each action in `model.actions` generates one file in `references/<slug>.md`.
-Reference pages contain **only logical model facts**—no table names, column
+Reference pages contain **only logical model facts**: no table names, column
 names, SQL statements, or store coordinates ever appear on a reference page.
 
 ### Heading and tool name
@@ -299,8 +305,8 @@ the first line so the agent can match either spelling.
 
 ### `Arguments`
 
-Built from `action.parameters`. A parameter projected from an entity or
-relationship field (`{concept: Order, field: orderId}`) inherits that field's
+Built from `action.parameters`. A parameter projected from an entity field
+(`{concept: Order, field: orderId}`) inherits that field's
 scalar type and description unless overridden on the parameter; a standalone
 parameter (`{name: memo, type: String}`) uses its own `type`, `required`,
 `default`, and `description`:
@@ -445,13 +451,13 @@ shows the placeholder names, with `my-instance` as the primary instance.
 
 ## See also
 
-- [`actions.md`](actions.md) — declaring actions, parameters,
+- [`actions.md`](actions.md): declaring actions, parameters,
   `sql`/`mcp`/`rest`/`grpc` executors, `affects`, and judged constraints
   (`guards`).
-- [`profiles.md`](profiles.md) — separating logical models from `spanner`,
+- [`profiles.md`](profiles.md): separating logical models from `spanner`,
   `alloydb`, and `bigquery` binding profiles.
-- [`reference.md`](reference.md) — full YAML schema reference for semantic
+- [`reference.md`](reference.md): full YAML schema reference for semantic
   models.
-- [`demo/semantic-model/skill/`](../../demo/semantic-model/skill/README.md) —
+- [`demo/semantic-model/skill/`](../../demo/semantic-model/skill/README.md):
   end-to-end walkthrough of `commerce` (`IssueCredit`) under Spanner and AlloyDB
   profiles.

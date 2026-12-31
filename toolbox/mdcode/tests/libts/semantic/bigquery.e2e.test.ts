@@ -1,14 +1,15 @@
 // End-to-end tests for the BigQuery destination: real-shaped fixtures run the
 // full file -> IR -> DDL path.
 //
-// The primary check is a GOLDEN test: for every fixture under `fixtures/`, the
-// complete generated DDL plus the emitted warnings are compared byte-for-byte
-// against a committed `<fixture>.bigquery.golden.sql` (destination-scoped, so
-// other output targets can add their own goldens per fixture). The golden files
-// are the reviewable "big picture" — open a `.yaml` next to its
-// `.bigquery.golden.sql` to see the full input and full output of the
-// translation, and any dropped metric, reordered block, or changed OPTIONS
-// shows up as a diff.
+// The primary check is a GOLDEN test: for every fixture under
+// `fixtures/ossie03/`, the complete generated DDL plus the emitted warnings are
+// compared byte-for-byte against a committed `<fixture>.bigquery.golden.sql`
+// (destination-scoped, so other output targets can add their own goldens per
+// fixture). The golden files are the reviewable "big picture": open
+// `fixtures/ossie03/<fixture>.yaml` next to its
+// `fixtures/<fixture>.bigquery.golden.sql` to see the full input and full
+// output of the translation, and any dropped metric, reordered block, or
+// changed OPTIONS shows up as a diff.
 //
 //   Regenerate goldens after an intentional generator change:
 //     UPDATE_GOLDENS=1 npx bun test ./tests/libts/semantic/bigquery.e2e.test.ts
@@ -32,9 +33,6 @@ import {loadModels, LoadOptions, loadSemanticModels} from '../../../src/libts/se
 import {applyProfileFile, pruneUnavailable} from '../../../src/libts/semantic/resolve_profiles';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
 import {validatePushRequirements} from '../../../src/libts/semantic/validate';
-import {pinOssie03} from '../ossie03';
-
-pinOssie03('0');
 
 beforeAll(async () => {
   await loadSqlEngine();
@@ -60,7 +58,7 @@ const CORPUS = [
 // cares about load behavior (dialect fallback, vendor escape hatches) does not
 // also run generation — which now throws for a model that yields no node table.
 function loadFixture(fixture: string, load: LoadOptions = {}) {
-  const text = fs.readFileSync(path.join(FIXTURES, fixture), 'utf8');
+  const text = fs.readFileSync(path.join(FIXTURES, 'ossie03', fixture), 'utf8');
   return loadModels(text, load);
 }
 
@@ -88,7 +86,6 @@ function render(fixture: string): string {
 const goldenPath = (fixture: string) =>
     path.join(FIXTURES, fixture.replace(/\.yaml$/, '.bigquery.golden.sql'));
 
-
 describe(
     'golden DDL: each corpus fixture generates its exact expected property graph',
     () => {
@@ -109,16 +106,16 @@ describe(
       }
     });
 
-
-// keyless_dimension.yaml joins to a dataset with no key, which push rejects.
-// The generator still drops a node with no key, and every edge to it, if one
-// reaches it, so its golden stays outside the push-validated corpus.
+// keyless_dimension.yaml joins to a dataset with no key, which graph push
+// validation rejects in 0.3.0 (a catalog-only model may join to a keyless
+// dataset). The generator still drops a node with no key, and every edge to
+// it, if one reaches it, so its golden stays outside the push-validated corpus.
 describe('a relationship to a keyless dataset', () => {
-  test('is rejected by push validation', () => {
+  test('is rejected by graph push validation', () => {
     const {models} = loadFixture('keyless_dimension.yaml');
-    expect(validatePushRequirements(
-               models.map(model => ({document: 'keyless_dimension.yaml', model})))
-               .join('\n'))
+    const docs = models.map(model => ({document: 'keyless_dimension.yaml', model}));
+    expect(validatePushRequirements(docs)).toEqual([]);
+    expect(validatePushRequirements(docs, {graphBinding: true}).join('\n'))
         .toContain("cover no primary or unique key of 'nokey'");
   });
 
@@ -132,7 +129,6 @@ describe('a relationship to a keyless dataset', () => {
     expect(actual).toBe(fs.readFileSync(golden, 'utf8'));
   });
 });
-
 
 // A golden captures what the generator emits, and the generator runs only on a
 // model push validation has accepted. A fixture that validation rejects would
@@ -151,7 +147,8 @@ describe('every golden fixture passes push validation', () => {
     test(fixture, () => {
       const {models} = loadFixture(fixture);
       expect(validatePushRequirements(
-                 models.map(model => ({document: fixture, model}))))
+                 models.map(model => ({document: fixture, model})),
+                 {graphBinding: true}))
           .toEqual([]);
     });
   }
@@ -182,23 +179,22 @@ describe('dialect selection is surfaced by risk when the target dialect is absen
       });
 });
 
-
 describe('vendor escape hatches are accepted and ignored, not fatal', () => {
-  // The lineitem fixture carries custom_extensions at
-  // field/relationship/metric/ model level and unique_keys on a dataset with no
+  // The lineitem fixture carries nonportable_extensions at
+  // field/relationship/metric/model level and unique_keys on a dataset with no
   // primary_key. None of these are part of the supported subset; the loader
   // must accept and skip them.
   const {models} = loadFixture('lineitem_databricks_ext.yaml');
 
   test(
-      'the model still loads despite custom_extensions and unique_keys', () => {
+      'the model still loads despite nonportable_extensions and unique_keys',
+      () => {
         expect(models).toHaveLength(1);
         expect(models[0].entities.map(e => e.name)).toEqual([
           'lineitem', 'orders'
         ]);
       });
 });
-
 
 describe('cross-dataset metrics are flagged, not silently dropped', () => {
   test(
@@ -218,7 +214,6 @@ describe('cross-dataset metrics are flagged, not silently dropped', () => {
       });
 });
 
-
 describe('a field with no metadata is emitted bare', () => {
   test('no OPTIONS clause is attached to a plain column', () => {
     const {ddl} = build('star_orders_customer.yaml');
@@ -226,7 +221,6 @@ describe('a field with no metadata is emitted bare', () => {
     expect(ddl).not.toContain('o_custkey OPTIONS');
   });
 });
-
 
 describe(
     'measure lowering exposes each operand once (a golden shows the shape; this pins the reuse)',
@@ -252,7 +246,6 @@ describe(
           });
     });
 
-
 describe(
     'unplaceable metrics are skipped with a specific reason (pinned beyond the golden)',
     () => {
@@ -271,7 +264,6 @@ describe(
             .toEqual([]);
       });
     });
-
 
 describe(
     'measure placement over a fan-out (the reason goldens alone are not enough)',
@@ -299,7 +291,6 @@ describe(
                 .toContain('MEASURE(COUNT(order_id)) AS order_count');
           });
     });
-
 
 // Splits the NODE TABLES(...) section into one string per node table (its alias
 // plus everything up to the next node or the section close).
@@ -380,13 +371,13 @@ describe(
       }
     });
 
-
 // A binding-profile pair is two files -- a logical model plus a profile that
 // supplies the physical bindings -- so it does not fit the single-file CORPUS
 // loop above. Each pair loads the model file, applies the profile file, prunes,
 // and generates DDL against its own golden. Read a `<model>.yaml` beside its
-// `<model>.profile.<profile>.yaml` and their `.<profile>.bigquery.golden.sql`
-// to see, end to end, what a given binding case emits.
+// `<model>.profile.<profile>.yaml` under `fixtures/ossie03/profiles/` and their
+// `.<profile>.bigquery.golden.sql` under `fixtures/profiles/` to see, end to
+// end, what a given binding case emits.
 //
 // The corpus covers the distinct binding cases:
 //   - commerce + analytical : a purely logical base (no inline bindings)
@@ -402,7 +393,7 @@ describe(
 //     re-declares its columns -- renaming one and omitting another, which
 //     leaves that field unbound.
 function buildProfile(logicalFixture: string, profile: string) {
-  const dir = path.join(FIXTURES, 'profiles');
+  const dir = path.join(FIXTURES, 'ossie03', 'profiles');
   const docName = logicalFixture.replace(/\.yaml$/, '');
   const logicalText = fs.readFileSync(path.join(dir, logicalFixture), 'utf8');
   const profileText = fs.readFileSync(
@@ -467,7 +458,6 @@ const PROFILE_CORPUS = [
   {logical: 'sales.yaml', profile: 'remap'},
 ];
 
-
 describe(
     'golden DDL: each logical model + binding profile generates its exact property graph',
     () => {
@@ -487,7 +477,6 @@ describe(
         });
       }
     });
-
 
 describe('binding profiles resolve physical columns and availability', () => {
   test('a renamed profile emits physical columns, never logical names', () => {

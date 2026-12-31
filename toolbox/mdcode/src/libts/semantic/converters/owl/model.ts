@@ -76,9 +76,12 @@ export interface OwlClass extends OwlCommonAnnotations {
   synonyms: string[];
   // skos:example values -> ai_context.examples.
   examples: string[];
-  // Full IRIs of the properties named by owl:hasKey -> the entity's
-  // primary_key (grain). Empty when the class declares no key.
-  keys: string[];
+  // One resolved property-IRI list per non-empty `owl:hasKey` axiom on the
+  // class, in document order. OWL 2 treats each `owl:hasKey` axiom as an
+  // independent key, so keeping them separate preserves axiom boundaries:
+  // the first valid key becomes `primary_key`, and additional valid keys
+  // become `unique_keys`. Empty when the class declares no key.
+  keyLists: string[][];
   // `rdfs:subClassOf` superclasses, in document order -> the entity's
   // `extends` (entity-level inheritance). A superclass import writes as an
   // entity is kept by local name, and any other as its full IRI. Named
