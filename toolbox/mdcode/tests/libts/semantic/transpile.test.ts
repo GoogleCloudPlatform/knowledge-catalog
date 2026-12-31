@@ -11,7 +11,7 @@ import {describe, expect, spyOn, test} from 'bun:test';
 
 import {Field, SemanticModel} from '../../../src/libts/semantic/ir';
 import * as sqlParser from '../../../src/libts/semantic/sql_parser';
-import {doubleQuotedNames, SqlTranspiler, transpileModel, TranspileRequest, translatesToBigQuery,} from '../../../src/libts/semantic/transpile';
+import {doubleQuotedNames, hasDoubleQuotedColumn, SqlTranspiler, transpileModel, TranspileRequest, translatesToBigQuery,} from '../../../src/libts/semantic/transpile';
 
 // Builds a one-entity, one-metric model whose interesting fields/metric carry
 // only an imported (vendor) form, so the pass has something to fill. Extra
@@ -550,6 +550,54 @@ test.each([
   ['`orders`."order_amount"', ['order_amount']],
   ['`status` = "open"', ['open']],
   ['CONCAT("c""first", "c_last")', ['c"first', 'c_last']],
+  ['"current_date" IS NULL', ['current_date']],
+  ['"current_timestamp" = "current_user"', ['current_timestamp', 'current_user']],
+  ['SUBSTRING("current_date" FROM 1 FOR 2)', ['current_date']],
+  ['TRIM("current_date" FROM s)', ['current_date']],
+  ['TRIM(BOTH "current_date" FROM s)', ['current_date']],
 ])('doubleQuotedNames(%s) is %p', (expression, names) => {
   expect(doubleQuotedNames(expression)).toEqual(names);
+});
+
+test('hasDoubleQuotedColumn detects double-quoted niladic keywords while ignoring comments, backticks, and calls', async () => {
+  await sqlParser.loadSqlEngine();
+  for (const expr of [
+         '"current_date" IS NULL',
+         '"current_time" IS NULL',
+         '"current_timestamp" IS NULL',
+         '"current_user" IS NULL',
+         '"localtime" IS NULL',
+         '"localtimestamp" IS NULL',
+         '`orders`.`col` = "current_date"',
+         '"orders"."current_date" IS NULL',
+         'SUBSTRING("current_date" FROM 1 FOR 2)',
+         'TRIM("current_date" FROM s)',
+         'TRIM(BOTH "current_date" FROM s)',
+         'EXTRACT(DAY FROM "current_date")',
+       ]) {
+    expect(hasDoubleQuotedColumn(expr), expr).toBe(true);
+  }
+  for (const expr of [
+         '`orders`.`col` # "comment"',
+         '`orders`.`col` # "current_date"',
+         '`current_date` IS NULL',
+         '"current_date"()',
+         '\'a "current_date" string\'',
+         'EXTRACT("current_date" FROM d)',
+         'x::"current_date"',
+         'CAST(x AS "current_date")',
+         'CAST(x AS ARRAY<"current_date">)',
+         'CAST(x AS STRUCT<"current_date" INT>)',
+         '(SELECT 1 "current_date")',
+         '(SELECT CURRENT_DATE "current_date")',
+         'CURRENT_DATE IS NULL AND CAST(x AS ARRAY<"current_date">) IS NULL',
+         'CURRENT_DATE IS NULL AND CAST(x AS STRUCT<"current_date" INT>) IS NULL',
+         'CURRENT_DATE IS NULL AND EXTRACT("current_date" FROM d) > 0',
+       ]) {
+    expect(hasDoubleQuotedColumn(expr), expr).toBe(false);
+    expect(doubleQuotedNames(expr), expr).toEqual([]);
+  }
+  expect(doubleQuotedNames('"current_date" + "a"')).toEqual(['current_date', 'a']);
+  expect(hasDoubleQuotedColumn('a @@ "current_date"')).toBe(true);
+  expect(doubleQuotedNames('a @@ "current_date"')).toEqual(['current_date']);
 });

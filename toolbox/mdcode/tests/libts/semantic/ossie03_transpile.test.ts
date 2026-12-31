@@ -1582,4 +1582,204 @@ describe('0.3.0 Spanner --transpile, profiles, shadowing, advice, and CLI wiring
         loadModels(fs.readFileSync(path.join(dir, 'catalog/EntryGroups/commerce_eg/retail.yaml'), 'utf8')).models[0].entities[0].fields[0],
         ['orders'])).toBeUndefined();
   });
+
+  test('warns without overwriting when existing BIGQUERY or SPANNER entry differs from sql translation (b/601853460)', async () => {
+    const bqSp = (b: string, s: string) => ({
+      nonportable_dialects: [{dialect: 'BIGQUERY', expression: b}, {dialect: 'SPANNER', expression: s}],
+    });
+    const model = doc('google', {
+      entities: [ent('orders', {
+        fields: [
+          fld('id', {sql: 'o_id', ...bqSp('  o_id  ', 'o_id')}),
+          fld('code', {sql: 'LEFT(code, 3)', ...bqSp('LEFT(old_code, 3)', 'SUBSTRING(old_code, 1, 3)')}),
+          fld('untranslatable_sp', {sql: 'CURRENT_TIME', ...bqSp('CURRENT_TIME()', 'custom_sp_time')}),
+          fld('amount', {sql: 'o_amt', ...bqSp('o_amt', 'o_amt')}),
+        ],
+        metrics: [
+          {name: 'total', expression: {sql: 'SUM(amount)', ...bqSp('SUM(old_amount)', 'SUM(amount)')}},
+          {name: 'med', expression: {sql: 'MEDIAN(amount)', ...bqSp('APPROX_QUANTILES(amount, 100)[OFFSET(50)]', 'custom_sp_median')}},
+        ],
+      })],
+      metrics: [
+        {name: 'rev', entity: 'orders', expression: {sql: 'AGG(orders.total)', ...bqSp('SUM(orders.id)', '(SUM(orders.amount))')}},
+      ],
+    });
+    const bqProf = {
+      fileName: 'retail.profile.bq.yaml',
+      content: toYaml({
+        name: 'bq',
+        entities: [{
+          name: 'orders', source: BQ('orders_bq'),
+          fields: [
+            fld('id', {sql: 'o_id', ...bq('o_id')}),
+            fld('code', {sql: 'LEFT(code, 3)', ...bq('LEFT(stale_prof_code, 3)')}),
+            fld('amount', bq('o_amt')),
+          ],
+          fields_exclude: ['untranslatable_sp'],
+        }],
+      }),
+    };
+    const spProf = {
+      fileName: 'retail.profile.sp.yaml',
+      content: toYaml({
+        name: 'sp',
+        entities: [{
+          name: 'orders', source: SP('orders_sp'),
+          fields: [
+            fld('id', {sql: 'o_id', ...sp('o_id')}),
+            fld('code', {sql: 'LEFT(code, 3)', ...sp('SUBSTRING(stale_sp_code, 1, 3)')}),
+            fld('amount', sp('o_amt')),
+          ],
+          fields_exclude: ['untranslatable_sp'],
+        }],
+      }),
+    };
+
+    const res = await importSemanticModelYaml(toYaml(model), {
+      flavor: 'google', strict: true, transpile: true,
+      profileFiles: [bqProf, spProf],
+      readDialects: readSp('SPANNER'),
+    });
+    expect(res.errors).toEqual([]);
+    const out = yaml.parse(res.files[0].content);
+    const codeField = out.entities[0].fields[1];
+    expect(bqEntry(codeField)).toBe('LEFT(old_code, 3)');
+    expect(spEntry(codeField)).toBe('SUBSTRING(old_code, 1, 3)');
+    expect(bqEntry(out.entities[0].metrics[0])).toBe('SUM(old_amount)');
+    expect(bqEntry(out.metrics[0])).toBe('SUM(orders.id)');
+    expect(bqEntry(yaml.parse(res.files[1].content).entities[0].fields[1])).toBe('LEFT(stale_prof_code, 3)');
+    expect(spEntry(yaml.parse(res.files[2].content).entities[0].fields[1])).toBe('SUBSTRING(stale_sp_code, 1, 3)');
+
+    const staleMsg = (ctx: string, target: string, sql: string) =>
+        `${ctx}: kept existing '${target}' entry, which differs from what 'sql' translates to ('${sql}'); ` +
+        `delete the '${target}' entry and re-run with --transpile to update it, or keep it if intentional`;
+    expect(res.warnings).toContain(staleMsg("field 'orders.code'", 'BIGQUERY', 'LEFT(code, 3)'));
+    expect(res.warnings).toContain(staleMsg("field 'orders.code'", 'SPANNER', 'SUBSTRING(code, 1, 3)'));
+    expect(res.warnings).toContain(staleMsg("metric 'orders.total'", 'BIGQUERY', 'SUM(amount)'));
+    expect(res.warnings).toContain(staleMsg("metric 'rev'", 'BIGQUERY', '(SUM(orders.amount))'));
+    expect(res.warnings).toContain(staleMsg("profile 'bq': field 'orders.code'", 'BIGQUERY', 'LEFT(code, 3)'));
+    expect(res.warnings).toContain(staleMsg("profile 'sp': field 'orders.code'", 'SPANNER', 'SUBSTRING(code, 1, 3)'));
+    // Matching (trimmed) entries and untranslatable sql emit zero stale warnings.
+    expect(res.warnings.filter(w => w.includes('kept existing'))).toHaveLength(6);
+
+    // Unchanged rerun where every entry matches sql translation stays completely quiet.
+    const cleanModel = loadModels(toYaml(doc('google', {
+      entities: [ent('orders', {
+        fields: [
+          fld('id', {sql: 'o_id', ...bqSp('o_id', 'o_id')}),
+          fld('code', {sql: 'LEFT(code, 3)', ...bqSp('LEFT(code, 3)', 'SUBSTRING(code, 1, 3)')}),
+        ],
+      })],
+    }))).models[0];
+    expect((await transpileModel(cleanModel)).warnings).toEqual([]);
+
+    // When an unquoted ANSI_SQL entry is also present, an outdated BIGQUERY or
+    // SPANNER entry still shadows ANSI_SQL at deploy time, so warn without
+    // telling the user that deleting and re-running --transpile will regenerate
+    // it; matching entries stay quiet. Quoted ANSI_SQL still gives the
+    // regenerate advice and regenerates cleanly once deleted.
+    const ansiModel = doc('google', {
+      entities: [ent('orders', {
+        fields: [
+          fld('id', bq('o_id')),
+          fld('unquoted', {
+            sql: 'LEFT(code, 3)',
+            nonportable_dialects: [
+              {dialect: 'ANSI_SQL', expression: 'SUBSTR(code, 1, 3)'},
+              {dialect: 'BIGQUERY', expression: 'LEFT(old_code, 3)'},
+              {dialect: 'SPANNER', expression: 'SUBSTRING(old_code, 1, 3)'},
+            ],
+          }),
+          fld('unquoted_match', {
+            sql: 'LEFT(code, 3)',
+            nonportable_dialects: [
+              {dialect: 'ANSI_SQL', expression: 'SUBSTR(code, 1, 3)'},
+              {dialect: 'BIGQUERY', expression: 'LEFT(code, 3)'},
+              {dialect: 'SPANNER', expression: 'SUBSTRING(code, 1, 3)'},
+            ],
+          }),
+          fld('quoted', {
+            sql: 'LEFT(code, 3)',
+            nonportable_dialects: [
+              {dialect: 'ANSI_SQL', expression: 'SUBSTR("code", 1, 3)'},
+              {dialect: 'BIGQUERY', expression: 'LEFT(old_code, 3)'},
+            ],
+          }),
+        ],
+      })],
+    });
+    const ansiRes = await importSemanticModelYaml(toYaml(ansiModel), {
+      flavor: 'google', strict: true, transpile: true,
+    });
+    expect(ansiRes.errors).toEqual([]);
+    const ansiStaleMsg = (ctx: string, target: string, sql: string) =>
+        `${ctx}: kept existing '${target}' entry, which differs from what 'sql' translates to ('${sql}'); ` +
+        `update or delete the '${target}' entry if stale, or keep it if intentional`;
+    expect(ansiRes.warnings).toContain(ansiStaleMsg("field 'orders.unquoted'", 'BIGQUERY', 'LEFT(code, 3)'));
+    expect(ansiRes.warnings).toContain(ansiStaleMsg("field 'orders.unquoted'", 'SPANNER', 'SUBSTRING(code, 1, 3)'));
+    expect(ansiRes.warnings.filter(w => w.includes("'orders.unquoted_match'"))).toEqual([]);
+    expect(ansiRes.warnings).toContain(staleMsg("field 'orders.quoted'", 'BIGQUERY', 'LEFT(code, 3)'));
+    // Following the advice on unquoted ANSI_SQL (deleting the stale entries)
+    // clears the warnings without adding new entries back.
+    const unquotedAfterDelete = doc('google', {
+      entities: [ent('orders', {
+        fields: [
+          fld('id', bq('o_id')),
+          fld('unquoted', {
+            sql: 'LEFT(code, 3)',
+            nonportable_dialects: [
+              {dialect: 'ANSI_SQL', expression: 'SUBSTR(code, 1, 3)'},
+            ],
+          }),
+        ],
+      })],
+    });
+    const unquotedClean = await importSemanticModelYaml(toYaml(unquotedAfterDelete), {
+      flavor: 'google', strict: true, transpile: true,
+    });
+    expect(unquotedClean.errors).toEqual([]);
+    expect(unquotedClean.warnings).toEqual([]);
+    expect(bqEntry(yaml.parse(unquotedClean.files[0].content).entities[0].fields[1])).toBeUndefined();
+    expect(spEntry(yaml.parse(unquotedClean.files[0].content).entities[0].fields[1])).toBeUndefined();
+    // Following the advice on quoted ANSI_SQL (deleting BIGQUERY) regenerates it.
+    const quotedAfterDelete = doc('google', {
+      entities: [ent('orders', {
+        fields: [
+          fld('id', bq('o_id')),
+          fld('quoted', {
+            sql: 'LEFT(code, 3)',
+            nonportable_dialects: [
+              {dialect: 'ANSI_SQL', expression: 'SUBSTR("code", 1, 3)'},
+            ],
+          }),
+        ],
+      })],
+    });
+    const regen = await importSemanticModelYaml(toYaml(quotedAfterDelete), {
+      flavor: 'google', strict: true, transpile: true,
+    });
+    expect(regen.errors).toEqual([]);
+    expect(bqEntry(yaml.parse(regen.files[0].content).entities[0].fields[1])).toBe('LEFT(code, 3)');
+  });
+
+  test('import --transpile declines non-INT64 arguments in INT64-only functions for BIGQUERY and SPANNER', async () => {
+    const model = doc('google', {
+      entities: [ent('orders', {
+        fields: [
+          fld('id', {sql: 'o_id', ...bq('o_id')}),
+          fld('bad_sub', {sql: 'SUBSTRING(code, NULL, 9223372036854775808)'}),
+          fld('ok_sub', {sql: 'SUBSTRING(code, -9223372036854775808, 5)'}),
+        ],
+      })],
+    });
+    const res = await importSemanticModelYaml(toYaml(model), {flavor: 'google', strict: true, transpile: true});
+    expect(res.errors).toEqual([]);
+    const fields = yaml.parse(res.files[0].content).entities[0].fields;
+    expect(bqEntry(fields[1])).toBeUndefined();
+    expect(spEntry(fields[1])).toBeUndefined();
+    expect(bqEntry(fields[2])).toBe('SUBSTRING(code, 1, 0)');
+    expect(spEntry(fields[2])).toBe('SUBSTRING(code, 1, 0)');
+    expect(res.warnings.join('\n')).toContain('SUBSTRING with NUMERIC length 9223372036854775808, since BigQuery requires INT64 there');
+    expect(res.warnings.join('\n')).toContain('SUBSTRING with NUMERIC length 9223372036854775808, since Spanner requires INT64 there');
+  });
 });

@@ -4,8 +4,8 @@
 
 import {beforeAll, describe, expect, spyOn, test} from 'bun:test';
 
-import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, fieldsNamed, fieldsReadOn, isColumnName, measureAggregates, measureEntities, projectlessFunction, requalified, singleAggregate, unusedName, withoutQualifier, withSiblingsSpliced} from '../../../src/libts/semantic/sql_expr_utils';
-import {loadSqlEngine, withWritten} from '../../../src/libts/semantic/sql_parser';
+import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, fieldsNamed, fieldsReadOn, holdsSubquery, isColumnName, measureAggregates, measureEntities, projectlessFunction, requalified, singleAggregate, unusedName, withoutQualifier, withSiblingsSpliced} from '../../../src/libts/semantic/sql_expr_utils';
+import {holdsNoSql, loadSqlEngine, sqlExpressionTree, sqlTokens, withoutComments, withWritten} from '../../../src/libts/semantic/sql_parser';
 
 beforeAll(async () => {
   await loadSqlEngine();
@@ -344,10 +344,180 @@ describe('columnReferences', () => {
         .toEqual([{qualifier: 'orders', name: 'amount'}]);
   });
 
-  test('reads MySQL comments as MySQL does', () => {
+  test('reads MySQL comments and executable comments as MySQL does', () => {
     // MySQL starts a comment at #, and reads a--b as a - -b.
     expect(columnReferences("IF(s = '#', a--b, c) # c's", 'MYSQL'))
         .toEqual([{name: 's'}, {name: 'a'}, {name: 'b'}, {name: 'c'}]);
+    expect(columnReferences('1 /*! + orders.id */', 'MYSQL'))
+        .toEqual([{qualifier: 'orders', name: 'id'}]);
+    expect(columnReferences('1 /*!50000 + `orders`.`id` */', 'MYSQL'))
+        .toEqual([{qualifier: 'orders', name: 'id', quotedQualifier: true, quotedName: true, written: '`orders`.`id`'}]);
+    expect(columnReferences('1 /*! + Orders.id **/ 3', 'MYSQL'))
+        .toEqual([{qualifier: 'Orders', name: 'id'}]);
+    expect(columnReferences('1 /*! + Orders.id */* 3', 'MYSQL'))
+        .toEqual([{qualifier: 'Orders', name: 'id'}]);
+    expect(columnReferences('1 /*! /*! + Orders.id */', 'MYSQL'))
+        .toEqual([{qualifier: 'Orders', name: 'id'}]);
+    expect(columnReferences('1 /*! + Orders.id /*! */', 'MYSQL'))
+        .toEqual([{qualifier: 'Orders', name: 'id'}]);
+    expect(columnReferences('/*!500001*Orders.id*/', 'MYSQL'))
+        .toEqual([{qualifier: 'Orders', name: 'id'}]);
+    expect(columnReferences('/*!5000012*Orders.id*/', 'MYSQL'))
+        .toEqual([{qualifier: 'Orders', name: 'id'}]);
+    expect(columnReferences('1 /*!080034 + Orders.id */', 'MYSQL'))
+        .toEqual([{qualifier: 'Orders', name: 'id'}]);
+    expect(columnReferences('1 /*!080034\f+ Orders.id */', 'MYSQL'))
+        .toEqual([{qualifier: 'Orders', name: 'id'}]);
+    expect(columnReferences('1 /*!080034\v+ Orders.id */', 'MYSQL'))
+        .toEqual([{qualifier: 'Orders', name: 'id'}]);
+    expect(columnReferences('1 /*! + Orders.id */ /*! + 2 */', 'MYSQL'))
+        .toEqual([{qualifier: 'Orders', name: 'id'}]);
+    // Unclosed MySQL executable comments are syntax errors in MySQL and stay unreadable.
+    expect(columnReferences('1 /*! + Orders.id */ /*! unclosed', 'MYSQL')).toBeUndefined();
+    expect(columnReferences('1 /*! + 2', 'MYSQL')).toBeUndefined();
+    expect(sqlTokens('1 /*! + 2', 'MYSQL')).toBeUndefined();
+    expect(sqlTokens('/*!', 'MYSQL')).toBeUndefined();
+    expect(holdsNoSql('/*!', 'MYSQL')).toBe(false);
+    expect(withoutComments('/* a */ 1 /*! + 2', 'MYSQL')).toBe('/* a */ 1 /*! + 2');
+  });
+
+  test('reads BigQuery raw byte literals without losing entity-qualified columns (b/601807034)', () => {
+    for (const expr of [
+           "orders.id + LENGTH(rb'x')",
+           "orders.id + LENGTH(br'x\\y')",
+           'orders.id + LENGTH(RB"x\\"y")',
+           "orders.id + LENGTH(rb'''a'b\nc''')",
+           'orders.id + LENGTH(br"""a"b\nc""")',
+         ]) {
+      expect(columnReferences(expr, 'BIGQUERY'), expr)
+          .toEqual([{qualifier: 'orders', name: 'id'}]);
+    }
+    expect(columnReferences("`orders`.`id` + LENGTH(rb'x')", 'BIGQUERY'))
+        .toEqual([{qualifier: 'orders', name: 'id', quotedQualifier: true, quotedName: true, written: '`orders`.`id`'}]);
+    expect(columnReferences("orders.rb = 'x'", 'BIGQUERY'))
+        .toEqual([{qualifier: 'orders', name: 'rb'}]);
+  });
+
+  test('parses valid BigQuery trailing commas in SELECT lists via sqlExpressionTree and rejects malformed ones', () => {
+    expect(sqlExpressionTree('(SELECT 1, )', 'BIGQUERY')).toBeDefined();
+    expect(sqlExpressionTree('(SELECT arr[OFFSET(0)], )', 'BIGQUERY')).toBeDefined();
+    expect(sqlExpressionTree('(SELECT arr[OFFSET(0)], GROUP BY 1)', 'BIGQUERY')).toBeDefined();
+    expect(sqlExpressionTree('(SELECT 1 AS offset, 2, )', 'BIGQUERY')).toBeDefined();
+    expect(sqlExpressionTree('(SELECT * EXCEPT (a), )', 'BIGQUERY')).toBeDefined();
+    expect(sqlExpressionTree('(SELECT * EXCEPT (a), GROUP BY 1)', 'BIGQUERY')).toBeDefined();
+    expect(sqlExpressionTree('(SELECT t.from, orders.id, )', 'BIGQUERY')).toBeDefined();
+    expect(sqlExpressionTree('(SELECT t.from, b, GROUP BY 1)', 'BIGQUERY')).toBeDefined();
+    expect(sqlExpressionTree('(SELECT 1 AS qualify, 2, )', 'SPANNER')).toBeDefined();
+    expect(sqlExpressionTree('(SELECT a IS DISTINCT FROM b, )', 'BIGQUERY')).toBeDefined();
+    expect(sqlExpressionTree('(SELECT a IS NOT DISTINCT FROM b, GROUP BY 1)', 'BIGQUERY')).toBeDefined();
+    expect(columnReferences('(SELECT orders.id IS DISTINCT FROM 1, orders.x, )', 'BIGQUERY'))
+        .toEqual([{qualifier: 'orders', name: 'id'}, {qualifier: 'orders', name: 'x'}]);
+    expect(sqlExpressionTree('(SELECT (SELECT 1, ), )', 'BIGQUERY')).toBeDefined();
+    expect(columnReferences('(SELECT orders.id, FROM t)', 'BIGQUERY'))
+        .toEqual([{qualifier: 'orders', name: 'id'}]);
+    expect(columnReferences('(SELECT orders.id, arr[OFFSET(0)], )', 'BIGQUERY'))
+        .toEqual([{qualifier: 'orders', name: 'id'}, {name: 'arr'}]);
+    expect(columnReferences('(SELECT t.from, orders.id, )', 'BIGQUERY'))
+        .toEqual([{qualifier: 't', name: 'from'}, {qualifier: 'orders', name: 'id'}]);
+    expect(sqlExpressionTree('(SELECT , )', 'BIGQUERY')).toBeUndefined();
+    expect(sqlExpressionTree('(SELECT DISTINCT , FROM t)', 'BIGQUERY')).toBeUndefined();
+  });
+});
+
+describe('holdsSubquery', () => {
+  test('falls back to lexical detection when sqlTokens fails (b/601807034)', () => {
+    const cases: Array<[string, string, boolean]> = [
+      ['BIGQUERY', "(SELECT 1) + 'unclosed", true],
+      ['POSTGRES', "(WITH x(a) AS (VALUES (1)) TABLE x) + 'unclosed", true],
+      ['POSTGRES', '(WITH x AS(VALUES (1)) TABLE x) + \f 1', true],
+      ['POSTGRES', '(WITH x(a)AS(VALUES (1)) TABLE x) + \f 1', true],
+      ['POSTGRES', '(WITH x AS MATERIALIZED(VALUES (1)) TABLE x) + \f 1', true],
+      ['POSTGRES', '(WITH x AS NOT MATERIALIZED(VALUES (1)) TABLE x) + \f 1', true],
+      ['POSTGRES', '(WITH fooas (1)) + \f 1', false],
+      ['MYSQL', "1 /*! + (SELECT 1) */ + 'unclosed", true],
+      ['MYSQL', "1 /*! + (SELECT 1) */ /*! unclosed + 'unclosed", true],
+      ['MYSQL', "'''' + (SELECT 1) + 'unclosed", true],
+      ['SQLSERVER', "'''' + (SELECT 1) + 'unclosed", true],
+      ['ANSI_SQL', "'''' + (SELECT 1) + 'unclosed", true],
+      ['SNOWFLAKE', "'''' + (SELECT 1) + 'unclosed", true],
+      ['DATABRICKS', "'''' + (SELECT 1) + 'unclosed", true],
+      ['DATABRICKS', "r'a\\' + (SELECT 1) + 'unclosed", true],
+      ['DATABRICKS', 'R"a\\" + (SELECT 1) + \'unclosed', true],
+      ['SNOWFLAKE', "$$(SELECT 1)$$ + 'unclosed", false],
+      ['SQLSERVER', "'a\\' + (SELECT 1) + 'unclosed", true],
+      ['ANSI_SQL', "'a\\' + (SELECT 1) + 'unclosed", true],
+      ['SQLSERVER', "(WITH [x] AS (VALUES (1)) SELECT * FROM [x]) + 'unclosed", true],
+      ['SQLSERVER', "([SELECT]) + 'unclosed", false],
+      ['POSTGRES', "'a\\' + (SELECT 1) + 'unclosed", true],
+      ['postgres', "'a\\' + (SELECT 1) + 'unclosed", true],
+      ['POSTGRES', "(WITH café AS (VALUES (1)) TABLE café) + 'unclosed", true],
+      ['BIGQUERY', "'(SELECT 1)' + 'unclosed", false],
+      ['BIGQUERY', "a -- (SELECT 1)\n + 'unclosed", false],
+    ];
+    for (const [dialect, expr, want] of cases) {
+      expect(sqlTokens(expr, dialect), `${dialect} ${expr} should fail sqlTokens`).toBeUndefined();
+      expect(holdsSubquery(expr, dialect), `${dialect} ${expr}`).toBe(want);
+    }
+  });
+
+  test.each([
+    // b/601807034: BigQuery trailing commas in SELECT lists and unparseable fallback.
+    ['BIGQUERY', '(SELECT 1, )', true],
+    ['BIGQUERY', '(SELECT a, b, FROM t)', true],
+    ['BIGQUERY', '(SELECT 1, UNION ALL SELECT 2, )', true],
+    ['BIGQUERY', '(SELECT 1, QUALIFY TRUE)', true],
+    ['BIGQUERY', 'EXISTS (SELECT 1, )', true],
+    ['BIGQUERY', 'x IN (SELECT 1, )', true],
+    ['BIGQUERY', "1 + (SELECT 1 FROM UNNEST([rb'x']))", true],
+    ['BIGQUERY', '(SELECT 1 FROM t WHERE 1 = )', true],
+    ['BIGQUERY', "'(SELECT 1, )'", false],
+    ['BIGQUERY', 'a -- (SELECT 1, )', false],
+    ['BIGQUERY', 'f(a, )', false],
+    ['BIGQUERY', 'a, b', false],
+    // b/601806947: PostgreSQL CTE ending in TABLE and non-CTE WITH forms.
+    ['POSTGRES', '(WITH x(a) AS (VALUES (1)) TABLE x)', true],
+    ['POSTGRES', 'WITH x(a) AS (VALUES (1)) TABLE x', true],
+    ['POSTGRES', '(WITH "x"("a") AS (VALUES (1)) TABLE "x")', true],
+    ['POSTGRES', '(WITH "recursive" AS (VALUES (1)) TABLE "recursive")', true],
+    ['POSTGRES', '(WITH "recursive" x AS (VALUES (1)) TABLE x)', false],
+    ['POSTGRES', '(WITH recursive AS (VALUES (1)) TABLE recursive)', true],
+    ['POSTGRES', '(WITH recursive(a) AS (VALUES (1)) TABLE recursive)', true],
+    ['ALLOYDB', '(WITH recursive AS (VALUES (1)) TABLE recursive)', true],
+    ['POSTGRES', '(WITH "materialized" AS (VALUES (1)) TABLE "materialized")', true],
+    ['POSTGRES', '(WITH RECURSIVE x(a) AS (VALUES (1)) TABLE x)', true],
+    ['POSTGRES', '(WITH x AS MATERIALIZED (VALUES (1)) TABLE x)', true],
+    ['POSTGRES', '(WITH x AS NOT MATERIALIZED (VALUES (1)) TABLE x)', true],
+    ['ALLOYDB', '(WITH x(a) AS (VALUES (1)) TABLE x)', true],
+    ['POSTGRES', 'CAST(x AS TIMESTAMP WITH TIME ZONE)', false],
+    ['POSTGRES', 'PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x)', false],
+    ['BIGQUERY', 'UNNEST(arr) WITH OFFSET AS off', false],
+    ['POSTGRES', "'(WITH x(a) AS (VALUES (1)) TABLE x)'", false],
+    // b/601807035: MySQL executable comments unwrap for validation while regular comments and hints do not.
+    ['MYSQL', '1 /*! + (SELECT 1) */', true],
+    ['MYSQL', '1 /*!50000 + (SELECT 1) */', true],
+    ['MYSQL', '1 /*!080034 + (SELECT 1) */', true],
+    ['MYSQL', '1 /*!080034\f+ (SELECT 1) */', true],
+    ['MYSQL', '1 /*!080034\v+ (SELECT 1) */', true],
+    ['MYSQL', '1 /*! \f + (SELECT 1) */', true],
+    ['MYSQL', "1 /*! + (SELECT 1) + 'unclosed */", true],
+    ['MYSQL', "1 /*! + '*/' + (SELECT 1) */", true],
+    ['MYSQL', '1 /*! + (SELECT 1)\n */', true],
+    ['MYSQL', '/*!50000(SELECT 1)*/', true],
+    ['MYSQL', '1 /*! + (SELECT 1) **/ 3', true],
+    ['MYSQL', '1 /*! + (SELECT 1) */* 3', true],
+    ['MYSQL', '1 /*! /*! + (SELECT 1) */', true],
+    ['MYSQL', '1 /*! /*!50000 + (SELECT 1) */', true],
+    ['MYSQL', '1 /*! + (SELECT 1) /*! */', true],
+    ['MYSQL', '1 /*! /* c */ + (SELECT 1) */', true],
+    ['MYSQL', '/*!500001+(SELECT 1)*/', true],
+    ['MYSQL', '1 /*! + (SELECT 1) */ /*! unclosed', true],
+    ['MYSQL', '1 /*! + (SELECT 1)', true],
+    ['MYSQL', '1 /* + (SELECT 1) */', false],
+    ['MYSQL', '1 /*+ NO_MERGE() */', false],
+    ['MYSQL', '1 /* /*! + (SELECT 1) */', false],
+    ['MYSQL', "'/*! + (SELECT 1) */'", false],
+  ] as const)('%s %s -> %s', (dialect, expression, want) => {
+    expect(holdsSubquery(expression, dialect)).toBe(want);
   });
 });
 

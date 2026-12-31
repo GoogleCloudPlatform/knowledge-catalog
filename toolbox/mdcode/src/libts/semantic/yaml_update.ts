@@ -14,13 +14,17 @@ import {YAML_OPTIONS} from './yaml_options';
 class RawNumber {
   constructor(readonly source: string) {}
 }
-const RAW_NUMBER_TAG = {
-  identify: (v: unknown) => v instanceof RawNumber,
-  default: true,
-  tag: '!raw-number',
-  resolve: (s: string) => s,
-  stringify: (item: yaml.Scalar) => (item.value as RawNumber).source,
-};
+function rawNumberTag(usedTags: ReadonlySet<string>) {
+  let tag = 'tag:kcmd.internal:raw-number';
+  while (usedTags.has(tag)) tag += '_';
+  return {
+    identify: (v: unknown) => v instanceof RawNumber,
+    default: true,
+    tag,
+    resolve: (s: string) => s,
+    stringify: (item: yaml.Scalar) => (item.value as RawNumber).source,
+  };
+}
 
 // Plain JSON/YAML 1.2 decimal number text (excluding leading-zero octals).
 const DECIMAL_NUMBER_SOURCE =
@@ -45,14 +49,17 @@ export function parseForUpdate(text: string):
   // another type, such as `yes`, is quoted, as in every changed part.
   // Numbers that IEEE 754 rounds keep their exact raw source text.
   let hasRawNumber = false;
+  const usedTags = new Set<string>();
   yaml.visit(document, {
     Collection: (_, n) => {
+      if (n.tag) usedTags.add(n.tag);
       n.flow = n.items.length === 0;
       const first = n.items[0];
       const owner = yaml.isPair(first) ? first.key : first;
       if (yaml.isNode(owner)) owner.spaceBefore = false;
     },
     Scalar: (_, n) => {
+      if (n.tag) usedTags.add(n.tag);
       delete n.type;
       const src = n.source ??
           (n.srcToken as {source?: string}|undefined)?.source;
@@ -67,7 +74,7 @@ export function parseForUpdate(text: string):
   document.setSchema('1.2', {
     ...YAML_OPTIONS,
     compat: 'yaml-1.1',
-    ...(hasRawNumber ? {customTags: [RAW_NUMBER_TAG]} : {}),
+    ...(hasRawNumber ? {customTags: [rawNumberTag(usedTags)]} : {}),
   });
   const yamlText = document.toString({lineWidth: 0});
   return {document: parse(yamlText), text: yamlText};

@@ -712,9 +712,13 @@ export function soleColumn(expression: string, dialect: string): SqlColumn|
 // undefined when it cannot be read so or is empty. A text that starts with a
 // keyword, such as `Order.amount`, is read again inside parentheses on lines
 // of their own, so a trailing `--` comment stays inside. A MySQL text is read
-// with its comments as MySQL reads them, as mysqlForEngine writes it. An
-// OSSIE_SQL_2026 text has no engine tree, so it gives undefined.
-export function sqlExpressionTree(expression: string, dialect: string): any {
+// with its comments and executable comments as MySQL reads them. A BigQuery or
+// Spanner text that fails the initial parse is retried after normalizing raw
+// byte literals (`rb'...'` / `br'...'`) and trailing commas in SELECT lists.
+// An OSSIE_SQL_2026 text has no engine tree, so it gives undefined.
+export function sqlExpressionTree(
+    expression: string, dialect: string,
+    opts?: {unwrapMysqlExecutable?: boolean}): any {
   if (isOssie(dialect)) return undefined;
   if (!loadedEngine) {
     throw new Error(
@@ -722,16 +726,149 @@ export function sqlExpressionTree(expression: string, dialect: string): any {
   }
   if (!expression.trim()) return undefined;
   const engineDialect = PARSER_DIALECTS[dialect.toUpperCase()] ?? 'generic';
-  const text = engineDialect === 'mysql' ? mysqlForEngine(expression) : expression;
-  const ast: any = oneExpression(engineDialect, `SELECT ${text}`) ??
-      oneExpression(engineDialect, `SELECT (\n${text}\n)`, 'paren');
-  return ast?.select.expressions[0];
+  const mysqlAt = engineDialect === 'mysql' ?
+      mysqlForEngineAt(expression, opts?.unwrapMysqlExecutable ?? true) :
+      undefined;
+  if (mysqlAt?.unclosedExecutable) return undefined;
+  const text = mysqlAt ? mysqlAt.text : expression;
+  const parse = (sql: string) => {
+    const ast: any = oneExpression(engineDialect, `SELECT ${sql}`) ??
+        oneExpression(engineDialect, `SELECT (\n${sql}\n)`, 'paren');
+    return ast?.select.expressions[0];
+  };
+  const tree = parse(text);
+  if (tree || engineDialect !== 'bigquery') return tree;
+  const normalized = googleSqlForEngine(expression);
+  return normalized !== expression ? parse(normalized) : undefined;
+}
+
+// Clause tokens that can directly end a SELECT item list in GoogleSQL.
+const SELECT_LIST_END = new Set([
+  'FROM', 'WHERE', 'GROUP', 'HAVING', 'QUALIFY', 'WINDOW', 'ORDER', 'LIMIT',
+  'UNION', 'INTERSECT', 'EXCEPT',
+]);
+
+// Rewrites GoogleSQL raw byte literals (`rb'...'`, `br'...'`) as `b'...'` and
+// strips valid trailing commas at the end of SELECT item lists.
+function googleSqlForEngine(sql: string): string {
+  const bytesFixed = normalizeGoogleSqlRawBytes(sql);
+  const tokens = loadedEngine!.tokenize(bytesFixed, 'bigquery').tokens;
+  if (!tokens?.length) return bytesFixed;
+  const inSelect: boolean[] = [false];
+  const openers: string[] = [''];
+  const dropSpans: Array<{start: number; end: number}> = [];
+  const dropTrailing = (i: number) => {
+    const prev = tokens[i - 2]?.token_type;
+    if (tokens[i - 1]?.token_type === 'COMMA' && prev &&
+        !['SELECT', 'DISTINCT', 'ALL', 'COMMA'].includes(prev)) {
+      dropSpans.push(tokens[i - 1].span);
+    }
+  };
+  for (let i = 0; i < tokens.length; i++) {
+    const k = tokens[i].token_type;
+    const depth = openers.length - 1;
+    if (k === 'SELECT') inSelect[depth] = true;
+    else if (k === 'L_PAREN') {
+      openers.push('(');
+      inSelect.push(false);
+    } else if (k === 'L_BRACKET') {
+      openers.push('[');
+      inSelect.push(false);
+    } else if (k === 'R_PAREN') {
+      if (depth > 0 && openers[depth] === '(') {
+        if (inSelect[depth]) dropTrailing(i);
+        openers.pop();
+        inSelect.pop();
+      } else {
+        inSelect[depth] = false;
+      }
+    } else if (k === 'R_BRACKET') {
+      if (depth > 0 && openers[depth] === '[') {
+        openers.pop();
+        inSelect.pop();
+      }
+    } else if (
+        inSelect[depth] && SELECT_LIST_END.has(k) &&
+        tokens[i - 1]?.token_type !== 'DOT' &&
+        tokens[i - 1]?.token_type !== 'AS' &&
+        !(k === 'FROM' && tokens[i - 1]?.token_type === 'DISTINCT') &&
+        !(k === 'EXCEPT' && tokens[i + 1]?.token_type === 'L_PAREN')) {
+      dropTrailing(i);
+      inSelect[depth] = false;
+    }
+  }
+  if (!dropSpans.length) return bytesFixed;
+  const chars = [...bytesFixed];
+  for (let k = dropSpans.length - 1; k >= 0; k--) {
+    const {start, end} = dropSpans[k];
+    chars.splice(start, end - start, ...Array(end - start).fill(' '));
+  }
+  return chars.join('');
+}
+
+// Rewrites GoogleSQL raw byte literals (`rb`/`br` + single/double/triple quotes
+// outside comments, backtick identifiers, and other strings) as `b'...'`.
+function normalizeGoogleSqlRawBytes(sql: string): string {
+  const skipQuoted = (from: number, triple: boolean): number => {
+    const q = sql[from];
+    for (let k = from + (triple ? 3 : 1); k < sql.length; k++) {
+      if (sql[k] === '\\') k++;
+      else if (triple ? sql[k] === q && sql[k + 1] === q && sql[k + 2] === q : sql[k] === q) {
+        return k + (triple ? 3 : 1);
+      }
+    }
+    return -1;
+  };
+  let out = '';
+  let last = 0;
+  for (let i = 0; i < sql.length; i++) {
+    const c = sql[i];
+    if ((c === '-' && sql[i + 1] === '-') || c === '#') {
+      for (i += c === '-' ? 2 : 1; i < sql.length && sql[i] !== '\n' && sql[i] !== '\r'; i++);
+    } else if (c === '/' && sql[i + 1] === '*') {
+      const end = sql.indexOf('*/', i + 2);
+      if (end < 0) break;
+      i = end + 1;
+    } else if (c === '`' || c === '\'' || c === '"') {
+      const end = skipQuoted(i, c !== '`' && sql[i + 1] === c && sql[i + 2] === c);
+      if (end < 0) break;
+      i = end - 1;
+    } else if (/[A-Za-z_]/.test(c)) {
+      let j = i + 1;
+      while (j < sql.length && /[A-Za-z0-9_$]/.test(sql[j])) j++;
+      const word = sql.slice(i, j).toLowerCase();
+      if ((word === 'rb' || word === 'br') && (sql[j] === '\'' || sql[j] === '"')) {
+        const triple = sql[j + 1] === sql[j] && sql[j + 2] === sql[j];
+        const end = skipQuoted(j, triple);
+        if (end < 0) break;
+        const d = triple ? 3 : 1;
+        const body = sql.slice(j + d, end - d).replace(
+            /[\\'\n\r]/g, ch => ch === '\n' ? '\\n' : ch === '\r' ? '\\r' : `\\${ch}`);
+        out += `${sql.slice(last, i)}b'${body}'`;
+        last = end;
+        i = end - 1;
+      } else {
+        i = j - 1;
+      }
+    }
+  }
+  return last === 0 ? sql : out + sql.slice(last);
 }
 
 // `sql`, a MySQL text, with each comment marker written so that the engine
-// reads it as MySQL does. Throws when the engine is not loaded.
-export function mysqlForEngine(sql: string): string {
-  return mysqlForEngineAt(sql).text;
+// reads it as MySQL does. With `unwrapExecutable`, MySQL executable comments
+// (`/*! ... */` and `/*!NNNNN ... */`) have their delimiters replaced by spaces
+// so validation inspects the SQL inside them. Throws when the engine is not
+// loaded.
+export function mysqlForEngine(
+    sql: string, opts?: {unwrapExecutable?: boolean}): string {
+  return mysqlForEngineAt(sql, opts?.unwrapExecutable ?? false).text;
+}
+
+// Whether `sql`, a MySQL text, contains an executable comment (`/*! ... */` or
+// `/*!NNNNN ... */`) outside strings, quoted identifiers, and regular comments.
+export function hasMysqlExecutableComment(sql: string): boolean {
+  return mysqlForEngineAt(sql, true).hasExecutable;
 }
 
 // Returns `text`, which is `sql`, a MySQL text, as mysqlForEngine writes it.
@@ -742,8 +879,13 @@ export function mysqlForEngine(sql: string): string {
 // or token that held the marker, up to the end of the line of the next marker.
 // When a string or a comment is still open there, which a token placed after
 // the line shows, the engine reads to the end of the text.
-function mysqlForEngineAt(sql: string):
-    {text: string; from: number[]; tokens?: SqlToken[]} {
+function mysqlForEngineAt(sql: string, unwrapExecutable = false): {
+  text: string;
+  from: number[];
+  tokens?: SqlToken[];
+  hasExecutable: boolean;
+  unclosedExecutable: boolean;
+} {
   if (!loadedEngine) {
     throw new Error(
         'the SQL parser is not loaded; call loadSqlEngine() first');
@@ -752,8 +894,10 @@ function mysqlForEngineAt(sql: string):
   const from = chars.map((_, i) => i);
   // No string or comment is open at `start`, and every marker before it is
   // written as MySQL reads it.
+  let inExecutable = false;
+  let hasExecutable = false;
   let start = 0;
-  let end = lineOfMarker(chars, start);
+  let end = lineOfMarker(chars, start, inExecutable);
   while (end !== undefined) {
     const probe = end < chars.length ? '\n1' : '';
     let res = loadedEngine.tokenize(chars.slice(start, end).join('') + probe, 'mysql');
@@ -764,6 +908,23 @@ function mysqlForEngineAt(sql: string):
     if (!res.success && res.errorStart !== undefined) {
       read = Math.min(end, start + res.errorStart);
       res = loadedEngine.tokenize(chars.slice(start, read).join(''), 'mysql');
+      // MySQL treats \f and \v as whitespace outside strings, quoted
+      // identifiers, and comments, whereas @polyglot-sql/sdk fails tokenization
+      // at them. Normalize bare \f/\v to a space during validation unwrapping
+      // so executable comments holding them stay unwrapped and parseable.
+      if (res.success && unwrapExecutable &&
+          (chars[read] === '\f' || chars[read] === '\v')) {
+        const before = (res.tokens ?? []).map(t => ({
+          ...t, span: {...t.span, start: t.span.start + start, end: t.span.end + start},
+        }));
+        const prior = mysqlMisreadComment(
+            chars, before, start, read, unwrapExecutable, inExecutable);
+        if (!prior) {
+          chars[read] = ' ';
+          end = lineOfMarker(chars, start, inExecutable);
+          continue;
+        }
+      }
     } else if (res.success && probe) {
       open = res.tokens?.at(-1)?.span.start !== end - start + 1;
       if (!open) res.tokens!.pop();
@@ -772,37 +933,56 @@ function mysqlForEngineAt(sql: string):
     const tokens = (res.tokens ?? []).map(t => ({
       ...t, span: {...t.span, start: t.span.start + start, end: t.span.end + start},
     }));
-    const fix = mysqlMisreadComment(chars, tokens, start, read);
+    const fix = mysqlMisreadComment(
+        chars, tokens, start, read, unwrapExecutable, inExecutable);
     if (fix === 'open' || (!fix && (read < end || open))) {
       // A string or a comment runs past `end`, or the text cannot be read.
       if (end === chars.length) break;
       end = chars.length;
     } else if (!fix) {
       if (start === 0 && end === chars.length) {
-        return {text: chars.join(''), from, tokens};
+        return {
+          text: chars.join(''),
+          from,
+          tokens,
+          hasExecutable,
+          unclosedExecutable: inExecutable,
+        };
       }
       start = end;
-      end = lineOfMarker(chars, start);
+      end = lineOfMarker(chars, start, inExecutable);
     } else {
       // Each part takes the place of one code point.
       const written = fix.parts.flatMap(
           (part, k) => [...part].map(c => ({c, at: from[fix.at + k]})));
       chars.splice(fix.at, fix.parts.length, ...written.map(w => w.c));
       from.splice(fix.at, fix.parts.length, ...written.map(w => w.at));
+      if (fix.openExec) {
+        inExecutable = true;
+        hasExecutable = true;
+      }
+      if (fix.closeExec) inExecutable = false;
       start = fix.restart;
-      end = lineOfMarker(chars, fix.at);
+      end = lineOfMarker(chars, fix.at, inExecutable);
     }
   }
-  return {text: chars.join(''), from};
+  return {
+    text: chars.join(''),
+    from,
+    hasExecutable,
+    unclosedExecutable: inExecutable,
+  };
 }
 
-// The end of the line that holds the first #, -- or /* in `chars` at or after
-// `start`, or undefined when there is none. Only these can start a comment
-// the engine reads another way than MySQL.
-function lineOfMarker(chars: string[], start: number): number|undefined {
+// The end of the line that holds the first #, -- or /* (or closing */ while
+// inside an unwrapped executable comment) in `chars` at or after `start`, or
+// undefined when there is none.
+function lineOfMarker(
+    chars: string[], start: number, inExecutable = false): number|undefined {
   for (let i = start; i < chars.length; i++) {
     const two = chars[i] + chars[i + 1];
-    if (chars[i] === '#' || two === '--' || two === '/*') {
+    if (chars[i] === '#' || two === '--' || two === '/*' ||
+        (inExecutable && two === '*/')) {
       const n = chars.indexOf('\n', i);
       return n < 0 ? chars.length : n;
     }
@@ -818,21 +998,29 @@ function lineOfMarker(chars: string[], start: number): number|undefined {
 // starts a -- comment only before whitespace, so `3--1` is 3 - -1, and starts
 // one at a # outside a string or a quoted name. MySQL ends a block comment at
 // the first */, where the engine nests block comments, so a /* inside a block
-// comment is written as `/ *`. The gaps between the tokens hold the engine's
-// comments.
+// comment is written as `/ *`. With `unwrapExecutable`, `/*!` (with optional
+// 5- or 6-digit version) and its matching closing `*/` are replaced by spaces.
+// The gaps between the tokens hold the engine's comments.
 function mysqlMisreadComment(
     chars: string[], tokens: SqlToken[], start: number,
-    read: number): {at: number; parts: string[]; restart: number}|'open'|undefined {
+    read: number, unwrapExecutable = false, inExecutable = false):
+    {at: number; parts: string[]; restart: number; openExec?: true; closeExec?: true}|'open'|undefined {
   const quoted = (type: string) =>
       type.endsWith('STRING') || type === 'QUOTED_IDENTIFIER' || type === 'HINT';
   // Whether `chars[i]` is whitespace or past the end, as MySQL needs after
   // the dashes of a -- comment.
   const spaced = (i: number) => (chars[i] ?? '').trim() === '';
-  for (const t of [...tokens, undefined]) {
+  for (let ti = 0; ti <= tokens.length; ti++) {
+    const t = tokens[ti];
     const end = t?.span.start ?? read;
     for (let i = start; i < end; i++) {
       const two = chars[i] + (chars[i + 1] ?? '');
       if (two === '/*') {
+        if (unwrapExecutable && chars[i + 2] === '!') {
+          const tail = chars.slice(i + 3, i + 10).join('');
+          const digits = /^\d{6}[ \t\r\n\f\v]/.test(tail) ? 6 : /^\d{5}/.test(tail) ? 5 : 0;
+          return {at: i, parts: Array(3 + digits).fill(' '), restart: start, openExec: true};
+        }
         i += 2;
         while (i < end && chars[i] + chars[i + 1] !== '*/') {
           if (chars[i] + chars[i + 1] === '/*') return {at: i, parts: ['/', ' *'], restart: start};
@@ -848,6 +1036,10 @@ function mysqlMisreadComment(
       }
     }
     if (!t) return undefined;
+    if (inExecutable && !quoted(t.token_type) &&
+        chars[t.span.end - 1] === '*' && chars[t.span.end] === '/') {
+      return {at: t.span.end - 1, parts: [' ', ' '], restart: t.span.start, closeExec: true};
+    }
     const hash = chars.slice(t.span.start, t.span.end).indexOf('#');
     if (hash >= 0 && !quoted(t.token_type)) {
       const at = t.span.start + hash;
@@ -1148,10 +1340,10 @@ function isNamePath(node: unknown): boolean {
 }
 
 // The tokens of `expression` in `dialect`, or undefined when the engine cannot
-// tokenize it. A MySQL text is read with its comments as MySQL reads them, and
-// each span still counts from the start of `expression`. Throws when the
-// engine is not loaded, except for an OSSIE_SQL_2026 text, which the Ossie
-// parser reads.
+// tokenize it. A MySQL text is read with its comments and executable comments
+// as MySQL reads them, and each span still counts from the start of
+// `expression`. Throws when the engine is not loaded, except for an
+// OSSIE_SQL_2026 text, which the Ossie parser reads.
 export function sqlTokens(expression: string, dialect: string): SqlToken[]|undefined {
   if (isOssie(dialect)) return ossieTokens(expression);
   if (!loadedEngine) {
@@ -1163,7 +1355,8 @@ export function sqlTokens(expression: string, dialect: string): SqlToken[]|undef
     const res = loadedEngine.tokenize(expression, engineDialect);
     return res.success ? res.tokens ?? [] : undefined;
   }
-  const at = mysqlForEngineAt(expression);
+  const at = mysqlForEngineAt(expression, true);
+  if (at.unclosedExecutable) return undefined;
   const res = at.tokens ? {success: true, tokens: at.tokens} :
                           loadedEngine.tokenize(at.text, engineDialect);
   return res.success ? (res.tokens ?? []).map(t => ({

@@ -179,6 +179,17 @@ const LITERAL_ARGUMENTS: Record<string, [number, string, number]> = {
   LAG: [1, 'offset', 0], LEAD: [1, 'offset', 0], NTILE: [0, 'count', 1], NTH_VALUE: [1, 'position', 1],
 };
 
+// Non-window function arguments that BigQuery and Spanner require to be INT64.
+const INT64_ARGUMENTS: Readonly<Record<string, ReadonlyArray<readonly [number, string]>>> = {
+  SUBSTRING: [[1, 'start'], [2, 'length']], LEFT: [[1, 'length']], RIGHT: [[1, 'length']],
+  SPLIT_PART: [[2, 'part']], DATEADD: [[1, 'amount']], ROUND: [[1, 'scale']], TRUNC: [[1, 'scale']], TRUNCATE: [[1, 'scale']],
+};
+const FLOAT_FNS = new Set('SIN COS TAN ASIN ACOS ATAN ATAN2 PI RADIANS DEGREES STDDEV STDDEV_POP STDDEV_SAMP VARIANCE VAR_POP VAR_SAMP PERCENT_RANK CUME_DIST'.split(' '));
+const NON_INT_NUM_FNS = new Set('FLOOR CEIL CEILING ROUND TRUNC TRUNCATE SQRT EXP LN LOG LOG10 POWER AVG'.split(' '));
+const ARG0_FNS = new Set('ABS SIGN SUM MIN MAX ZEROIFNULL NULLIFZERO FIRST_VALUE LAST_VALUE NTH_VALUE'.split(' '));
+const INT64_FNS = new Set([...EXTRACTED, ...'COUNT APPROX_COUNT_DISTINCT LENGTH CHARINDEX REGEXP_COUNT DATEDIFF DATE_PART ROW_NUMBER RANK DENSE_RANK NTILE'.split(' ')]);
+const NUM_RANK: Readonly<Record<string, number>> = {INT64: 0, NUMERIC: 1, BIGNUMERIC: 2, FLOAT64: 3};
+
 // The positions of the values each function compares or gives, which get the
 // casts to TIMESTAMP (see stamped). -1 stands for every argument.
 const STAMPED: Record<string, number[]> = {
@@ -226,18 +237,36 @@ const CAST_TYPES: Record<string, string> = {
   TIMESTAMP: 'TIMESTAMP', TIMESTAMP_NTZ: 'DATETIME',
 };
 
-// Target type for an Ossie number literal `text`, or undefined when a decimal
-// literal exceeds `target`'s exact numeric limit. On BigQuery, kcmd caps
-// BIGNUMERIC at 38 integer and 38 fractional digits (matching `decimal()`),
-// though BigQuery accepts a partial 39th integer digit up to ~5.7896e38.
+// Target type for an Ossie number literal `text`, or undefined when an exact
+// numeric literal exceeds `target`'s limit. Positive integer literals above
+// INT64_MAX require NUMERIC (up to 29 digits) or BigQuery BIGNUMERIC (up to 38
+// digits). On BigQuery, kcmd caps BIGNUMERIC at 38 integer and 38 fractional
+// digits (matching `decimal()`), though BigQuery accepts a partial 39th integer
+// digit up to ~5.7896e38.
 function numberLiteralType(text: string, target: OssieTarget): string|undefined {
-  if (/^\d+$/.test(text)) return 'INT64';
+  if (/^\d+$/.test(text)) {
+    const trimmed = text.replace(/^0+/, '');
+    if (trimmed.length <= 19 && BigInt(trimmed || '0') <= MAX_INT64) return 'INT64';
+    if (trimmed.length <= 29) return 'NUMERIC';
+    return target === 'BIGQUERY' && trimmed.length <= 38 ? 'BIGNUMERIC' : undefined;
+  }
   if (/[eE]/.test(text)) return 'FLOAT64';
   const [rawInt, rawFrac = ''] = text.split('.');
   const intDigits = rawInt.replace(/^0+/, '').length;
   const fracDigits = rawFrac.length;
   if (intDigits <= 29 && fracDigits <= 9) return 'NUMERIC';
   return target === 'BIGQUERY' && intDigits <= 38 && fracDigits <= 38 ? 'BIGNUMERIC' : undefined;
+}
+
+// Whether `node` is an unparenthesized unary minus directly applied to a
+// digit-only literal equal to -MIN_INT64 (9223372036854775808). GoogleSQL
+// accepts -9223372036854775808 as INT64 only in this unparenthesized form.
+function isMinInt64Unary(node: OssieNode): boolean {
+  if (node.kind !== 'unary' || node.op !== '-') return false;
+  const op = node.operand;
+  if (op.kind !== 'literal' || op.type !== 'number' || !/^\d+$/.test(op.text)) return false;
+  const trimmed = op.text.replace(/^0+/, '');
+  return trimmed.length === 19 && BigInt(trimmed) === -MIN_INT64;
 }
 
 const BOOL_FUNCTIONS = new Set(['CONTAINS', 'STARTSWITH', 'ENDSWITH', 'REGEXP_LIKE']);
@@ -370,6 +399,14 @@ function spannerDateArgIsTimestamp(
       (isTimestampString(date) || (name === 'DATE_TRUNC' && unwrapped(date).kind !== 'literal')));
 }
 
+function expandedAgg(n: Call, expandAgg?: AggExpander): {sql: string; tree: OssieNode}|undefined {
+  if (!expandAgg || n.star || n.distinct || n.args.length !== 1 || n.filter || n.over || n.withinGroup) return undefined;
+  const [arg] = n.args;
+  const resolved = arg.kind === 'reference' && arg.parts.length === 2 ? expandAgg(arg.parts[0], arg.parts[1]) : undefined;
+  const parsed = resolved ? parseOssie(resolved.sql) : undefined;
+  return parsed && !('error' in parsed) ? {sql: resolved!.sql, tree: parsed.tree} : undefined;
+}
+
 // Target type `node` visibly has (or undefined), memoized per translator.
 function visibleType(
     node: OssieNode, target: OssieTarget, cache: TypeCache,
@@ -389,6 +426,7 @@ function computeVisibleType(
       return n.type === 'string' ? 'STRING' : n.type === 'boolean' ? 'BOOL' :
           n.type === 'number' ? numberLiteralType(n.text, target) : undefined;
     case 'unary': {
+      if (isMinInt64Unary(n)) return 'INT64';
       const t = visibleType(n.operand, target, cache, expandAgg);
       return t && NUMBER_TYPES.has(t) ? t : undefined;
     }
@@ -436,20 +474,8 @@ function computeVisibleType(
         if (target === 'SPANNER' || argType === 'TIME') return argType;
       }
       if (target === 'BIGQUERY') {
-        if (name === 'AGG' && expandAgg && !n.star && !n.distinct &&
-            n.args.length === 1 && !n.filter && !n.over && !n.withinGroup) {
-          const [arg] = n.args;
-          if (arg.kind === 'reference' && arg.parts.length === 2) {
-            const resolved = expandAgg(arg.parts[0], arg.parts[1]);
-            if (resolved) {
-              const parsed = parseOssie(resolved.sql);
-              if (!('error' in parsed) &&
-                  visibleType(parsed.tree, 'BIGQUERY', new WeakMap()) === 'TIME') {
-                return 'TIME';
-              }
-            }
-          }
-        }
+        const agg = name === 'AGG' ? expandedAgg(n, expandAgg) : undefined;
+        if (agg && visibleType(agg.tree, 'BIGQUERY', new WeakMap()) === 'TIME') return 'TIME';
         if (PERCENTILES.has(name)) {
           const val = name.startsWith('PERCENTILE_') ? n.withinGroup?.[0]?.expr : n.args[0];
           if (val && visibleType(val, 'BIGQUERY', cache, expandAgg) === 'TIME') return 'TIME';
@@ -1136,6 +1162,7 @@ class Translator {
   // Count of bare entity fields qualified while expanding an entity metric inside AGG.
   private qualifiedFields = 0;
   private readonly typeCache: TypeCache = new WeakMap();
+  private readonly argTypeCache: TypeCache = new WeakMap();
 
   constructor(
       private readonly text: string,
@@ -1173,9 +1200,11 @@ class Translator {
         if (kind === 'INT64') return atom(node.text);
         if (kind === 'FLOAT64') return atom(`CAST(${node.text} AS FLOAT64)`);
         if (kind) return atom(`${kind} '${node.text}'`);
+        const label = /^\d+$/.test(node.text) ? 'integer' : 'decimal';
+        const limit = label === 'integer' ? '38 integer digits' : '38 integer or fractional digits';
         refuse(this.target === 'BIGQUERY' ?
-            `decimal literal ${node.text}, which exceeds 38 integer or fractional digits for BigQuery BIGNUMERIC` :
-            `decimal literal ${node.text}, which exceeds Spanner's NUMERIC range or scale`);
+            `${label} literal ${node.text}, which exceeds ${limit} for BigQuery BIGNUMERIC` :
+            `${label} literal ${node.text}, which exceeds Spanner's NUMERIC range or scale`);
       }
       case 'typedLiteral':
         if (this.target === 'SPANNER' && (node.type === 'TIMESTAMP_NTZ' || node.type === 'TIME')) {
@@ -1197,6 +1226,7 @@ class Translator {
         return inner.sql === 'NULL' ? inner : atom(`(${inner.sql})`);
       }
       case 'unary': {
+        if (isMinInt64Unary(node)) return {sql: '-9223372036854775808', prec: UNARY};
         const x = at(typed(this.out(node.operand), 'INT64'), UNARY);
         // A space keeps `- -x` from starting a comment.
         return {sql: `${node.op}${/^[-+]/.test(x) ? ' ' : ''}${x}`, prec: UNARY};
@@ -1548,6 +1578,7 @@ class Translator {
         node.args.length === 3 && !isConstantExpr(node.args[2])) {
       refuse(`${fn} with non-constant default ${this.written(node.args[2])}, since BigQuery takes only a constant there`);
     }
+    this.refuseNonInt64Args(node, name);
     // HOUR, MINUTE and SECOND read the part they are named for; YEAR through
     // DAYOFYEAR read date parts that BigQuery rejects on TIME.
     this.refuseShortPartOfDate(fn, name, node.args);
@@ -1805,6 +1836,99 @@ class Translator {
         allowSubDay ? 'part of DAY or longer' : 'TIME'} there`);
   }
 
+  // Refuses visibly non-INT64 expressions in INT64-only function arguments.
+  private refuseNonInt64Args(node: Call, name: string): void {
+    for (const [i, label] of INT64_ARGUMENTS[name] ?? []) {
+      if (i >= node.args.length) continue;
+      const type = this.argType(node.args[i]);
+      if (type && type !== 'INT64') {
+        refuse(`${node.name.written} with ${type} ${label} ${this.written(node.args[i])}, since ${this.engine} requires INT64 there`);
+      }
+    }
+  }
+
+  // Target type of `node` for INT64-only argument checks, kept separate from
+  // `visibleType` so unseen-column reminders stay intact. Returns 'non-INT64'
+  // when the result cannot be INT64 but its subtype depends on an unseen column.
+  private argType(node: OssieNode): string|undefined {
+    const n = unwrapped(node);
+    if (this.argTypeCache.has(n)) return this.argTypeCache.get(n);
+    const type = this.computeArgType(n);
+    this.argTypeCache.set(n, type);
+    return type;
+  }
+
+  private combineArgTypes(nodes: readonly OssieNode[], numericOnly = false): string|undefined {
+    let unseen = false, maxNum: string|undefined, other: string|undefined;
+    for (const node of nodes) {
+      if (isNullLiteral(node)) continue;
+      const t = this.argType(node);
+      if (!t) unseen = true;
+      else if (t in NUM_RANK) { if (!maxNum || NUM_RANK[t] > NUM_RANK[maxNum]) maxNum = t; }
+      else other = !other || other === t ? t : 'non-INT64';
+    }
+    if (other) return numericOnly || maxNum || unseen ? 'non-INT64' : other;
+    return maxNum === 'FLOAT64' ? 'FLOAT64' : maxNum === 'INT64' ? (unseen ? undefined : 'INT64') :
+        maxNum ? (unseen ? 'non-INT64' : maxNum) : undefined;
+  }
+
+  private computeArgType(n: OssieNode): string|undefined {
+    const nonIntNum = (nodes: readonly OssieNode[]) => { const t = this.combineArgTypes(nodes, true); return t === 'INT64' ? 'FLOAT64' : t ?? 'non-INT64'; };
+    switch (n.kind) {
+      case 'unary': {
+        if (isMinInt64Unary(n)) return 'INT64';
+        const t = this.argType(n.operand);
+        return t && !NUMBER_TYPES.has(t) ? 'non-INT64' : t;
+      }
+      case 'additive': return n.op === '||' ? 'STRING' : this.combineArgTypes([n.left, n.right], true);
+      case 'multiplicative': return n.op === '/' ? nonIntNum([n.left, n.right]) : this.combineArgTypes([n.left, n.right], true);
+      case 'extract': case 'position': return 'INT64';
+      case 'cast': {
+        const upper = upperAscii(n.type.name.name);
+        const named = n.type.name.quoted || (this.target === 'SPANNER' && (upper === 'TIME' || upper === 'TIMESTAMP_NTZ')) ? undefined : CAST_TYPES[upper];
+        const max = named === 'STRING' || upper === 'TIME' || upper === 'TIMESTAMP' ? 1 : named === 'NUMERIC' ? 2 : 0;
+        if (!named || n.type.params.length > max || n.type.params.some(p => !/^\d+$/.test(p)) ||
+            (named === 'NUMERIC' && n.type.params.length && (this.target === 'SPANNER' || n.try))) return undefined;
+        return this.target === 'BIGQUERY' && named === 'NUMERIC' && n.type.params.length ? decimal(n.type.params) : named;
+      }
+      case 'case': return this.combineArgTypes([...n.whens.map(w => w.result), ...n.else ? [n.else] : []]);
+      case 'functionCall': {
+        if (n.name.quoted) return undefined;
+        const name = upperAscii(n.name.name);
+        if (this.target === 'SPANNER' && (SPANNER_UNSUPPORTED.has(name) || n.over)) return undefined;
+        if (name === 'AGG') {
+          const agg = expandedAgg(n, this.opts.expandAgg);
+          return agg ? new Translator(agg.sql, {}, undefined, this.target).argType(agg.tree) : undefined;
+        }
+        const range = arity(name), count = n.star ? 1 : n.args.length;
+        if (!range || count < range[0] || count > range[1] || (n.star && name !== 'COUNT')) return undefined;
+        if (INT64_FNS.has(name)) return 'INT64';
+        if (STRING_FUNCTIONS.has(name)) return 'STRING';
+        if (BOOL_FUNCTIONS.has(name)) return 'BOOL';
+        if (RESULT_TYPES[name]) return RESULT_TYPES[name];
+        if (FLOAT_FNS.has(name)) return 'FLOAT64';
+        if (NON_INT_NUM_FNS.has(name)) return nonIntNum(name === 'POWER' || name === 'LOG' ? n.args : [n.args[0]]);
+        if (name === 'DATE_TRUNC' || name === 'DATEADD') {
+          const w = datePartWord(n);
+          const t = this.typeOf(n);
+          return w && PARTS[name]?.[upperAscii(w)] ?
+              (t === 'DATE' || t === 'DATETIME' || t === 'TIMESTAMP' ? t : 'non-INT64') :
+              undefined;
+        }
+        if (ARG0_FNS.has(name)) return this.argType(n.args[0]);
+        if (name === 'MOD') return this.combineArgTypes(n.args, true);
+        if (name === 'LAG' || name === 'LEAD') return this.combineArgTypes(n.args[2] ? [n.args[0], n.args[2]] : [n.args[0]]);
+        if (PERCENTILES.has(name)) {
+          const val = name.startsWith('PERCENTILE_') ? n.withinGroup?.[0]?.expr : n.args[0];
+          return !val ? undefined : n.over && (name === 'MEDIAN' || name === 'PERCENTILE_CONT') ? nonIntNum([val]) : this.argType(val);
+        }
+        const given = stampedPositions(name, n.args.length).map(i => n.args[i]);
+        return given.length ? this.combineArgTypes(given) : undefined;
+      }
+      default: return this.typeOf(n);
+    }
+  }
+
   // The literal for `node` where BigQuery takes only a literal, which a
   // message names `what`: the number that constants alone give there, of
   // `least` or more, and a whole number within INT64 where `whole`. A whole
@@ -1842,7 +1966,8 @@ class Translator {
       const td = parseDecimal(text);
       if (isDecimal(td) && td.scale === 0 && td.unscaled === BigInt(v)) return numberSql(v);
     }
-    return text ?? numberSql(v);
+    const out = text ?? numberSql(v);
+    return !whole && /^\d+$/.test(out) && BigInt(out) > MAX_INT64 ? `${out}.0` : out;
   }
 
   // `node`, TO_CHAR, or TO_DATE or TO_TIMESTAMP with a format, named `name`.

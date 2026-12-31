@@ -35,9 +35,9 @@ import {declaredName, lowerAscii, NameLookup, qualifierCaseMiss, QuotedMatch} fr
 import {OssieTarget, ossieToBigQuery, ossieToSpanner, OssieTranslateOptions} from './ossie_translate';
 import {ancestorsOf, declaredFieldNames} from './resolve_inheritance';
 import {excludedEntitiesOf, fieldsByEntity, profileFieldsByEntity, profileTranspileTargets, sourcesDialect} from './resolve_profiles';
-import {columnReferences, entryQuotedMatch, sqlWithoutComments} from './sql_expr_utils';
+import {columnReferences, entryQuotedMatch, sqlWithoutComments, unusedName} from './sql_expr_utils';
 import {isReservedKeyword, isSimpleIdentifier} from './sql_identifiers';
-import {loadedSqlEngine, loadSqlEngine, mysqlForEngine, PolyglotEngine, SqlToken, sqlExpressionTree} from './sql_parser';
+import {hasMysqlExecutableComment, loadedSqlEngine, loadSqlEngine, mysqlForEngine, PolyglotEngine, SqlToken, sqlExpressionTree} from './sql_parser';
 
 // The target dialect this pass rewrites into. The whole point of the pass is to
 // reach GoogleSQL/BigQuery, so it is fixed rather than a knob; the polyglot
@@ -102,6 +102,131 @@ interface Pending {
   ossieOpts?: OssieTranslateOptions;
 }
 
+// Quoted-identifier tokens replaced by placeholders during transpilation so
+// niladic keywords like `"current_date"` stay columns.
+type QuotedPlaceholders = Map<string, {name: string; raw: string}>;
+
+// Uppercase function names of every zero-argument `no_parens: true` function
+// node in a `@polyglot-sql/sdk` AST.
+function noParensFunctionNames(
+    node: unknown, out = new Set<string>()): Set<string> {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) {
+    for (const item of node) noParensFunctionNames(item, out);
+    return out;
+  }
+  const obj = node as Record<string, any>;
+  if (obj.function?.no_parens === true && !obj.function.args?.length) {
+    out.add(String(obj.function.name).toUpperCase());
+  }
+  for (const val of Object.values(obj)) noParensFunctionNames(val, out);
+  return out;
+}
+
+// Standalone quoted-identifier tokens in `text` that the engine misparses as
+// niladic zero-argument functions in `dialect`. Gated on the parsed AST and a
+// placeholder probe so non-expression slots (such as parameterized types,
+// casts, aliases, or date parts) are never matched.
+function misparsedQuotedSpans(
+    engine: PolyglotEngine, text: string, dialect: string, read: string,
+    doubleQuotedOnly = false, existingTree?: unknown):
+    Array<{start: number; end: number; name: string; raw: string}> {
+  const tree = existingTree !== undefined ?
+      existingTree :
+      sqlExpressionTree(text, dialect, {unwrapMysqlExecutable: false});
+  const niladics = noParensFunctionNames(tree);
+  if (!niladics.size) return [];
+  const tokens = engine.tokenize(text, read).tokens;
+  if (!tokens?.length) return [];
+  const chars = [...text];
+  const candidates: Array<{start: number; end: number; name: string; raw: string}> = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.token_type !== 'QUOTED_IDENTIFIER') continue;
+    const prev = tokens[i - 1]?.token_type;
+    const next = tokens[i + 1]?.token_type;
+    if (prev === 'DOT' || prev === 'AS' || prev === 'D_COLON') continue;
+    if (next === 'DOT' || next === 'L_PAREN') continue;
+    const raw = chars.slice(t.span.start, t.span.end).join('');
+    if (doubleQuotedOnly && !(raw.startsWith('"') && raw.endsWith('"'))) continue;
+    const lone = sqlExpressionTree(raw, dialect, {unwrapMysqlExecutable: false});
+    if (lone?.function?.no_parens === true && !lone.function.args?.length &&
+        niladics.has(String(lone.function.name).toUpperCase())) {
+      candidates.push({start: t.span.start, end: t.span.end, name: t.text, raw});
+    }
+  }
+  if (!candidates.length) return [];
+  const stem = unusedName(text, 'kcmd_qid_');
+  const phs = candidates.map((_, idx) => `${stem}${idx}`);
+  let probe = '';
+  let end = 0;
+  for (let idx = 0; idx < candidates.length; idx++) {
+    const c = candidates[idx];
+    probe += chars.slice(end, c.start).join('') +
+        `${c.raw[0]}${phs[idx]}${c.raw[c.raw.length - 1]}`;
+    end = c.end;
+  }
+  probe += chars.slice(end).join('');
+  const probeTree =
+      sqlExpressionTree(probe, dialect, {unwrapMysqlExecutable: false});
+  if (!probeTree) return [];
+  const inColumns = new Set(quotedNames(probeTree).map(n => n.toLowerCase()));
+  return candidates.filter((_, idx) => inColumns.has(phs[idx].toLowerCase()));
+}
+
+// Substitutes each misparsed quoted-identifier token in `text` with a unique
+// placeholder identifier wrapped in the original token's quote delimiters so
+// column identifiers stay quoted across dialects, and returns the rewritten SQL
+// plus the lookup map.
+function substituteMisparsedQuotedIds(
+    engine: PolyglotEngine, text: string, dialect: string, read: string,
+    doubleQuotedOnly = false, existingTree?: unknown):
+    {text: string; placeholders: QuotedPlaceholders} {
+  const spans = misparsedQuotedSpans(
+      engine, text, dialect, read, doubleQuotedOnly, existingTree);
+  const placeholders: QuotedPlaceholders = new Map();
+  if (!spans.length) return {text, placeholders};
+  const chars = [...text];
+  const stem = unusedName(text, 'kcmd_qid_');
+  const byKey = new Map<string, string>();
+  let out = '';
+  let end = 0;
+  for (const s of spans) {
+    const key = `${s.name}\0${s.raw}`;
+    let ph = byKey.get(key);
+    if (ph === undefined) {
+      ph = `${stem}${placeholders.size}`;
+      byKey.set(key, ph);
+      placeholders.set(ph, {name: s.name, raw: s.raw});
+    }
+    const quotedPh = `${s.raw[0]}${ph}${s.raw[s.raw.length - 1]}`;
+    out += chars.slice(end, s.start).join('') + quotedPh;
+    end = s.end;
+  }
+  return {text: out + chars.slice(end).join(''), placeholders};
+}
+
+function restorePlaceholdersInText(
+    message: string, placeholders: QuotedPlaceholders): string {
+  const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  for (const [ph, {name, raw}] of placeholders) {
+    const quoted = `${raw[0]}${ph}${raw[raw.length - 1]}`;
+    message = message.replace(new RegExp(escapeRe(quoted), 'gi'), () => raw);
+    message = message.replace(new RegExp(`\\b${escapeRe(ph)}\\b`, 'gi'), () => name);
+  }
+  return message;
+}
+
+function restorePlaceholderNode(
+    node: any, placeholders?: QuotedPlaceholders): any {
+  const name = placeholders?.size && !node?.column?.table ? node?.column?.name?.name : undefined;
+  const entry = typeof name === 'string' ? placeholders!.get(name.toLowerCase()) : undefined;
+  return entry && {
+    ...node,
+    column: {...node.column, name: {...node.column.name, name: entry.name, quoted: true}},
+  };
+}
+
 /**
  * Returns true if `expression`, read as generic SQL (`ANSI_SQL`), quotes a
  * column, table qualifier, or struct field with double quotes (`"..."`).
@@ -118,10 +243,17 @@ interface Pending {
  *   - `ANSI_SQL === BIGQUERY`: any `"` is inside a string literal or comment
  *     (e.g., `` `orders`.`note` = 'a "quoted" ` string' ``), and any quoted
  *     column identifiers use backticks in both dialects.
+ * Double-quoted niladic keywords (such as `"current_date"`) that the engine
+ * misparses as niladic functions in `ANSI_SQL` are counted alongside AST names
+ * once `ANSI_SQL` parses the expression.
  */
 export function hasDoubleQuotedColumn(expression: string): boolean {
   if (!expression.includes('"')) return false;
-  return quotedNames(sqlExpressionTree(expression, 'ANSI_SQL')).length >
+  const ansiTree = sqlExpressionTree(expression, 'ANSI_SQL');
+  if (!ansiTree) return false;
+  const extra = misparsedQuotedSpans(
+      loadedSqlEngine()!, expression, 'ANSI_SQL', 'generic', true, ansiTree).length;
+  return quotedNames(ansiTree).length + extra >
       quotedNames(sqlExpressionTree(expression, 'BIGQUERY')).length;
 }
 
@@ -131,7 +263,14 @@ export function hasDoubleQuotedColumn(expression: string): boolean {
  * in double quotes, else the first name it marks quoted.
  */
 export function doubleQuotedNames(expression: string): string[] {
-  const names = quotedNames(sqlExpressionTree(expression, 'ANSI_SQL'));
+  const tree = sqlExpressionTree(expression, 'ANSI_SQL');
+  if (!tree) return [];
+  const {text, placeholders} = substituteMisparsedQuotedIds(
+      loadedSqlEngine()!, expression, 'ANSI_SQL', 'generic', true, tree);
+  const names = placeholders.size ?
+      quotedNames(sqlExpressionTree(text, 'ANSI_SQL'))
+          .map(n => placeholders.get(n.toLowerCase())?.name ?? n) :
+      quotedNames(tree);
   const written =
       names.filter(n => expression.includes(`"${n.replaceAll('"', '""')}"`));
   return [...new Set(written.length ? written : names.slice(0, 1))];
@@ -395,6 +534,29 @@ export async function transpileModel(
   const add = (
       node: TranspileNode, ctx: string, target: string,
       ossieOpts?: OssieTranslateOptions) => {
+    const existing = node.dialects?.find(d => d.dialect === target);
+    if (existing && node.sql !== undefined &&
+        (target === DEFAULT_TARGET || target === 'SPANNER')) {
+      const res = ossieResponse(
+          {id: '', dialect: OSSIE_SQL, expression: node.sql},
+          target as OssieTarget, ossieOpts);
+      const quotedMatch =
+          entryQuotedMatch(clone.version ?? OSSIE_0_3_VERSION, target);
+      if (res.sql !== undefined &&
+          !miscasedQualifier(res.sql, target, entityNames, word, quotedMatch) &&
+          existing.expression.trim() !== res.sql.trim()) {
+        const ansi = node.dialects?.find(d => d.dialect === 'ANSI_SQL');
+        const unquotedAnsi =
+            ansi !== undefined && !hasDoubleQuotedColumn(ansi.expression);
+        const advice = unquotedAnsi ?
+            `update or delete the '${target}' entry if stale, or keep it if intentional` :
+            `delete the '${target}' entry and re-run with --transpile to update it, or keep it if intentional`;
+        warnings.push(
+            `${ctx}: kept existing '${target}' entry, which differs from ` +
+            `what 'sql' translates to ('${res.sql}'); ${advice}`);
+      }
+      return;
+    }
     const source = target === 'SPANNER' ?
         sourceToTranspileSpanner(node) :
         sourceToTranspile(node, target);
@@ -695,24 +857,47 @@ function transpileWith(
     // functions in it, so the engine reads the text after it.
     const {text, comments} = sqlComments(engine, source, read);
     let repaired: {sql: string}|{error: string};
+    let workText = text;
+    let placeholders: QuotedPlaceholders|undefined;
     if (write === 'bigquery') {
-      const tree = sourceTree(text, r.dialect, read);
+      const misread = misreadToken(engine, source, read);
+      if (misread) return {id: r.id, error: `kcmd does not translate ${misread}`};
+      const sub = substituteMisparsedQuotedIds(engine, text, r.dialect, read);
+      workText = sub.text;
+      placeholders = sub.placeholders;
+      const tree = sourceTree(workText, r.dialect, read);
       const rules = spanner ? 'spanner' : read;
       const named = () => {
         const found = unknownConstruct(engine, tree, rules);
-        return found && writtenName(engine, text, r.dialect, read, rules, found);
+        return found && writtenName(engine, workText, r.dialect, read, rules, found);
       };
       // BigQuery refuses a name that holds a backtick or a backslash, and the
       // engine writes such a name as another name.
-      const oddName = quotedNames(tree).some(n => /[`\\]/.test(n)) &&
+      const oddName = [...quotedNames(tree), ...[...placeholders.values()].map(p => p.name)]
+          .some(n => /[`\\]/.test(n)) &&
           'a name that holds a backtick or a backslash';
-      const unknown = misreadToken(engine, source, read) ?? (oddName ||
-          (tree ? named() : 'a text it cannot read as one expression'));
+      const rawUnknown = oddName ||
+          (tree ? named() : 'a text it cannot read as one expression');
+      const unknown = rawUnknown && restorePlaceholdersInText(rawUnknown, placeholders);
       if (unknown) return {id: r.id, error: `kcmd does not translate ${unknown}`};
-      if (spanner) repaired = spannerForBigQuery(engine, tree);
+      if (spanner) repaired = spannerForBigQuery(engine, tree, placeholders);
     }
-    repaired ??= engineTranslation(engine, text, r.dialect, read, write);
-    if ('error' in repaired) return {id: r.id, error: repaired.error};
+    repaired ??= engineTranslation(engine, workText, r.dialect, read, write, placeholders);
+    if ('error' in repaired) {
+      return {
+        id: r.id,
+        error: placeholders ? restorePlaceholdersInText(repaired.error, placeholders) : repaired.error,
+      };
+    }
+    // Never emit an un-restored internal quoted-identifier placeholder.
+    if (placeholders?.size &&
+        [...placeholders.keys()].some(
+            ph => new RegExp(`\\b${ph}\\b`, 'i').test(repaired.sql))) {
+      return {
+        id: r.id,
+        error: 'kcmd does not translate a text it cannot read as one expression',
+      };
+    }
     // Each comment the engine did not keep goes last, as often as the text
     // writes it more than the translation does. Both count, by the engine's
     // tokens, only the comments outside strings.
@@ -769,7 +954,8 @@ function commentsAsWritten(engine: PolyglotEngine, sql: string, write: string, c
 // BigQuery, or an error.
 function engineTranslation(
     engine: PolyglotEngine, text: string, dialect: string, read: string,
-    write: string): {sql: string}|{error: string} {
+    write: string,
+    placeholders?: QuotedPlaceholders): {sql: string}|{error: string} {
   const prepared = write === 'bigquery' ? forBigQuery(engine, text, dialect, read) : {sql: text};
   if ('error' in prepared) return prepared;
   const sql = prepared.sql;
@@ -807,7 +993,7 @@ function engineTranslation(
   // lone expression; taking [0] would silently drop the rest, so reject it.
   if (res.sql.length > 1)
     return {error: `expected a single expression but got ${res.sql.length} statements`};
-  return write === 'bigquery' ? repairForBigQuery(engine, res.sql[0], read) :
+  return write === 'bigquery' ? repairForBigQuery(engine, res.sql[0], read, placeholders) :
                                 {sql: res.sql[0]};
 }
 
@@ -843,10 +1029,11 @@ function sqlComments(engine: PolyglotEngine, sql: string, read: string):
 // dialect's table, so Databricks' dateadd(d, 7) has no part. A SPANNER text,
 // which the engine reads as BigQuery's SQL, names its date parts last.
 // MySQL runs the SQL in a /*! comment, which the engine keeps as a comment, and
-// reads a /*+ comment as an optimizer hint. MySQL and Databricks keep the
-// backslash of \% and \_ in a string, which LIKE reads as a literal % or _,
-// and the engine drops it. Databricks reads 'it''s' as two strings joined,
-// and the engine as one string with a quote.
+// reads a /*+ comment as an optimizer hint. MySQL refuses backslash escapes
+// outside MYSQL_COMMON_ESCAPES (such as \0, \Z, \%, \_, \x, \u), and Databricks
+// keeps the backslash of \% and \_ in a string, which LIKE reads as a literal
+// % or _, while the engine drops it. Databricks reads 'it''s' as two strings
+// joined, and the engine as one string with a quote.
 function misreadToken(engine: PolyglotEngine, sql: string, read: string):
     string|undefined {
   const tokens = engine.tokenize(sql, read).tokens ?? [];
@@ -864,21 +1051,43 @@ function misreadToken(engine: PolyglotEngine, sql: string, read: string):
       tokens.map((t, i) => t.token_type === 'QUOTED_IDENTIFIER' ? partFunction(i) : undefined).find(f => f);
   if (quoted) return `${quoted} with a quoted part`;
   if (read !== 'mysql' && read !== 'databricks') return undefined;
+  if (read === 'mysql' && hasMysqlExecutableComment(sql)) {
+    return 'a MySQL executable comment';
+  }
   const chars = [...sql];
   for (const t of tokens) {
-    const comments = [...t.comments, ...t.trailing_comments];
-    if (read === 'mysql' && comments.some(c => c.startsWith('/*!'))) {
-      return 'a MySQL executable comment';
-    }
     if (read === 'mysql' && t.token_type === 'HINT') return 'a MySQL optimizer hint';
     const written = chars.slice(t.span.start, t.span.end).join('');
-    if (t.token_type.endsWith('STRING') && /(^|[^\\])(\\\\)*\\[%_]/.test(written)) {
+    if (read === 'mysql' && t.token_type === 'STRING' && written.length >= 2) {
+      const bad = incompatibleMysqlEscape(written.slice(1, -1));
+      if (bad !== undefined) {
+        return /[\r\n]/.test(bad) ?
+            'a string with a backslash before a line break' :
+            `a string with \\${bad}`;
+      }
+    } else if (t.token_type.endsWith('STRING') && /(^|[^\\])(\\\\)*\\[%_]/.test(written)) {
       return `a string with ${/\\%/.test(written) ? '\\%' : '\\_'}`;
     }
     if (read === 'databricks' && t.token_type.endsWith('STRING') &&
         written.slice(1, -1).includes("''")) {
       return "a string with ''";
     }
+  }
+  return undefined;
+}
+
+// Backslash escapes with identical meaning in both MySQL and BigQuery.
+const MYSQL_COMMON_ESCAPES = new Set(['\\', "'", '"', 'b', 'n', 'r', 't']);
+
+// First backslash escape code point in MySQL string body `inner` outside the
+// shared MySQL/BigQuery allowlist (such as \0, \Z, \%, \_, \x, \u, \a, \f, \v,
+// or unknown escapes).
+function incompatibleMysqlEscape(inner: string): string|undefined {
+  const chars = [...inner];
+  for (let i = 0; i < chars.length; i++) {
+    if (chars[i] !== '\\' || i + 1 >= chars.length) continue;
+    const next = chars[++i];
+    if (!MYSQL_COMMON_ESCAPES.has(next)) return next;
   }
   return undefined;
 }
@@ -2199,7 +2408,8 @@ const CALLED_ONLY = new Set(['NOW', 'CURDATE', 'GETDATE']);
 // parentheses is a column (see calledColumns), and a MySQL sum that names its
 // INTERVAL first adds it to all that follows (see mysqlRest).
 function sourceTree(text: string, dialect: string, read: string): any {
-  const tree = calledColumns(sqlExpressionTree(text, dialect));
+  const tree = calledColumns(
+      sqlExpressionTree(text, dialect, {unwrapMysqlExecutable: false}));
   return read === 'mysql' ? mapTree(tree, mysqlRest) : tree;
 }
 
@@ -3533,19 +3743,21 @@ const SNOWFLAKE_TYPES: Record<string, unknown> = {
 // the forms above rewritten, or an error when the engine cannot write the
 // result. A text the engine cannot read back is returned as it is;
 // transpileModel's qualifier check reports it.
-function repairForBigQuery(engine: PolyglotEngine, sql: string, read: string):
-    {sql: string}|{error: string} {
+function repairForBigQuery(
+    engine: PolyglotEngine, sql: string, read: string,
+    placeholders?: QuotedPlaceholders): {sql: string}|{error: string} {
   const tree = sqlExpressionTree(sql, 'BIGQUERY');
   if (!tree) return {sql};
   let changed = false;
   const result = mapTree(tree, visited => {
-    const named = withQuotedNames(visited);
-    const node: any = named ?? visited;
+    const restored = restorePlaceholderNode(visited, placeholders);
+    const named = restored ? undefined : withQuotedNames(visited);
+    const node: any = restored ?? named ?? visited;
     // The engine reads BigQuery's TIMESTAMP as a timestamp without time zone,
     // which it writes as DATETIME.
     if (node.data_type === 'timestamp') node.timezone = true;
     const dated = withPlainDates(node);
-    const repaired = repairNode(dated ?? node, read) ?? dated ?? named;
+    const repaired = repairNode(dated ?? node, read, placeholders) ?? dated ?? restored ?? named;
     if (repaired !== undefined) changed = true;
     return repaired;
   });
@@ -3583,7 +3795,8 @@ function withQuotedNames(node: any): unknown {
 
 // The node to put in place of `node`, an engine node of BigQuery SQL from the
 // engine's dialect `read`, or undefined to keep it.
-function repairNode(node: any, read: string): unknown {
+function repairNode(
+    node: any, read: string, placeholders?: QuotedPlaceholders): unknown {
   const fn = node.function;
   const args: any[] = fn?.args ?? [];
   const name = String(fn?.name).toUpperCase();
@@ -3621,9 +3834,10 @@ function repairNode(node: any, read: string): unknown {
     // The engine reads a lone name in the part position as a `var` node
     // without its quotes, so put it back as a column, quoted if it must be.
     const col = args[1].var?.this;
-    const date = col === undefined ? args[1] : {
-      column: {name: {name: col, quoted: !plainBigQueryName(col)}, table: null},
-    };
+    const restored = col !== undefined ? placeholders?.get(col.toLowerCase()) : undefined;
+    const date = col === undefined ? args[1] : restored ?
+        {column: {name: {name: restored.name, quoted: true}, table: null}} :
+        {column: {name: {name: col, quoted: !plainBigQueryName(col)}, table: null}};
     return {function: {...fn, args: [date, {var: {this: truncPart}}]}};
   }
   // DATE_PART, and the EXTRACT the engine writes for Snowflake and T-SQL as a
@@ -4054,7 +4268,9 @@ function spannerZone(node: any): unknown {
 // The BigQuery SQL for `tree`, a SPANNER text import translates, with
 // Spanner's time zone written out, or an error when the engine cannot write
 // it.
-function spannerForBigQuery(engine: PolyglotEngine, tree: any): {sql: string}|{error: string} {
+function spannerForBigQuery(
+    engine: PolyglotEngine, tree: any,
+    placeholders?: QuotedPlaceholders): {sql: string}|{error: string} {
   // Each node is judged as the author wrote it, before its children change.
   const rewrite = (node: any): any => {
     if (!node || typeof node !== 'object') return node;
@@ -4069,6 +4285,8 @@ function spannerForBigQuery(engine: PolyglotEngine, tree: any): {sql: string}|{e
   // which it writes as DATETIME, and writes DAYOFWEEK and DAYOFYEAR as DOW and
   // DOY. Each FORM_CALL becomes its form (see formSql).
   const result = mapTree(rewrite(tree), node => {
+    const restored = restorePlaceholderNode(node, placeholders);
+    if (restored) return restored;
     if (node.data_type === 'timestamp') node.timezone = true;
     const part = node.extract && partName(node.extract.field);
     if (part === 'DAYOFWEEK' || part === 'DAYOFYEAR') node.extract.field = {Custom: part};
