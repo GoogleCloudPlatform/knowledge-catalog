@@ -40,6 +40,9 @@ or
 
 ## Quickstart and CLI options
 
+[Build the standalone CLI](../../README.md#standalone-cli) to use
+`kcmd skills-generate`.
+
 `kcmd skills-generate` reads the catalog scope (`catalog.yaml` and its
 `EntryGroups/`) in the **current working directory**. Change into a catalog
 directory first, then run `kcmd skills-generate`:

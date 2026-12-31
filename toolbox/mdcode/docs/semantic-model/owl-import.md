@@ -127,6 +127,11 @@ literal types that become each field's `datatype`.
 
 ## 2. The command
 
+[Build the standalone CLI](../../README.md#standalone-cli) to use
+`kcmd owl import`. Run it in a workspace that
+[`kcmd init --semantic-model`](README.md#1-author-the-logical-model) or
+`kcmd init --context-set` creates, or pass `--out <path>`.
+
 ```console
 $ kcmd owl import sales.owl.ttl
 converted 2 classes, 1 object property, 9 datatype properties

@@ -7,6 +7,9 @@ needs. For what of your metadata survives a deploy or a pull, see
 
 ## CLI flags
 
+[Build the standalone CLI](../../README.md#standalone-cli) before running the
+semantic-model and Context Set commands on this page.
+
 ### init
 
 ```bash

@@ -14,9 +14,10 @@ For the deploy mechanics on their own (author, push, update, pull), see the
 
 ## Setup
 
-You need the `gcloud` and `bq` CLIs, and `kcmd` on your `PATH` (build it from
-source: see [Build](../../README.md#build)). `kcmd` uses your `gcloud`
-configuration for credentials, project, and region:
+You need the `gcloud` and `bq` CLIs.
+[Build the standalone CLI](../../README.md#standalone-cli) and use it in the
+same shell for this codelab. `kcmd` uses your `gcloud` configuration for
+credentials, project, and region:
 
 ```bash
 gcloud auth application-default login
