@@ -10,9 +10,10 @@
 import {describe, expect, spyOn, test} from 'bun:test';
 import {join} from 'node:path';
 
+import {importSemanticModelYaml} from '../../../src/libts/semantic/import_model';
 import {Field, SemanticModel} from '../../../src/libts/semantic/ir';
 import {loadSqlEngine, mysqlForEngine, sqlExpressionTree} from '../../../src/libts/semantic/sql_parser';
-import {polyglotTranspiler, transpileModel} from '../../../src/libts/semantic/transpile';
+import {polyglotTranspiler, translatesToBigQuery, transpileModel} from '../../../src/libts/semantic/transpile';
 
 // A model with one entity, `orders`, holding `fields`.
 function ordersModel(fields: Field[]): SemanticModel {
@@ -1012,5 +1013,469 @@ describe('mysqlForEngine', () => {
     // The engine reads $$ as a string that runs to the end of the text, where
     // MySQL reads both # as comments.
     expect(mysqlForEngine('a $$# x\n b # c')).toBe('a $$# x\n b # c');
+  });
+});
+
+describe('polyglotTranspiler BigQuery type safety (b/601806831, b/601806568, b/601806473)', () => {
+  // Expected errors pin the violated rule; expected SQL pins valid rewrites
+  // and ensures Stage 1 rewrites and error reporting do not regress.
+  const rows: [string, string, {sql: string}|{error: RegExp}][] = [
+    // Literal NULL operands refused in BigQuery operators.
+    ['POSTGRES', 'id = NULL', {error: /= on NULL/}],
+    ['ALLOYDB', 'id = NULL', {error: /= on NULL/}],
+    ['ALLOYDB', "AVG('hello')", {error: /AVG of a string/}],
+    ['POSTGRES', '1 <> NULL', {error: /<> on NULL/}],
+    ['POSTGRES', '1 < NULL', {error: /< on NULL/}],
+    ['POSTGRES', '1 <= NULL', {error: /<= on NULL/}],
+    ['POSTGRES', '1 > NULL', {error: /> on NULL/}],
+    ['POSTGRES', '1 >= NULL', {error: />= on NULL/}],
+    ['POSTGRES', '1 + NULL', {error: /\+ on NULL/}],
+    ['POSTGRES', '1 - NULL', {error: /- on NULL/}],
+    ['POSTGRES', '1 * NULL', {error: /\* on NULL/}],
+    ['SNOWFLAKE', 'NULL / 2', {error: /\/ on NULL/}],
+    ['SNOWFLAKE', '2 / NULL', {error: /\/ on NULL/}],
+    ['POSTGRES', 'NOT NULL', {error: /NOT of NULL/}],
+    ['POSTGRES', 'NOT (NULL)', {error: /NOT of NULL/}],
+    ['POSTGRES', '-NULL', {error: /- on NULL/}],
+    ['POSTGRES', 'a LIKE NULL', {error: /LIKE on NULL/}],
+    ['POSTGRES', 'a NOT LIKE NULL', {error: /NOT LIKE on NULL/}],
+    ['POSTGRES', 'a || NULL', {error: /\|\| on NULL/}],
+    // Literal NULL accepted where BigQuery permits it.
+    ['DATABRICKS', 'a || NULL', {sql: 'CONCAT(a, NULL)'}],
+    ['POSTGRES', 'NULL AND TRUE', {sql: 'NULL AND TRUE'}],
+    ['POSTGRES', 'NULL OR FALSE', {sql: 'NULL OR FALSE'}],
+    ['POSTGRES', '1 BETWEEN NULL AND 2', {sql: '1 BETWEEN NULL AND 2'}],
+    ['POSTGRES', '1 IN (NULL, 2)', {sql: '1 IN (NULL, 2)'}],
+    ['POSTGRES', 'COALESCE(NULL, 1)', {sql: 'COALESCE(NULL, 1)'}],
+    ['MYSQL', 'IF(NULL, 1, 2)', {sql: 'IF(NULL, 1, 2)'}],
+    ['MYSQL', 'CONCAT(a, NULL)', {sql: 'CONCAT(a, NULL)'}],
+    ['POSTGRES', 'CASE WHEN NULL THEN 1 ELSE 2 END', {sql: 'CASE WHEN NULL THEN 1 ELSE 2 END'}],
+    ['POSTGRES', 'CASE 1 WHEN NULL THEN 2 END', {sql: 'CASE 1 WHEN NULL THEN 2 END'}],
+    ['POSTGRES', 'CAST(NULL AS DATE)', {sql: 'CAST(NULL AS DATE)'}],
+    ['POSTGRES', 'SUM(NULL)', {sql: 'SUM(NULL)'}],
+    ['POSTGRES', 'AVG(NULL)', {sql: 'AVG(CAST(NULL AS NUMERIC))'}],
+    ['POSTGRES', 'UPPER(NULL)', {sql: 'UPPER(NULL)'}],
+    ['SNOWFLAKE', "NULLIF(NULLIF('2024-01-01', CURRENT_DATE), NULL)",
+     {sql: "NULLIF(IF('2024-01-01' = CURRENT_DATE('America/Los_Angeles'), NULL, '2024-01-01'), NULL)"}],
+    ['POSTGRES', 'NULLIF(NULLIF(x + 1, CURRENT_DATE), NULL)',
+     {sql: 'NULLIF(IF(x + 1 = CURRENT_DATE, NULL, x + 1), NULL)'}],
+    // All-NULL mergers resolve to INT64 in BigQuery.
+    ['POSTGRES', 'COALESCE(NULL, NULL) + 1', {sql: 'COALESCE(NULL, NULL) + 1'}],
+    ['POSTGRES', "COALESCE(NULL, NULL) = 'a'", {error: /= on a number and a string/}],
+    ['MYSQL', "IF(flag, NULL, NULL) = 'a'", {error: /= on a number and a string/}],
+    ['POSTGRES', "CASE WHEN flag THEN NULL END = 'a'", {error: /= on a number and a string/}],
+    ['POSTGRES', "MIN(NULL) = 'a'", {error: /= on a number and a string/}],
+    ['SPANNER', "NULLIF(NULL, NULL) = 'a'", {error: /= on a number and a string/}],
+    // Parser-stripped unary + refused except directly before a number literal.
+    ['POSTGRES', '+1', {sql: '1'}],
+    ['POSTGRES', '+1.5', {sql: "NUMERIC '1.5'"}],
+    ['POSTGRES', '+1 + +2', {sql: '1 + 2'}],
+    ['POSTGRES', '+/* c */ 1', {sql: '1 /* c */'}],
+    ['POSTGRES', '+-- c\n1', {sql: '1 /* c */'}],
+    ['MYSQL', '+# c\n1', {sql: '1 /* c */'}],
+    ['POSTGRES', "LENGTH('😀') + +1", {sql: "LENGTH('😀') + 1"}],
+    ['MYSQL', 'DATE_ADD(d, INTERVAL +1 DAY)', {sql: 'DATE_ADD(d, INTERVAL 1 DAY)'}],
+    ['POSTGRES', 'orders.from + 1', {sql: 'orders.`from` + 1'}],
+    ['POSTGRES', 'like + SUM(x)', {sql: '`like` + SUM(x)'}],
+    ['POSTGRES', '+x', {error: /unary \+/}],
+    ['POSTGRES', "+'a'", {error: /unary \+/}],
+    ['POSTGRES', '+NULL', {error: /unary \+/}],
+    ['POSTGRES', '++1', {error: /unary \+/}],
+    ['POSTGRES', '+(1)', {error: /unary \+/}],
+    ['POSTGRES', '1 + +x', {error: /unary \+/}],
+    ['POSTGRES', '+/* c */ +1', {error: /unary \+/}],
+    ['POSTGRES', 'COALESCE(1, +NULL)', {error: /unary \+/}],
+    ['POSTGRES', 'CAST(+NULL AS DATE)', {error: /unary \+/}],
+    ['POSTGRES', "NOT a + 1 LIKE 'a%'", {error: /NOT a \+ 1 LIKE 'a%'/}],
+    // Non-BOOL conditions refused across dialects, including T-SQL before `<> 0` injection.
+    ['MYSQL', 'IF(1, 2, 3)', {error: /condition of type number/}],
+    ['SNOWFLAKE', 'IFF(1, 2, 3)', {error: /condition of type number/}],
+    ['DATABRICKS', 'IF(1, 2, 3)', {error: /condition of type number/}],
+    ['POSTGRES', 'CASE WHEN 1 THEN 2 END', {error: /CASE with a number condition/}],
+    ['POSTGRES', 'NOT 1', {error: /NOT of a number/}],
+    ['POSTGRES', '1 AND flag', {error: /AND of a number/}],
+    ['POSTGRES', '1 OR flag', {error: /OR of a number/}],
+    ['POSTGRES', 'COALESCE(1, 2) AND flag', {error: /AND of a number/}],
+    ['POSTGRES', 'NOT CAST(NULL AS INT)', {error: /CAST to INT/}],
+    ['SPANNER', 'NOT CAST(NULL AS INT64)', {error: /NOT of a number/}],
+    ['SQLSERVER', 'CASE WHEN 1 THEN 2 END', {error: /CASE with a non-boolean condition/}],
+    ['SQLSERVER', "CASE WHEN 'a' THEN 2 END", {error: /CASE with a non-boolean condition/}],
+    ['SQLSERVER', 'NOT 1', {error: /NOT of a non-boolean condition/}],
+    ['SQLSERVER', '1 AND flag', {error: /AND of a non-boolean condition/}],
+    ['SQLSERVER', '1 OR flag', {error: /OR of a non-boolean condition/}],
+    ['SQLSERVER', 'CASE WHEN flag THEN 2 END', {error: /CASE with a non-boolean condition/}],
+    ['SQLSERVER', 'CASE WHEN CONVERT(int, x) THEN 1 END', {error: /CONVERT/}],
+    ['SQLSERVER', 'CASE WHEN a = 1 THEN 2 END', {sql: 'CASE WHEN a = 1 THEN 2 END'}],
+    ['SQLSERVER', 'CASE WHEN (a > 0) AND (b < 1) THEN 2 END', {sql: 'CASE WHEN (a > 0) AND (b < 1) THEN 2 END'}],
+    // Incompatible operand and merger types, including pre-encoding (`asNumeric`, `withPlainDates`).
+    ['POSTGRES', "1 = '1'", {error: /= on a number and a string/}],
+    ['POSTGRES', "COALESCE(1, '2')", {error: /incompatible types \(a number and a string\)/}],
+    ['POSTGRES', "COALESCE(1, 2) = 'x'", {error: /= on a number and a string/}],
+    ['POSTGRES', "1 IN ('a', 'b')", {error: /IN on a number and a string/}],
+    ['POSTGRES', "1 BETWEEN 'a' AND 'b'", {error: /BETWEEN on a number and a string/}],
+    ['POSTGRES', "CASE 1 WHEN 'a' THEN 2 END", {error: /CASE on a number and a string/}],
+    ['POSTGRES', "CASE WHEN flag THEN 1 ELSE 'a' END", {error: /CASE with incompatible result types/}],
+    ['POSTGRES', 'UPPER(s) + 1', {error: /\+ of a string and a number/}],
+    ['POSTGRES', "1 LIKE 'a'", {error: /LIKE on a number/}],
+    ['POSTGRES', '(a = b) + 1', {error: /\+ of a BOOL and a number/}],
+    ['POSTGRES', '-(a = b)', {error: /- of a BOOL/}],
+    ['POSTGRES', "COALESCE('2024-01-01', '2024-01-02') = CURRENT_DATE", {error: /= on a DATE and a string/}],
+    ['ANSI_SQL', '"id" = NULL', {error: /= on NULL/}],
+    ['ANSI_SQL', '"flag" AND 1', {error: /AND of a number/}],
+    ['ANSI_SQL', 'COALESCE("a", 1, \'x\')', {error: /incompatible types/}],
+    ['ANSI_SQL', 'COALESCE(CURRENT_DATE, "d" + 1)', {error: /incompatible types/}],
+    ['SNOWFLAKE', "'hello' / 2", {error: /\/ of a string and a number/}],
+    ['SNOWFLAKE', 'UPPER(s) / 2', {error: /\/ of a string and a number/}],
+    ['SNOWFLAKE', 'TRUE / 2', {error: /\/ of a BOOL and a number/}],
+    ['SNOWFLAKE', 'CURRENT_DATE / 2', {error: /\/ of a DATE and a number/}],
+    ['POSTGRES', "AVG('hello')", {error: /AVG of a string/}],
+    ['POSTGRES', 'AVG(UPPER(s))', {error: /AVG of a string/}],
+    ['POSTGRES', 'AVG(TRUE)', {error: /AVG of a BOOL/}],
+    ['POSTGRES', 'AVG(CURRENT_DATE)', {error: /AVG of a DATE/}],
+    ['POSTGRES', "AVG(SUM(INTERVAL '1 day'))", {error: /AVG of an INTERVAL/}],
+    ['POSTGRES', "(-AVG(x)) = INTERVAL '1 day'", {error: /= on an INTERVAL and a number/}],
+    ['POSTGRES', "AVG(x) * 2 = INTERVAL '1 day'", {error: /= on an INTERVAL and a number/}],
+    ['POSTGRES', "COALESCE(AVG(x), x) = INTERVAL '1 day'", {error: /= on an INTERVAL and a number/}],
+    ['SNOWFLAKE', "AVG(x) = 'a'", {error: /= on a number and a string/}],
+    ['SNOWFLAKE', 'DATEADD(day, a / b, d)', {error: /INTERVAL of a number/}],
+    ['POSTGRES', "UPPER(s) = DATE '2024-01-01'", {error: /= on a DATE and a string/}],
+    ['SNOWFLAKE', "UPPER(s) = DATE '2024-01-01'", {error: /= on a DATE and a string/}],
+    ['DATABRICKS', "UPPER(s) = DATE '2024-01-01'", {error: /= on a DATE and a string/}],
+    ['POSTGRES', "(s || 'x') = DATE '2024-01-01'", {error: /= on a DATE and a string/}],
+    ['POSTGRES', "d = DATE '2024-01-01'", {sql: "d = '2024-01-01'"}],
+    // NULLIF -> IF constraint narrowing, nested mergers, and PostgreSQL NULLIF(string, temporal).
+    ['POSTGRES', 'NULLIF(x, CURRENT_DATE) = 1', {error: /= on a date and a number/}],
+    ['POSTGRES', 'NULLIF(x, CURRENT_DATE) = NOW()', {error: /= on a TIMESTAMP and a date/}],
+    ['POSTGRES', "NULLIF(x, CURRENT_DATE) || 'a'", {error: /concatenation of a value that is not text/}],
+    ['POSTGRES', "NULLIF(x, CURRENT_DATE) LIKE 'a%'", {error: /LIKE on a date/}],
+    ['POSTGRES', 'CASE WHEN NULLIF(x, CURRENT_DATE) THEN 1 END', {error: /CASE with a date condition/}],
+    ['POSTGRES', 'NULLIF(x, NOW()) + 1', {error: /\+ of a TIMESTAMP and a number/}],
+    ['POSTGRES', 'NULLIF(x, CURRENT_DATE) + 1', {sql: 'IF(x = CURRENT_DATE, NULL, x) + 1'}],
+    ['SNOWFLAKE', 'IFF(NULLIF(x, CURRENT_DATE), 1, 2)', {error: /condition of type date/}],
+    ['POSTGRES', "NULLIF('2024-01-01', CURRENT_DATE)", {error: /NULLIF on a DATE and a string/}],
+    ['POSTGRES', "NULLIF('2024-01-01', NOW())", {error: /NULLIF on a TIMESTAMP and a string/}],
+    ['POSTGRES', "NULLIF('2024-01-01', x)", {sql: "NULLIF('2024-01-01', x)"}],
+    ['SNOWFLAKE', "NULLIF('2024-01-01', CURRENT_DATE)",
+     {sql: "IF('2024-01-01' = CURRENT_DATE('America/Los_Angeles'), NULL, '2024-01-01')"}],
+    ['POSTGRES', 'NULLIF(CURRENT_DATE, NOW()) = NOW()',
+     {sql: 'TIMESTAMP(IF(TIMESTAMP(CURRENT_DATE) = CURRENT_TIMESTAMP(), NULL, CURRENT_DATE)) = CURRENT_TIMESTAMP()'}],
+    ['POSTGRES', 'NULLIF(CURRENT_DATE, NOW()) + 1',
+     {sql: 'IF(TIMESTAMP(CURRENT_DATE) = CURRENT_TIMESTAMP(), NULL, CURRENT_DATE) + 1'}],
+    ['SNOWFLAKE', 'NULLIF(x + 1, CURRENT_TIMESTAMP) + 1',
+     {sql: "IF(x + 1 = CURRENT_DATETIME('America/Los_Angeles'), NULL, x + 1) + 1"}],
+    ['SNOWFLAKE', 'NULLIF(x + 1, CURRENT_TIMESTAMP) = 1', {error: /= on a DATE and a number/}],
+    ['SNOWFLAKE', 'ROUND(y, IFF(x = 1.5, NULL, x))', {sql: "ROUND(y, IF(x = NUMERIC '1.5', NULL, x))"}],
+    ['SNOWFLAKE', "NULLIF(COALESCE(d + 1, '2024-01-01'), CURRENT_TIMESTAMP) + 1",
+     {sql: "IF(COALESCE(d + 1, '2024-01-01') = CURRENT_DATETIME('America/Los_Angeles'), NULL, COALESCE(d + 1, '2024-01-01')) + 1"}],
+    ['POSTGRES', "NULLIF(COALESCE(d + 1, '2024-01-01'), NOW()) = NOW()", {error: /= on a DATE and a TIMESTAMP/}],
+    ['POSTGRES', "COALESCE(COALESCE(d + 1, '2024-01-01'), x) = NOW()", {error: /= on a TIMESTAMP and a date/}],
+    ['POSTGRES', "CASE WHEN flag THEN COALESCE(d + 1, '2024-01-01') ELSE x END = NOW()", {error: /= on a TIMESTAMP and a date/}],
+    ['MYSQL', "IF(x = 1, NULL, x) = 'a'", {error: /= on a number and a string/}],
+    ['MYSQL', "IF(1 = x, NULL, x) = 'a'", {error: /= on a number and a string/}],
+    // Dialect capability boundaries (coerceResultStrings, dateDays, civilTime).
+    ['DATABRICKS', "COALESCE(current_date(), '2024-01-01')", {error: /incompatible types/}],
+    ['DATABRICKS', "IF(flag, current_date(), '2024-01-01')", {error: /incompatible types/}],
+    ['DATABRICKS', "NVL(current_date(), '2024-01-01')", {error: /incompatible types/}],
+    ['DATABRICKS', "COALESCE(d, '2024-01-01') + 1", {error: /\+ of a string and a number/}],
+    ['MYSQL', "COALESCE(d, '2024-01-01') + 1", {error: /\+ of a string and a number/}],
+    ['MYSQL', 'CURDATE() = (d + 1.5)', {error: /= on a DATE and a number/}],
+    ['MYSQL', 'IF(flag, CURDATE(), d + 1)', {sql: 'IF(flag, CURRENT_DATE, d + 1)'}],
+    ['ANSI_SQL', 'COALESCE("d", CURRENT_DATE, \'2024-01-01\')', {error: /incompatible types/}],
+    ['SQLSERVER', 'COALESCE(CAST(d AS DATE), x + 1)', {error: /incompatible types/}],
+    ['SQLSERVER', 'CAST(d AS DATE) = (x + 1)', {error: /= on a DATE and a number/}],
+    ['SQLSERVER', 'GETDATE() = (x + 1)', {error: /= on a DATETIME and a number/}],
+    ['SPANNER', 'DATE(2024, 1, 1) + 1', {error: /\+ of a DATE and a number/}],
+    ['SPANNER', 'DATE(2024, 1, 1) - 1', {error: /- of a DATE and a number/}],
+    ['SPANNER', 'CURRENT_DATE() + 1', {error: /\+ of a DATE and a number/}],
+    ['SPANNER', 'DATE(2024, 1, 1) + INTERVAL 1 DAY', {error: /\+ of a DATE and an INTERVAL/}],
+    ['SPANNER', 'DATE(2024, 1, 1) = x + 1', {error: /= on a DATE and a number/}],
+    ['SPANNER', '(d + INTERVAL 1 HOUR) = DATE(2024, 1, 1)', {error: /= on a DATE and a value/}],
+    ['SPANNER', "COALESCE(d, 'hello') = DATE(2024, 1, 1)", {error: /= on a DATE and a string/}],
+    ['SPANNER', 'DATE_ADD(CURRENT_TIMESTAMP(), INTERVAL 1 DAY)', {error: /DATE_ADD of a TIMESTAMP/}],
+    ['SPANNER', 'DATE_TRUNC(CURRENT_TIMESTAMP(), MONTH)', {error: /DATE_TRUNC of a TIMESTAMP/}],
+    ['SPANNER', 'INTERVAL 1 DAY / 1.5', {error: /\/ of an INTERVAL and a number/}],
+    ['SPANNER', 'INTERVAL 1 DAY / INTERVAL 1 HOUR', {error: /\/ of an INTERVAL and an INTERVAL/}],
+    ['SPANNER', 'DATE(2024, 1, 1) - CURRENT_TIMESTAMP()', {error: /- of a DATE and a TIMESTAMP/}],
+    ['SPANNER', 'EXTRACT(DAY FROM (DATE(2024, 1, 1) - CAST(x AS TIMESTAMP(3))))', {error: /CAST to TIMESTAMP\(3\)/}],
+    ['SPANNER', 'DATE_ADD(DATE(2024, 1, 1), INTERVAL 1 DAY)', {sql: "DATE_ADD(DATE(2024, 1, 1), INTERVAL '1' DAY)"}],
+    ['SPANNER', 'CURRENT_TIMESTAMP() + INTERVAL 1 HOUR', {sql: "CURRENT_TIMESTAMP() + INTERVAL '1' HOUR"}],
+    ['SPANNER', 'SUM(a - b) + INTERVAL 1 HOUR', {sql: "SUM(a - b) + INTERVAL '1' HOUR"}],
+    ['SPANNER', 'AVG(a - b) + INTERVAL 1 HOUR', {sql: "AVG(a - b) + INTERVAL '1' HOUR"}],
+    ['SPANNER', 'INTERVAL 1 DAY / 2', {sql: "INTERVAL '1' DAY / 2"}],
+    // CAST compatibility, DATE_TRUNC mismatch, and BigQuery function operand checks.
+    ['POSTGRES', "DATE_TRUNC('month', d::timestamp) = NOW()", {error: /= on a DATETIME and a TIMESTAMP/}],
+    ['POSTGRES', "DATE_TRUNC('month', d::timestamptz) = CURRENT_DATE", {error: /= on a DATE and a TIMESTAMP/}],
+    ['SQLSERVER', 'DATEDIFF(day, CAST(x AS FLOAT), CAST(y AS FLOAT))', {error: /CAST from a number to DATETIME/}],
+    ['DATABRICKS', "date_trunc('month', CAST(x AS DOUBLE))", {error: /TIMESTAMP of a number/}],
+    ['SNOWFLAKE', 'EXTRACT(YEAR FROM CAST(x AS FLOAT))', {error: /EXTRACT of a number/}],
+    ['POSTGRES', "SUM('a')", {error: /SUM of a string/}],
+    ['POSTGRES', "ABS('a')", {error: /ABS of a string/}],
+    ['POSTGRES', "FLOOR('a')", {error: /FLOOR of a string/}],
+    ['POSTGRES', "CEIL('a')", {error: /CEIL of a string/}],
+    ['SNOWFLAKE', "ROUND('a')", {error: /ROUND of a string/}],
+    ['POSTGRES', 'UPPER(1)', {error: /UPPER of a number/}],
+    ['POSTGRES', 'LOWER(1)', {error: /LOWER of a number/}],
+    ['POSTGRES', 'TRIM(1)', {error: /TRIM of a number/}],
+    ['POSTGRES', 'LENGTH(1)', {error: /LENGTH of a number/}],
+    ['SPANNER', 'CAST(DATE(2024, 1, 1) AS INT64)', {error: /CAST from a DATE to number/}],
+    ['SPANNER', 'CAST(TRUE AS FLOAT64)', {error: /CAST from a BOOL to number/}],
+    ['POSTGRES', 'CAST(1 AS DATE)', {error: /CAST from a number to DATE/}],
+    ['SPANNER', 'CAST(TRUE AS INT64)', {sql: 'CAST(TRUE AS INT64)'}],
+    // Non-temporal string literals refused against DATE, DATETIME, and TIMESTAMP; valid temporal strings kept.
+    ['POSTGRES', "CURRENT_DATE = 'hello'", {error: /= on a DATE and a string/}],
+    ['POSTGRES', "CURRENT_DATE = '2024-01-01 12:00:00'", {error: /= on a DATE and a string/}],
+    ['POSTGRES', "CURRENT_DATE = '2024-02-30'", {error: /= on a DATE and a string/}],
+    ['POSTGRES', "NOW() = 'hello'", {error: /= on a TIMESTAMP and a string/}],
+    ['POSTGRES', "COALESCE(NOW(), 'hello')", {error: /incompatible types \(a TIMESTAMP and a string\)/}],
+    ['POSTGRES', "CAST(d AS TIMESTAMP) = 'hello'", {error: /= on a DATETIME and a string/}],
+    ['POSTGRES', "NULLIF(x, CURRENT_DATE) = 'hello'", {error: /= on a date and a string/}],
+    ['SNOWFLAKE', "CURRENT_TIMESTAMP = 'hello'", {error: /= on a DATETIME and a string/}],
+    ['SQLSERVER', "GETDATE() = 'hello'", {error: /= on a DATETIME and a string/}],
+    ['SPANNER', "CURRENT_TIMESTAMP() = 'hello'", {error: /= on a TIMESTAMP and a string/}],
+    ['SPANNER', "COALESCE(d, 'hello') = CURRENT_TIMESTAMP()", {error: /= on a TIMESTAMP and a string/}],
+    ['SPANNER', "COALESCE(DATE(2024, 1, 1), 'hello')", {error: /incompatible types \(a DATE and a string\)/}],
+    ['SPANNER', "TIMESTAMP_ADD('hello', INTERVAL 1 HOUR)", {error: /TIMESTAMP_ADD of a string/}],
+    ['SPANNER', "TIMESTAMP_SUB('hello', INTERVAL 1 HOUR)", {error: /TIMESTAMP_SUB of a string/}],
+    ['SPANNER', "TIMESTAMP_DIFF('hello', CURRENT_TIMESTAMP(), HOUR)", {error: /TIMESTAMP_DIFF of a string/}],
+    ['SPANNER', "STRING('hello', 'UTC')", {error: /STRING of a string/}],
+    ['POSTGRES', "NOW() = '2024-01-01 12:30:00'", {sql: "CURRENT_TIMESTAMP() = '2024-01-01 12:30:00'"}],
+    ['POSTGRES', "NOW() = '2024-01-01T12:30:00Z'", {sql: "CURRENT_TIMESTAMP() = '2024-01-01T12:30:00Z'"}],
+    ['POSTGRES', "NOW() = '2024-01-01 00:00:00 UTC'", {sql: "CURRENT_TIMESTAMP() = '2024-01-01 00:00:00 UTC'"}],
+    ['POSTGRES', "NOW() = '2024-01-01 12:30:00.123456'", {sql: "CURRENT_TIMESTAMP() = '2024-01-01 12:30:00.123456'"}],
+    ['POSTGRES', "NOW() = '2024-01-01 12:30:00.1234567'", {error: /= on a TIMESTAMP and a string/}],
+    ['SPANNER', "CURRENT_TIMESTAMP() = '2024-01-01 12:30:00.1234567 UTC'", {error: /= on a TIMESTAMP and a string/}],
+    ['POSTGRES', "CAST(d AS TIMESTAMP) = '2024-01-01 12:30:00'", {sql: "CAST(d AS DATETIME) = '2024-01-01 12:30:00'"}],
+    ['POSTGRES', "CAST(d AS TIMESTAMP) = '2024-01-01 12:30:00.1234567'", {error: /= on a DATETIME and a string/}],
+    ['POSTGRES', "CAST(d AS TIMESTAMP) = '2024-01-01 12:30:00 UTC'", {error: /= on a DATETIME and a string/}],
+    ['SPANNER', "STRING('2024-01-01 00:00:00 UTC', 'UTC')", {sql: "STRING('2024-01-01 00:00:00 UTC', 'UTC')"}],
+    // Plain-date CAST parity with `withPlainDates` across comparisons against TIMESTAMP.
+    ['POSTGRES', "DATE_TRUNC('month', d::timestamptz) = DATE '2024-01-01'",
+     {sql: "DATE_TRUNC(CAST(d AS TIMESTAMP), MONTH) = '2024-01-01'"}],
+    ['POSTGRES', "DATE_TRUNC('month', NOW()) = DATE '2024-01-01'",
+     {sql: "DATE_TRUNC(CURRENT_TIMESTAMP(), MONTH) = '2024-01-01'"}],
+    ['POSTGRES', "DATE_TRUNC('month', d::timestamptz) BETWEEN DATE '2024-01-01' AND DATE '2024-02-01'",
+     {sql: "DATE_TRUNC(CAST(d AS TIMESTAMP), MONTH) BETWEEN '2024-01-01' AND '2024-02-01'"}],
+    ['POSTGRES', "DATE_TRUNC('month', d::timestamptz) IN (DATE '2024-01-01')",
+     {sql: "DATE_TRUNC(CAST(d AS TIMESTAMP), MONTH) IN ('2024-01-01')"}],
+    ['POSTGRES', "CASE DATE_TRUNC('month', d::timestamptz) WHEN DATE '2024-01-01' THEN 1 END",
+     {sql: "CASE DATE_TRUNC(CAST(d AS TIMESTAMP), MONTH) WHEN '2024-01-01' THEN 1 END"}],
+    ['POSTGRES', "DATE_TRUNC('month', d::timestamptz) = DATE '2024-02-30'", {error: /= on a DATE and a TIMESTAMP/}],
+    ['POSTGRES', "CURRENT_DATE = DATE '2024-02-30'", {sql: "CURRENT_DATE = CAST('2024-02-30' AS DATE)"}],
+    ['POSTGRES', "DATE '2024-01-01' IN (NULL, '2024-01-01 12:00:00')", {error: /IN on a DATE and a string/}],
+    ['SPANNER', "CURRENT_TIMESTAMP() = '2024-01-01 12:00:00+08:00'",
+     {sql: "CURRENT_TIMESTAMP() = '2024-01-01 12:00:00+08:00'"}],
+    ['SPANNER', "CURRENT_TIMESTAMP() = '2024-01-01 12:00:00+14:01'", {error: /= on a TIMESTAMP and a string/}],
+    ['SPANNER', "CURRENT_TIMESTAMP() = '2024-01-01 12:00:00 America/Los_Angeles'",
+     {sql: "CURRENT_TIMESTAMP() = '2024-01-01 12:00:00 America/Los_Angeles'"}],
+    ['SPANNER', "CURRENT_TIMESTAMP() = '2024-01-01 12:00:00 123'", {error: /= on a TIMESTAMP and a string/}],
+    ['SPANNER', "CURRENT_TIMESTAMP() = '2024-01-01 24:00:00+00:00'", {error: /= on a TIMESTAMP and a string/}],
+    ['POSTGRES', "DATE '2024-01-01' IN (NULL, DATE '2024-1-1')",
+     {sql: "CAST('2024-01-01' AS DATE) IN (NULL, CAST('2024-1-1' AS DATE))"}],
+    ['POSTGRES', "DATE '2024-01-01' BETWEEN NULL AND '2024-01-01 12:00:00'", {error: /BETWEEN on a DATE and a string/}],
+    ['POSTGRES', "CASE DATE '2024-01-01' WHEN NULL THEN 1 WHEN '2024-01-01 00:00:00 UTC' THEN 2 END",
+     {error: /CASE on a DATE and a string/}],
+    ['POSTGRES', "NULLIF(created_at, DATE '2024-01-01') = NOW()",
+     {sql: "IF(created_at = '2024-01-01', NULL, created_at) = CURRENT_TIMESTAMP()"}],
+    ['POSTGRES', "COALESCE(NULLIF(created_at, DATE '2024-01-01'), NOW())",
+     {sql: "COALESCE(IF(created_at = '2024-01-01', NULL, created_at), CURRENT_TIMESTAMP())"}],
+    ['POSTGRES', "NULLIF(DATE '2024-01-01', created_at) = NOW()",
+     {sql: "TIMESTAMP(IF('2024-01-01' = created_at, NULL, CAST('2024-01-01' AS DATE))) = CURRENT_TIMESTAMP()"}],
+    ['POSTGRES', "NULLIF(DATE '2024-01-01', created_at) = DATE_TRUNC('month', d::timestamptz)",
+     {error: /= on a DATE and a TIMESTAMP/}],
+    ['POSTGRES', "NULLIF(created_at, DATE '2024-02-30') = NOW()", {error: /= on a TIMESTAMP and a date/}],
+    ['POSTGRES', "NULLIF(created_at, DATE '2024-01-01') = 1", {error: /= on a date and a number/}],
+    // NANOSECOND refused in BigQuery timestamp add/sub/diff/trunc, kept in EXTRACT.
+    ['SPANNER', 'TIMESTAMP_ADD(CURRENT_TIMESTAMP(), INTERVAL 1 NANOSECOND)', {error: /TIMESTAMP_ADD with part 'NANOSECOND'/}],
+    ['SPANNER', 'TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 1 NANOSECOND)', {error: /TIMESTAMP_SUB with part 'NANOSECOND'/}],
+    ['SPANNER', 'TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP(), NANOSECOND)', {error: /TIMESTAMP_DIFF with part 'NANOSECOND'/}],
+    ['SPANNER', 'TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), NANOSECOND)', {error: /TIMESTAMP_TRUNC with part 'NANOSECOND'/}],
+    ['SPANNER', 'INTERVAL 1 NANOSECOND = INTERVAL 1 DAY', {error: /INTERVAL with part 'NANOSECOND'/}],
+    ['SPANNER', 'INTERVAL (1 + 1) NANOSECOND = INTERVAL 1 DAY', {error: /INTERVAL with part 'NANOSECOND'/}],
+    ['SPANNER', 'EXTRACT(YEAR FROM INTERVAL 1 NANOSECOND)', {error: /INTERVAL with part 'NANOSECOND'/}],
+    ['SPANNER', "INTERVAL '99999999999999999999' DAY", {error: /INTERVAL of '99999999999999999999'/}],
+    ['SPANNER', "INTERVAL '3660000' DAY", {sql: "INTERVAL '3660000' DAY"}],
+    ['SPANNER', "INTERVAL '-3660000' DAY", {sql: "INTERVAL '-3660000' DAY"}],
+    ['SPANNER', "INTERVAL '3660001' DAY", {error: /INTERVAL of '3660001'/}],
+    ['SPANNER', "INTERVAL '-3660001' DAY", {error: /INTERVAL of '-3660001'/}],
+    ['SPANNER', 'INTERVAL 3660001 DAY', {error: /INTERVAL of '3660001'/}],
+    ['SPANNER', "INTERVAL '10000' YEAR = INTERVAL '1' DAY", {sql: "INTERVAL '10000' YEAR = INTERVAL '1' DAY"}],
+    ['SPANNER', "INTERVAL '10001' YEAR = INTERVAL '1' DAY", {error: /INTERVAL of '10001'/}],
+    ['SPANNER', "INTERVAL '522858' WEEK", {error: /INTERVAL of '522858'/}],
+    ['SPANNER', "DATE_ADD(DATE(2024, 1, 1), INTERVAL '3660001' DAY)",
+     {sql: "DATE_ADD(DATE(2024, 1, 1), INTERVAL '3660001' DAY)"}],
+    ['SPANNER', "DATE_ADD(DATE(2024, 1, 1), INTERVAL '9223372036854775808' DAY)",
+     {error: /INTERVAL of '9223372036854775808'/}],
+    ['SPANNER', "EXTRACT(NANOSECOND FROM CURRENT_TIMESTAMP() AT TIME ZONE 'UTC')",
+     {sql: "EXTRACT(NANOSECOND FROM CURRENT_TIMESTAMP() AT TIME ZONE 'UTC')"}],
+    // Signed Spanner INTERVAL literals, required INTERVAL operands, and temporal date-part allowlists.
+    ['SPANNER', "INTERVAL '+1' DAY", {sql: "INTERVAL '+1' DAY"}],
+    ['SPANNER', "INTERVAL ' 1 ' DAY", {error: /INTERVAL of a string/}],
+    ['SPANNER', "DATE_ADD(DATE(2024, 1, 1), INTERVAL '+1' DAY)", {sql: "DATE_ADD(DATE(2024, 1, 1), INTERVAL '+1' DAY)"}],
+    ['SPANNER', "DATE_ADD(DATE(2024, 1, 1), INTERVAL ' 1 ' DAY)", {sql: "DATE_ADD(DATE(2024, 1, 1), INTERVAL ' 1 ' DAY)"}],
+    ['SPANNER', 'DATE_ADD(DATE(2024, 1, 1), NULL)', {error: /DATE_ADD without an INTERVAL/}],
+    ['SPANNER', 'DATE_SUB(DATE(2024, 1, 1), NULL)', {error: /DATE_SUB without an INTERVAL/}],
+    ['SPANNER', 'TIMESTAMP_ADD(CURRENT_TIMESTAMP(), NULL)', {error: /TIMESTAMP_ADD without an INTERVAL/}],
+    ['SPANNER', 'TIMESTAMP_SUB(CURRENT_TIMESTAMP(), NULL)', {error: /TIMESTAMP_SUB without an INTERVAL/}],
+    ['SPANNER', 'DATE_ADD(DATE(2024, 1, 1), col)', {error: /DATE_ADD without an INTERVAL/}],
+    ['SPANNER', 'DATE_ADD(DATE(2024, 1, 1), INTERVAL 1 DAY + INTERVAL 1 DAY)', {error: /DATE_ADD without an INTERVAL/}],
+    ['SPANNER', 'DATE_DIFF(DATE(2024, 1, 1), DATE(2024, 1, 2), DAYOFWEEK)', {error: /DATE_DIFF with part 'DAYOFWEEK'/}],
+    ['SPANNER', 'DATE_DIFF(DATE(2024, 1, 1), DATE(2024, 1, 2), BOGUS)', {error: /DATE_DIFF with part 'BOGUS'/}],
+    ['SPANNER', 'TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP(), DAYOFWEEK)', {error: /TIMESTAMP_DIFF with part 'DAYOFWEEK'/}],
+    ['SPANNER', 'TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP(), BOGUS)', {error: /TIMESTAMP_DIFF with part 'BOGUS'/}],
+    ['SPANNER', 'DATE_TRUNC(DATE(2024, 1, 1), DAYOFWEEK)', {error: /DATE_TRUNC with part 'DAYOFWEEK'/}],
+    ['SPANNER', 'DATE_TRUNC(DATE(2024, 1, 1), DATE)', {error: /DATE_TRUNC with part 'DATE'/}],
+    ['SPANNER', 'TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), DAYOFWEEK)', {error: /TIMESTAMP_TRUNC with part 'DAYOFWEEK'/}],
+    ['SPANNER', 'TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), BOGUS)', {error: /TIMESTAMP_TRUNC with part 'BOGUS'/}],
+    // Whitelisted Spanner functions (TIMESTAMP_SUB, PARSE_DATE, 3-arg PARSE_TIMESTAMP, STRING) and Pass 2 operand checks.
+    ['SPANNER', 'CURRENT_DATE(123)', {error: /CURRENT_DATE of a number/}],
+    ['SPANNER', "CONCAT('a', 1)", {error: /concatenation of a value that is not text/}],
+    ['POSTGRES', "NULLIF(1, 'a')", {error: /NULLIF on a number and a string/}],
+    ['SPANNER', 'NULLIF(DATE(2024, 1, 1), CURRENT_TIMESTAMP())', {error: /NULLIF on a DATE and a TIMESTAMP/}],
+    ['SPANNER', 'DATE(1.5, 1, 1)', {error: /DATE of a number/}],
+    ['SPANNER', 'TIMESTAMP_SUB(1, INTERVAL 1 HOUR)', {error: /TIMESTAMP_SUB of a number/}],
+    ['SPANNER', 'TIMESTAMP_SUB(DATE(2024, 1, 1), INTERVAL 1 HOUR)', {error: /TIMESTAMP_SUB of a DATE/}],
+    ['SPANNER', 'TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 1 HOUR) = 1', {error: /= on a TIMESTAMP and a number/}],
+    ['SPANNER', 'TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 1 MONTH)', {error: /TIMESTAMP_SUB with part 'MONTH'/}],
+    ['SPANNER', 'TIMESTAMP_ADD(DATE(2024, 1, 1), INTERVAL 1 HOUR)', {error: /TIMESTAMP_ADD of a DATE/}],
+    ['SPANNER', 'TIMESTAMP_ADD(CURRENT_TIMESTAMP(), INTERVAL 1 MONTH)', {error: /TIMESTAMP_ADD with part 'MONTH'/}],
+    ['SPANNER', "PARSE_DATE(123, '2024-01-01')", {error: /PARSE_DATE of a number/}],
+    ['SPANNER', "PARSE_DATE('%F', 123)", {error: /PARSE_DATE of a number/}],
+    ['SPANNER', "PARSE_DATE('%F', '2024-01-01') + 1", {error: /\+ of a DATE and a number/}],
+    ['SPANNER', "PARSE_DATE('%F', '2024-01-01') = CURRENT_TIMESTAMP()", {error: /= on a DATE and a TIMESTAMP/}],
+    ['SPANNER', "PARSE_TIMESTAMP(123, '2024-01-01')", {error: /PARSE_TIMESTAMP of a number/}],
+    ['SPANNER', "PARSE_TIMESTAMP('%F', '2024-01-01', 123)", {error: /PARSE_TIMESTAMP of a number/}],
+    ['SPANNER', 'STRING(1)', {error: /STRING of a number/}],
+    ['SPANNER', "STRING('hello')", {error: /STRING of a string/}],
+    ['SPANNER', "STRING('2024-01-01 00:00:00+00')", {error: /STRING of a string/}],
+    ['SPANNER', 'STRING(INTERVAL 1 DAY)', {error: /STRING of an INTERVAL/}],
+    ['SPANNER', 'STRING(CURRENT_TIMESTAMP(), 123)', {error: /STRING of a number/}],
+    ['SPANNER', "STRING(DATE(2024, 1, 1), 'UTC')", {error: /STRING of a DATE/}],
+    ['SPANNER', 'STRING(DATE(2024, 1, 1))', {error: /STRING of a DATE/}],
+    ['SPANNER', 'DATE(DATE(2024, 1, 1))', {error: /DATE of a DATE/}],
+    ['SPANNER', "CAST('2024-01-01' AS DATE) = TIMESTAMP_ADD(CURRENT_TIMESTAMP(), INTERVAL 1 HOUR)", {error: /= on a DATE and a TIMESTAMP/}],
+    ['SPANNER', 'TIMESTAMP(CURRENT_TIMESTAMP())', {error: /TIMESTAMP of a value that may be a string with its own time zone/}], // Rejected in Stage 1 spannerNodes before Pass 2.
+    ['SPANNER', 'DATE_DIFF(DATE(2024, 1, 1), CURRENT_TIMESTAMP(), DAY)', {error: /DATE_DIFF of a TIMESTAMP/}],
+    ['SPANNER', 'DATE_DIFF(DATE(2024, 1, 1), DATE(2024, 1, 2), HOUR)', {error: /DATE_DIFF with part 'HOUR'/}],
+    ['SPANNER', 'TIMESTAMP_DIFF(DATE(2024, 1, 1), CURRENT_TIMESTAMP(), HOUR)', {error: /TIMESTAMP_DIFF of a DATE/}],
+    ['SPANNER', 'TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP(), MONTH)', {error: /TIMESTAMP_DIFF with part 'MONTH'/}],
+    ['SPANNER', 'TIMESTAMP_TRUNC(DATE(2024, 1, 1), DAY)', {error: /TIMESTAMP_TRUNC of a DATE/}],
+    ['SPANNER', 'TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), DAY, 123)', {error: /TIMESTAMP_TRUNC of a number/}],
+    ['SPANNER', "FORMAT_TIMESTAMP(123, CURRENT_TIMESTAMP())", {error: /FORMAT_TIMESTAMP of a number/}],
+    ['SPANNER', "FORMAT_TIMESTAMP('%F', DATE(2024, 1, 1))", {error: /FORMAT_TIMESTAMP of a DATE/}],
+    ['SPANNER', "FORMAT_TIMESTAMP('%F', CURRENT_TIMESTAMP(), 123)", {error: /FORMAT_TIMESTAMP of a number/}],
+    ['SPANNER', "TIMESTAMP('2024-01-01', 123)", {error: /TIMESTAMP with a number time zone/}],
+    ['SPANNER', "ROUND(x, 'a')", {error: /ROUND with a string precision/}],
+    ['SPANNER', 'DATE_ADD(DATE(2024, 1, 1), INTERVAL (1 / 2) DAY)', {error: /INTERVAL of a number/}],
+    // EXTRACT, AT TIME ZONE, and temporal date-part compatibility.
+    ['SPANNER', 'EXTRACT(DATE FROM DATE(2024, 1, 1))', {error: /EXTRACT of a DATE/}],
+    ['SPANNER', 'EXTRACT(DATE FROM INTERVAL 1 DAY)', {error: /EXTRACT of an INTERVAL/}],
+    ['SPANNER', 'EXTRACT(QUARTER FROM INTERVAL 1 DAY)', {error: /EXTRACT of an INTERVAL/}],
+    ['SPANNER', 'EXTRACT(HOUR FROM DATE(2024, 1, 1))', {error: /EXTRACT of a DATE/}],
+    ['POSTGRES', 'EXTRACT(HOUR FROM CURRENT_DATE)', {error: /EXTRACT of a DATE/}],
+    ['MYSQL', 'HOUR(CURDATE())', {error: /EXTRACT of a DATE/}],
+    ['SNOWFLAKE', 'HOUR(CURRENT_DATE)', {error: /EXTRACT of a DATE/}],
+    ['DATABRICKS', 'HOUR(current_date())', {error: /EXTRACT of a DATE/}],
+    ['SQLSERVER', 'DATEPART(hour, CAST(d AS DATE))', {error: /EXTRACT of a DATE/}],
+    ['SPANNER', "EXTRACT(YEAR FROM DATE(2024, 1, 1) AT TIME ZONE 'UTC')", {error: /EXTRACT of a DATE/}],
+    ['SPANNER', 'EXTRACT(YEAR FROM CURRENT_TIMESTAMP() AT TIME ZONE 123)', {error: /AT TIME ZONE with a number/}],
+    ['SPANNER', "CURRENT_TIMESTAMP() AT TIME ZONE 'UTC'", {error: /AT TIME ZONE/}],
+    ['SPANNER', "EXTRACT(YEAR FROM (CURRENT_TIMESTAMP() AT TIME ZONE 'UTC'))", {error: /EXTRACT of YEAR/}],
+    ['SPANNER', "EXTRACT(HOUR FROM (CURRENT_TIMESTAMP() AT TIME ZONE 'UTC'))", {error: /AT TIME ZONE/}],
+    ['SPANNER', "EXTRACT(YEAR FROM CURRENT_TIMESTAMP() + (INTERVAL 1 HOUR AT TIME ZONE 'UTC'))", {error: /EXTRACT of YEAR/}],
+    ['SPANNER', "EXTRACT(HOUR FROM CURRENT_TIMESTAMP() + (INTERVAL 1 HOUR AT TIME ZONE 'UTC'))", {error: /AT TIME ZONE/}],
+    ['SPANNER', "EXTRACT(YEAR FROM (CURRENT_TIMESTAMP() + INTERVAL 1 HOUR) AT TIME ZONE 'UTC')",
+     {sql: "EXTRACT(YEAR FROM (CURRENT_TIMESTAMP() + INTERVAL '1' HOUR) AT TIME ZONE 'UTC')"}],
+    ['SPANNER', "TIMESTAMP(CURRENT_TIMESTAMP(), 'UTC')", {error: /TIMESTAMP of a TIMESTAMP/}],
+    ['SPANNER', "TIMESTAMP(CURRENT_TIMESTAMP() + INTERVAL 1 HOUR, 'UTC')", {error: /TIMESTAMP of a TIMESTAMP/}],
+    ['SPANNER', "TRY_CAST(id = NULL AS INT64)", {error: /TRY_CAST/}],
+    ['SPANNER', 'TRY_CAST(TRUE AS FLOAT64)', {error: /TRY_CAST/}],
+    ['SNOWFLAKE', "DATE_TRUNC('hour', CURRENT_DATE)", {error: /DATE_TRUNC of a DATE/}],
+    ['SPANNER', 'DATE_TRUNC(DATE(2024, 1, 1), HOUR)', {error: /DATE_TRUNC with part 'HOUR'/}],
+    ['SPANNER', 'DATE_ADD(DATE(2024, 1, 1), INTERVAL 1 HOUR)', {error: /DATE_ADD with part 'HOUR'/}],
+  ];
+
+  test.each(rows)('%s %s', async (dialect, expression, want) => {
+    const [res] = await polyglotTranspiler([{id: '0', dialect, expression}], 'BIGQUERY');
+    if ('sql' in want) {
+      expect(res).toEqual({id: '0', sql: want.sql});
+    } else {
+      expect(res.sql).toBeUndefined();
+      expect(res.error).toMatch(want.error);
+    }
+  });
+
+  test('importSemanticModelYaml --transpile and translatesToBigQuery refuse invalid vendor SQL while keeping valid siblings', async () => {
+    await loadSqlEngine();
+    const yaml = `version: "0.3.0.dev0/google"
+name: orders_model
+entities:
+  - name: orders
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
+    primary_key: [id]
+    fields:
+      - name: id
+        expression:
+          nonportable_dialects:
+            - dialect: BIGQUERY
+              expression: id
+      - name: ok
+        expression:
+          nonportable_dialects:
+            - dialect: SNOWFLAKE
+              expression: IFF(flag, amount, 0)
+      - name: bad_null
+        expression:
+          nonportable_dialects:
+            - dialect: POSTGRES
+              expression: amount = NULL
+      - name: bad_cond
+        expression:
+          nonportable_dialects:
+            - dialect: MYSQL
+              expression: IF(1, amount, 0)
+      - name: bad_mix
+        expression:
+          nonportable_dialects:
+            - dialect: POSTGRES
+              expression: "1 = '1'"
+`;
+    const res = await importSemanticModelYaml(yaml, {
+      flavor: 'google',
+      strict: true,
+      transpile: true,
+    });
+    expect(res.errors).toEqual([]);
+    expect(res.ok).toBe(true);
+    const outYaml = res.files[0]?.content ?? '';
+    expect(outYaml).toContain('IF(flag, amount, 0)');
+    expect(outYaml.match(/dialect:\s*BIGQUERY/g)?.length).toBe(2);
+    expect(res.warnings.some(w => w.includes('bad_null') && w.includes('= on NULL'))).toBe(true);
+    expect(res.warnings.some(w => w.includes('bad_cond') && w.includes('condition of type number'))).toBe(true);
+    expect(res.warnings.some(w => w.includes('bad_mix') && w.includes('= on a number and a string'))).toBe(true);
+    expect(translatesToBigQuery({dialects: [{dialect: 'POSTGRES', expression: 'amount = NULL'}]}, ['orders'])).toBe(false);
+    expect(translatesToBigQuery({dialects: [{dialect: 'MYSQL', expression: 'IF(1, amount, 0)'}]}, ['orders'])).toBe(false);
+    expect(translatesToBigQuery({dialects: [{dialect: 'POSTGRES', expression: "1 = '1'"}]}, ['orders'])).toBe(false);
+    expect(translatesToBigQuery({dialects: [{dialect: 'SNOWFLAKE', expression: 'IFF(flag, amount, 0)'}]}, ['orders'])).toBe(true);
+  });
+
+  test('repairForBigQuery fails closed when BigQuery output cannot be parsed as one expression', async () => {
+    const engine = await loadSqlEngine();
+    const orig = engine.transpile.bind(engine);
+    const spy = spyOn(engine, 'transpile').mockImplementation((sql: string, read: string, write: string) => {
+      if (sql === 'x + 1' && read === 'postgresql' && write === 'bigquery') {
+        return {success: false, error: 'standalone fail'};
+      }
+      if (sql === 'SELECT x + 1' && read === 'postgresql' && write === 'bigquery') {
+        return {success: true, sql: ['SELECT FROM']};
+      }
+      return orig(sql, read, write);
+    });
+    try {
+      const [res] = await polyglotTranspiler([{id: '0', dialect: 'POSTGRES', expression: 'x + 1'}], 'BIGQUERY');
+      expect(res.sql).toBeUndefined();
+      expect(res.error).toMatch(/cannot read as one BigQuery expression/);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
