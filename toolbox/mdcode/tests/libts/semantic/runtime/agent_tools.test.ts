@@ -718,8 +718,8 @@ describe('quoted columns and SQL value literals in readableEntities', () => {
       ['parenOrd', 'order', '`order`'],
       ['curDateCol', 'current_date', '`current_date`'],
       ['btCol', 'a`b', '`a\\`b`'],
-      ['bsCol', 'a\\\\b', '`a\\\\b`'],
-      ['escCol', 'a\\tb', '`a\\tb`'],
+      ['bsCol', 'a\\b', '`a\\\\b`'],
+      ['escCol', 'a\tb', '`a\\tb`'],
     ]);
   });
 

@@ -31,7 +31,7 @@ import {DeclaredConcept, declaredConceptFields, declaredFieldNames, EntityFieldN
 import {appliedProfileWarnings, applyProfile, AvailabilityReport, columnBinding, DeclaredProfiles, DEFAULT_PROFILE, DialectLoad, effectiveProfileJoin, effectiveProfileKeys, excludedEntitiesOf, fieldLabel, hasStatedProfileJoin, importHint, inheritanceErrorOf, isHalfBoundProfileJoin, keyAndJoinFieldRoles, loadProfileFile, LocalCheckError, MissingTextRecord, missingTextRecord, namedProfileErrors, profileDeployed, ProfileFiles, profileKeyState, profileUncoveredJoinMessage, ProfileWarning, pruneUnavailable, readProfileSpecs, reservedProfileNameError, resolvedEntities, sourcesDialect, targetKeysFor, transpileAdvice, TranspileOutcomes, undeclaredProfileError, unknownKeyOrJoinFieldErrors, unresolvedEntities} from './resolve_profiles';
 import {fieldExpression as spannerFieldExpression, generateSpannerPropertyGraph} from './spanner';
 import {columnsForSource, entryQuotedMatch, measureAggregates, measureEntities, projectlessFunction, standInQualified, unusedName} from './sql_expr_utils';
-import {boundParameter, hashStartsComment, leadingDmlVerb, referencedParameters, SQL_CODE_DIALECTS} from './sql_identifiers';
+import {boundParameter, decodeGoogleSqlQuotedIdentifier, hashStartsComment, leadingDmlVerb, quoteColumnIfReserved, referencedParameters, spannerVolatileFunction, SQL_CODE_DIALECTS} from './sql_identifiers';
 import {aggSourceCalls} from './sql_parser';
 import {YAML_OPTIONS} from './yaml_options';
 import {movedOffset} from './yaml_update';
@@ -3108,8 +3108,9 @@ const SPANNER_NAMES_SQL = `SELECT kind, name FROM (
 ) WHERE LOWER(name) = LOWER(@graph)`;
 
 // The key columns of each primary key and unique index on the tables whose
-// lower-case names @tables lists: each row gives the table's schema, its name,
-// the index's name and one column.
+// lower-case names @tables lists, plus every matching table or view row from
+// INFORMATION_SCHEMA.TABLES so exact stored schema and table letter case is
+// always known even for views or indexless tables.
 const SPANNER_UNIQUE_KEYS_SQL = `SELECT i.TABLE_SCHEMA, i.TABLE_NAME,
     i.INDEX_NAME, c.COLUMN_NAME
   FROM INFORMATION_SCHEMA.INDEXES AS i
@@ -3118,7 +3119,19 @@ const SPANNER_UNIQUE_KEYS_SQL = `SELECT i.TABLE_SCHEMA, i.TABLE_NAME,
     AND c.TABLE_NAME = i.TABLE_NAME AND c.INDEX_NAME = i.INDEX_NAME
     AND c.INDEX_TYPE = i.INDEX_TYPE
   WHERE i.IS_UNIQUE AND c.ORDINAL_POSITION IS NOT NULL
-    AND LOWER(i.TABLE_NAME) IN UNNEST(@tables)`;
+    AND LOWER(i.TABLE_NAME) IN UNNEST(@tables)
+UNION ALL SELECT TABLE_SCHEMA, TABLE_NAME, '', ''
+  FROM INFORMATION_SCHEMA.TABLES
+  WHERE LOWER(TABLE_NAME) IN UNNEST(@tables)`;
+
+// Matches Spanner's query-shape refusal when a SELECT list tries to return a
+// top-level STRUCT or ARRAY<STRUCT> column, which property graph DDL allows.
+const SPANNER_STRUCT_RETURN_RE =
+    /Unsupported query shape:[\s\S]*(?:A struct value cannot be returned|returns a STRUCT value|null-valued (?:array of )?structs?|empty array where array elements are Structs|struct value also present in the final result|nested table defined in a sub-query may not be included in the query result more than once|ChildRow)/i;
+
+function isSpannerStructReturnError(message: string|undefined): boolean {
+  return message !== undefined && SPANNER_STRUCT_RETURN_RE.test(message);
+}
 
 // A Spanner type as Spanner writes it, such as `INT64` or `ARRAY<STRING>`.
 function spannerTypeName(type: SpannerType|undefined): string {
@@ -3128,18 +3141,23 @@ function spannerTypeName(type: SpannerType|undefined): string {
       type.code;
 }
 
-// A column or name as Spanner stores it, without its backticks, in lower case,
-// since Spanner compares names ignoring case.
-const storedName = (name: string) => name.replace(/^`|`$/g, '').toLowerCase();
+// A column or name as Spanner stores it, decoded when backtick-quoted and
+// lowercased, since Spanner compares column names ignoring case.
+const storedName = (name: string) =>
+    (name.startsWith('`') ?
+         (decodeGoogleSqlQuotedIdentifier(name) ?? name.replace(/^`|`$/g, '')) :
+         name)
+        .toLowerCase();
 
 // The live check of the graph that `model` deploys to `target`, before any
-// write. It reads the database's schema, and plans a query of what each node
-// and edge table of the graph reads, so Spanner reports a column the table
-// lacks and SQL it cannot run. It finds a graph named like another object of
-// its database, a key that no primary key or unique index of its table backs,
-// a property that two tables give different types, and an edge's join column
-// whose type differs from the column it references. It changes nothing. `at`
-// names the deployment. Returns one message per problem.
+// write. It reads the database's schema, checks exact stored table and schema
+// casing, rejects volatile functions and query parameters in property
+// expressions, and plans a query of what each node and edge table reads so
+// Spanner reports missing columns and invalid SQL. It also checks for a graph
+// named like another object of its database, a key that no primary key or
+// unique index backs, a property that two tables give different types, and an
+// edge's join column whose type differs from the column it references. It
+// changes nothing. `at` names the deployment. Returns one message per problem.
 export async function validateSpannerGraph(
     at: string, model: SemanticModel, target: SpannerGraphTarget,
     spanner: SpannerClient): Promise<string[]> {
@@ -3188,35 +3206,65 @@ export async function validateSpannerGraph(
                   `in the target.`);
     }
 
-    // The table each element reads as written, its name, and its schema and
-    // name, in lower case.
+    // The table each element reads as written, its raw schema and table parts,
+    // its lower-case table name, and its lower-case schema.table key.
     const tableOf = (e: GraphElement) => {
       const written = boundTable(e.dataSource, [], '', t => t);
-      const parts = written.split('.').map(storedName);
-      const table = parts[parts.length - 1];
-      const key = `${parts.length > 1 ? parts[0] : ''}.${table}`;
-      return {written, name: table, key};
+      const parts = written.split('.');
+      const rawSchema = parts.length > 1 ? parts[0] : '';
+      const rawTable = parts[parts.length - 1];
+      const lowerTable = rawTable.toLowerCase();
+      const key = `${rawSchema.toLowerCase()}.${lowerTable}`;
+      return {written, rawSchema, rawTable, name: lowerTable, key};
     };
     const keys = await spanner.executeQuery(session, SPANNER_UNIQUE_KEYS_SQL, {
       params: {tables: [...new Set(tables.map(e => tableOf(e).name))]},
       paramTypes: {tables: {code: 'ARRAY', arrayElementType: {code: 'STRING'}}},
     });
     if (keys.status !== 200) return [failed('read the schema of', keys)];
-    // The columns of each unique index, by table and index.
+    // Exact stored schema and table names, plus unique index columns, by
+    // lower-case schema.table key.
+    const actualTables = new Map<string, {schema: string; table: string}>();
     const unique = new Map<string, Map<string, Set<string>>>();
     for (const [schema, table, index, column] of keys.result?.rows ?? []) {
-      const key = `${storedName(String(schema))}.${storedName(String(table))}`;
+      const schemaStr = String(schema);
+      const tableStr = String(table);
+      const key = `${schemaStr.toLowerCase()}.${tableStr.toLowerCase()}`;
+      if (!actualTables.has(key)) {
+        actualTables.set(key, {schema: schemaStr, table: tableStr});
+      }
+      const indexStr = String(index);
+      const columnStr = String(column);
+      if (!indexStr || !columnStr) continue;
       const indexes = unique.get(key) ?? new Map<string, Set<string>>();
-      const columns = indexes.get(String(index)) ?? new Set<string>();
-      indexes.set(String(index), columns.add(storedName(String(column))));
+      const columns = indexes.get(indexStr) ?? new Set<string>();
+      indexes.set(indexStr, columns.add(columnStr.toLowerCase()));
       unique.set(key, indexes);
     }
-    // An edge of a foreign key has the key of the node table that backs it
-    // (`from` for ManyToOne and OneToOne, `to` for OneToMany), so each table
-    // and key is reported once.
+    // Check exact table and schema letter case (skipping FK edges, which share
+    // their backing node's source) and verify unique-key backing.
+    const assocEdges = new Set(
+        (model.relationships ?? []).filter(r => r.association).map(r => r.name));
+    const caseChecked = new Set<string>();
     const keyChecked = new Set<string>();
     for (const e of tables) {
       const table = tableOf(e);
+      const found = actualTables.get(table.key);
+      if (found &&
+          (found.schema !== table.rawSchema || found.table !== table.rawTable) &&
+          (e.kind === 'node' || assocEdges.has(e.name))) {
+        const tag = `${label(e)}\u0000${table.written}`;
+        if (!caseChecked.has(tag)) {
+          caseChecked.add(tag);
+          const actual =
+              found.schema ? `${found.schema}.${found.table}` : found.table;
+          errors.push(
+              `${at}: ${label(e)} names table '${table.written}', but ` +
+              `Spanner database ${name} stores it as '${actual}'; Spanner ` +
+              `DDL matches table names with exact letter case, so write ` +
+              `'${actual}' in the source.`);
+        }
+      }
       const indexes = unique.get(table.key);
       const columns = e.key.map(storedName);
       const checked = `${table.key}\u0000${columns.join('\u0000')}`;
@@ -3234,11 +3282,69 @@ export async function validateSpannerGraph(
           `create a unique index on ${written}.`);
     }
 
+    // Check every property expression statically for volatile built-ins and
+    // query parameters, recording reported parameters per element so PLAN
+    // responses do not duplicate them.
+    const reportedParamsByElement = new Map<GraphElement, Set<string>>();
+    for (const e of tables) {
+      const reportedParams = new Set<string>();
+      reportedParamsByElement.set(e, reportedParams);
+      for (const p of e.properties) {
+        const fn = spannerVolatileFunction(p.sql);
+        if (fn) {
+          errors.push(
+              `${at}: ${label(e)} property '${p.name}' calls volatile ` +
+              `function '${fn}', which Spanner property graph DDL does not ` +
+              `allow; use a deterministic expression.`);
+        }
+        const seenOnProp = new Set<string>();
+        for (const param of referencedParameters(p.sql, 'SPANNER')) {
+          const lower = param.toLowerCase();
+          if (seenOnProp.has(lower)) continue;
+          seenOnProp.add(lower);
+          reportedParams.add(lower);
+          errors.push(
+              `${at}: ${label(e)} property '${p.name}' references query ` +
+              `parameter '@${param}', which Spanner property graph DDL does ` +
+              `not allow; replace it with a column or constant expression.`);
+        }
+      }
+    }
+
+    const recordUndeclared = (
+        what: string,
+        res: {result?: {metadata?: {undeclaredParameters?: {fields?: Array<{name?: string}>}}}},
+        reportedParams: Set<string>) => {
+      for (const f of res.result?.metadata?.undeclaredParameters?.fields ?? []) {
+        if (!f.name) continue;
+        const lower = f.name.toLowerCase();
+        if (reportedParams.has(lower)) continue;
+        reportedParams.add(lower);
+        errors.push(
+            `${at}: ${what} references query parameter '@${f.name}', which ` +
+            `Spanner property graph DDL does not allow; replace it with a ` +
+            `column or constant expression.`);
+      }
+    };
+
+    const planError = (
+        what: string, table: string, sql: string,
+        res: {message?: string; status: number}) => {
+      errors.push(
+          `${at}: Spanner cannot read ${what} from table ${table}: ${
+              followedBy(
+                  storeMessage(res.message, res.status),
+                  `kcmd asked Spanner to plan: ${sql}`)}`);
+    };
+
     // The type Spanner gives each property, by its name in lower case.
     const typed = new Map<string, Array<{where: string; type: SpannerType}>>();
     // Plans a query of `read` on `table`, and gives the type Spanner gives
-    // each text it reads, or undefined when Spanner refuses the query.
-    const plan = async (what: string, table: string, read: string[]) => {
+    // each text it reads, or undefined when Spanner refuses the batch query
+    // for a reason other than top-level STRUCT return.
+    const plan = async (
+        what: string, table: string, read: string[],
+        exprOf: ReadonlyMap<string, string>, reportedParams: Set<string>) => {
       // The table gets an alias the query does not name, since a name that
       // matches the table's own reads as its row and not as a column, as
       // `order` does in table `Order`.
@@ -3247,23 +3353,60 @@ export async function validateSpannerGraph(
       const sql = `SELECT ${list} FROM ${table} AS ${
           unusedName(list, 'kcmd_table')}`;
       const res = await spanner.executeQuery(session, sql, {plan: true});
-      if (res.status !== 200) {
-        errors.push(
-            `${at}: Spanner cannot read ${what} from table ${table}: ${
-                followedBy(
-                    storeMessage(res.message, res.status),
-                    `kcmd asked Spanner to plan: ${sql}`)}`);
+      if (res.status === 200) {
+        recordUndeclared(what, res, reportedParams);
+        const fields = res.result?.metadata?.rowType?.fields ?? [];
+        return new Map(texts.map((t, i) => [t, fields[i]?.type]));
+      }
+      if (!isSpannerStructReturnError(res.message)) {
+        planError(what, table, sql, res);
         return undefined;
       }
-      const fields = res.result?.metadata?.rowType?.fields ?? [];
-      return new Map(texts.map((t, i) => [t, fields[i]?.type]));
+      // Spanner refuses top-level STRUCT and ARRAY<STRUCT> return columns in
+      // SELECT, though property graph DDL allows them as derived properties.
+      // Plan each item alone so scalar columns keep their types and struct
+      // expressions validate via `(<expr>) IS NULL`.
+      const resolved = new Map<string, SpannerType|undefined>();
+      for (const t of texts) {
+        const itemSql = `SELECT ${t} FROM ${table} AS ${
+            unusedName(t, 'kcmd_table')}`;
+        const itemRes =
+            await spanner.executeQuery(session, itemSql, {plan: true});
+        if (itemRes.status === 200) {
+          recordUndeclared(what, itemRes, reportedParams);
+          resolved.set(t, itemRes.result?.metadata?.rowType?.fields?.[0]?.type);
+          continue;
+        }
+        if (!isSpannerStructReturnError(itemRes.message)) {
+          planError(what, table, itemSql, itemRes);
+          continue;
+        }
+        const expr = exprOf.get(t) ?? t;
+        const wrap = `(${expr}) IS NULL`;
+        const nullSql = `SELECT ${wrap} FROM ${table} AS ${
+            unusedName(wrap, 'kcmd_table')}`;
+        const nullRes =
+            await spanner.executeQuery(session, nullSql, {plan: true});
+        if (nullRes.status === 200) {
+          recordUndeclared(what, nullRes, reportedParams);
+          resolved.set(t, undefined);
+        } else {
+          planError(what, table, nullSql, nullRes);
+        }
+      }
+      return resolved;
     };
     const planned = new Map<GraphElement, Map<string, SpannerType|undefined>>();
+    const emptyExprs = new Map<string, string>();
     for (const e of tables) {
-      const types = await plan(label(e), e.table, [
-        ...e.properties.map(p => p.text), ...e.key,
-        ...e.references.flatMap(r => r.from),
-      ]);
+      const exprOf = new Map(
+          e.properties.map(p => [p.text, quoteColumnIfReserved(p.sql)]));
+      const types = await plan(
+          label(e), e.table, [
+            ...e.properties.map(p => p.text), ...e.key,
+            ...e.references.flatMap(r => r.from),
+          ],
+          exprOf, reportedParamsByElement.get(e)!);
       if (!types) continue;
       planned.set(e, types);
       for (const p of e.properties) {
@@ -3282,7 +3425,8 @@ export async function validateSpannerGraph(
             await plan(
                 `the columns relationship '${e.name}' references in ${
                     word} '${entity}'`,
-                node.table, columns);
+                node.table, columns, emptyExprs,
+                reportedParamsByElement.get(node)!);
         columns.forEach((ref, i) => {
           const from = types.get(joined[i]);
           const to = refTypes?.get(ref);

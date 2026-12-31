@@ -149,6 +149,76 @@ export function backtick(name: string): string {
   return `\`${name.replace(/[\\`]/g, '\\$&')}\``;
 }
 
+const GOOGLE_SQL_SIMPLE_ESCAPES: Record<string, string> = {
+  a: '\x07',
+  b: '\x08',
+  f: '\x0c',
+  n: '\x0a',
+  r: '\x0d',
+  t: '\x09',
+  v: '\x0b',
+  '\\': '\\',
+  '?': '?',
+  '\'': '\'',
+  '"': '"',
+  '`': '`',
+};
+
+// Decodes a single GoogleSQL backtick-quoted identifier token following
+// GoogleSQL escape rules (simple escapes, 3-digit octal \000-\377, 2-digit hex
+// \xhh/\Xhh, 4-digit \uhhhh, and 8-digit \Uhhhhhhhh). Returns undefined for an
+// empty token, raw line breaks, an unescaped backtick, or an invalid escape.
+export function decodeGoogleSqlQuotedIdentifier(
+    token: string): string|undefined {
+  if (token.length < 3 || !token.startsWith('`') || !token.endsWith('`') ||
+      /[\r\n]/.test(token)) {
+    return undefined;
+  }
+  let out = '';
+  const end = token.length - 1;
+  for (let i = 1; i < end; i++) {
+    const c = token[i];
+    if (c === '`') return undefined;
+    if (c !== '\\') {
+      out += c;
+      continue;
+    }
+    if (i + 1 >= end) return undefined;
+    const next = token[++i];
+    const simple = GOOGLE_SQL_SIMPLE_ESCAPES[next];
+    if (simple !== undefined) {
+      out += simple;
+      continue;
+    }
+    if (next >= '0' && next <= '3') {
+      const oct = token.slice(i, i + 3);
+      if (i + 3 > end || !/^[0-3][0-7]{2}$/.test(oct)) return undefined;
+      out += String.fromCodePoint(parseInt(oct, 8));
+      i += 2;
+      continue;
+    }
+    if (next === 'x' || next === 'X') {
+      const hex = token.slice(i + 1, i + 3);
+      if (i + 3 > end || !/^[0-9a-fA-F]{2}$/.test(hex)) return undefined;
+      out += String.fromCodePoint(parseInt(hex, 16));
+      i += 2;
+      continue;
+    }
+    if (next === 'u' || next === 'U') {
+      const len = next === 'u' ? 4 : 8;
+      const hex = token.slice(i + 1, i + 1 + len);
+      if (i + 1 + len > end || !/^[0-9a-fA-F]+$/.test(hex)) return undefined;
+      const cp = parseInt(hex, 16);
+      if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return undefined;
+      out += String.fromCodePoint(cp);
+      i += len;
+      continue;
+    }
+    return undefined;
+  }
+  return out.length ? out : undefined;
+}
+
 // Quotes a name that would otherwise be MISREAD as a bare identifier: a simple
 // identifier is left bare unless it is a reserved keyword; anything non-simple
 // (a hyphen, a dot, a leading digit) is backticked. Use for a full identifier
@@ -372,7 +442,10 @@ export function referencedParameters(
   const names = new Set<string>();
   for (const m of sqlCode(text, dialect, googleSql)
            .matchAll(googleSql ? GOOGLE_SQL_PARAMETER : PLAIN_PARAMETER)) {
-    const name = m[1] ?? m[2];
+    const name = m[1] ??
+        (m[2] !== undefined ?
+             (decodeGoogleSqlQuotedIdentifier(`\`${m[2]}\``) ?? m[2]) :
+             undefined);
     if (name) names.add(name);
   }
   return [...names];
@@ -451,4 +524,80 @@ export function leadingDmlVerb(sql: string, dialect?: string|null): string {
     }
   }
   return '';
+}
+
+// Public Spanner GoogleSQL built-in functions marked VOLATILE, which Spanner
+// refuses inside CREATE PROPERTY GRAPH property expressions.
+const SPANNER_VOLATILE_FUNCTIONS = new Set<string>([
+  'RAND',
+  'GENERATE_UUID',
+  'NEW_UUID',
+  'GET_NEXT_SEQUENCE_VALUE',
+  'GET_INTERNAL_SEQUENCE_STATE',
+  'GET_TABLE_COLUMN_IDENTITY_STATE',
+  'ML_PREDICT_ROW',
+  'SPELL_CORRECT',
+  'SNIPPET',
+  'TOKENIZE_FULLTEXT',
+  'TOKENIZE_SUBSTRING',
+  'KEYS.NEW_KEYSET',
+  'KEYS.ROTATE_KEYSET',
+  'KEYS.NEW_WRAPPED_KEYSET',
+  'KEYS.ROTATE_WRAPPED_KEYSET',
+  'KEYS.REWRAP_KEYSET',
+  'AEAD.ENCRYPT',
+  'AEAD.ENVELOPE_ENCRYPT',
+  'AI.CLASSIFY',
+  'AI.EMBED_ARRAY',
+  'AI.GENERATE',
+  'AI.IF',
+  'AI.SCORE',
+  'OBJ.FETCH_METADATA',
+]);
+
+// Returns the canonical uppercase name of the first Spanner GoogleSQL volatile
+// built-in function called in `expr`, stripping any optional leading `SAFE.`
+// prefix and decoding backtick-quoted identifiers. Ignores string literals,
+// comments, and bare column names not followed by `(`.
+export function spannerVolatileFunction(expr: string): string|undefined {
+  const code = sqlCode(expr, 'SPANNER', true);
+  const tokenRe =
+      /`(?:[^`\\]|\\.)*`|[A-Za-z_][A-Za-z0-9_]*|[0-9]+(?:\.[0-9]*)?|\S/g;
+  const chain: string[] = [];
+  let expectIdent = true;
+  for (const m of code.matchAll(tokenRe)) {
+    const tok = m[0];
+    if (tok === '(') {
+      if (chain.length > 0 && !expectIdent) {
+        const parts =
+            chain.length > 1 && chain[0] === 'SAFE' ? chain.slice(1) : chain;
+        const name = parts.join('.');
+        if (SPANNER_VOLATILE_FUNCTIONS.has(name)) return name;
+      }
+      chain.length = 0;
+      expectIdent = true;
+    } else if (tok === '.') {
+      if (chain.length > 0 && !expectIdent) {
+        expectIdent = true;
+      } else {
+        chain.length = 0;
+        expectIdent = true;
+      }
+    } else if (tok.startsWith('`') || /^[A-Za-z_]/.test(tok)) {
+      const decoded =
+          tok.startsWith('`') ? decodeGoogleSqlQuotedIdentifier(tok) : tok;
+      if (!expectIdent) chain.length = 0;
+      if (decoded !== undefined && !decoded.includes('.')) {
+        chain.push(decoded.toUpperCase());
+        expectIdent = false;
+      } else {
+        chain.length = 0;
+        expectIdent = true;
+      }
+    } else {
+      chain.length = 0;
+      expectIdent = true;
+    }
+  }
+  return undefined;
 }

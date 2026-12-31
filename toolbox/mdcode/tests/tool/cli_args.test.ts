@@ -128,7 +128,7 @@ describe('parseRawCliArgs: optional, negated, repeated, and -- stop', () => {
     expect(
         parseRawCliArgs(['skills-generate', '--profile', '--force'], spec)
             .options)
-        .toEqual({profile: true});
+        .toEqual({profile: true, force: true});
     expect(parseRawCliArgs(['push', '--no-profile'], spec).options)
         .toEqual({profile: false});
     expect(parseRawCliArgs(['push', '-no-profile'], spec).options)
@@ -199,7 +199,7 @@ describe('parseRawCliArgs: positional arguments and cac/mri coercion', () => {
                     {strings: ['flavor'], booleans: ['transpile']}))
              .toEqual({
                args: ['import', '007'],
-               options: {flavor: 'google'},
+               options: {transpile: true, flavor: 'google'},
              });
 
          expect(parseRawCliArgs(
@@ -207,7 +207,7 @@ describe('parseRawCliArgs: positional arguments and cac/mri coercion', () => {
                     {strings: ['out'], booleans: ['compact']}))
              .toEqual({
                args: ['owl', 'import', '0'],
-               options: {out: '0'},
+               options: {compact: true, out: '0'},
              });
 
          // Global short boolean flag (-v) before a numeric positional.
@@ -246,10 +246,90 @@ describe('parseRawCliArgs: positional arguments and cac/mri coercion', () => {
          expect(cacFile).toBe(7);
          expect(cacOut).toBe(0);
 
-         // parseRawCliArgs recovers exact strings.
+         // parseRawCliArgs recovers exact strings and strict booleans.
          const raw = parseRawCliArgs(
              argv, {strings: ['out'], booleans: ['transpile']});
          expect(raw.args[1]).toBe('007');
          expect(raw.options.out).toBe('0');
+         expect(raw.options.transpile).toBe(true);
        });
+});
+
+describe('parseRawCliArgs: boolean flag normalization (b/601806322)', () => {
+  const spec = {booleans: ['force', 'force-remove', 'kc', 'transpile']};
+
+  test.each([
+    [['push', '--force'], {force: true}, ['push']],
+    [['push', '--force=true'], {force: true}, ['push']],
+    [['push', '--force=false'], {force: false}, ['push']],
+    [['push', '--force', 'true'], {force: true}, ['push']],
+    [['push', '--force', 'false'], {force: false}, ['push']],
+    [['push', '--no-force'], {force: false}, ['push']],
+    [['push', '-no-force'], {force: false}, ['push']],
+    [['pull', '--force-remove=false'], {forceRemove: false}, ['pull']],
+    [['pull', '--forceRemove=false'], {forceRemove: false}, ['pull']],
+    [['pull', '--no-force-remove'], {forceRemove: false}, ['pull']],
+    [['pull', '--no-forceRemove'], {forceRemove: false}, ['pull']],
+    [['push', '--force=false', '--force=false'], {force: false}, ['push']],
+    [['push', '--force', '--no-force'], {force: false}, ['push']],
+    [['push', '--no-force', '--force'], {force: true}, ['push']],
+    [['push', '--force-remove=true', '--forceRemove=false'], {forceRemove: false}, ['push']],
+    [['push', '--no-kc'], {kc: false}, ['push']],
+    [['push', '--kc=false'], {kc: false}, ['push']],
+    [['push', '--no-kc', '--kc=true'], {kc: true}, ['push']],
+    [['import', '--transpile=false', '007'], {transpile: false}, ['import', '007']],
+    [['import', '--no-transpile', '007'], {transpile: false}, ['import', '007']],
+    [['import', '--transpile', 'false', '007'], {transpile: false}, ['import', '007']],
+    [['import', '--transpile', 'TRUE'], {transpile: true}, ['import', 'TRUE']],
+    [['push', '--force', '--', '--no-force'], {force: true}, ['push']],
+    [['push', '--no-force', '--', '--force'], {force: false}, ['push']],
+  ] as const)('normalizes %j', (argv, expectedOptions, expectedArgs) => {
+    const res = parseRawCliArgs(argv, spec);
+    expect(res.options).toEqual(expectedOptions);
+    expect(res.args).toEqual([...expectedArgs]);
+    for (const v of Object.values(res.options)) {
+      expect(typeof v).toBe('boolean');
+    }
+  });
+
+  test.each([
+    [['push', '--force='], "option '--force' expects 'true' or 'false', got ''"],
+    [['push', '--force=0'], "option '--force' expects 'true' or 'false', got '0'"],
+    [['push', '--force=1'], "option '--force' expects 'true' or 'false', got '1'"],
+    [['push', '--force=yes'], "option '--force' expects 'true' or 'false', got 'yes'"],
+    [['push', '--force=FALSE'], "option '--force' expects 'true' or 'false', got 'FALSE'"],
+    [['pull', '--force-remove=bogus'], "option '--force-remove' expects 'true' or 'false', got 'bogus'"],
+    [['push', '--version=bogus'], "option '--version' expects 'true' or 'false', got 'bogus'"],
+    [['push', '--no-force=true'], "option '--no-force' does not take a value"],
+    [['push', '--no-force=false'], "option '--no-force' does not take a value"],
+    [['push', '--no-force='], "option '--no-force' does not take a value"],
+    [['pull', '--no-force-remove=1'], "option '--no-force-remove' does not take a value"],
+  ] as const)('rejects %j', (argv, expectedError) => {
+    expect(() => parseRawCliArgs(argv, spec)).toThrow(expectedError);
+  });
+
+  test('enforces maxArgs and rejects values on --no-<optionalString>', () => {
+    expect(() => parseRawCliArgs(
+               ['pull', '--force-remove', '0'],
+               {booleans: ['force-remove'], maxArgs: 1}))
+        .toThrow('Unused args: 0');
+    expect(() => parseRawCliArgs(
+               ['push', '--no-profile=ops'],
+               {optionalStrings: ['profile'], maxArgs: 1}))
+        .toThrow("option '--no-profile' does not take a value");
+    expect(parseRawCliArgs(
+               ['push', '--deployment', 'g1', '--force-remove=false'],
+               {optionalStrings: ['deployment'], booleans: ['force-remove'], maxArgs: 1})
+               .options)
+        .toEqual({deployment: 'g1', forceRemove: false});
+  });
+
+  test('withRawStringOptions preserves omitted defaults and overrides cac arrays/strings', () => {
+    expect(withRawStringOptions({kc: true, force: ['false', 'false']}, ['push', '--force=false', '--force=false'], spec))
+        .toEqual({kc: true, force: false});
+    expect(withRawStringOptions({kc: true}, ['push', '--no-kc'], spec))
+        .toEqual({kc: false});
+    expect(withRawStringOptions({forceRemove: 'false'}, ['pull', '--force-remove=false'], spec))
+        .toEqual({forceRemove: false});
+  });
 });

@@ -97,8 +97,10 @@ describe('loneColumn and resolveKeyFieldColumn', () => {
   test('loneColumn follows GoogleSQL lexical rules for bare, parenthesized, niladic, and backticked columns', () => {
     const cases: ReadonlyArray<readonly [string, string|undefined]> = [
       ['o_id', 'o_id'], ['order', 'order'], ['`order-id`', 'order-id'], ['`TRUE`', 'TRUE'], ['(o_id)', 'o_id'],
-      ['(`order`)', 'order'], ['(`a)b`)', 'a)b'], ['`a\\`b`', 'a`b'], ['`a\\\\b`', 'a\\\\b'], ['`a\\\\`', 'a\\\\'],
-      ['`a\\``', 'a`'], ['QUALIFY\n', 'QUALIFY'], ['  SELECT\n', 'SELECT'], ['FROM\n', 'FROM'], ['WHERE\n', 'WHERE'],
+      ['(`order`)', 'order'], ['(`a)b`)', 'a)b'], ['`a\\`b`', 'a`b'], ['`a\\\\b`', 'a\\b'], ['`a\\\\`', 'a\\'],
+      ['`a\\``', 'a`'], ['`order\\x5fid`', 'order_id'], ['`order\\u005Fid`', 'order_id'],
+      ['`order\\U0000005fid`', 'order_id'], ['`order\\137id`', 'order_id'], ['(`order\\x5fid`)', 'order_id'],
+      ['QUALIFY\n', 'QUALIFY'], ['  SELECT\n', 'SELECT'], ['FROM\n', 'FROM'], ['WHERE\n', 'WHERE'],
       // Valid GoogleSQL column names (backticked niladic datetime names + ordinary identifiers Polyglot misparsed).
       ['`current_date`', 'current_date'], ['`current_time`', 'current_time'],
       ['`current_datetime`', 'current_datetime'], ['`current_timestamp`', 'current_timestamp'],
@@ -113,7 +115,8 @@ describe('loneColumn and resolveKeyFieldColumn', () => {
       ['o_id;', undefined], ['ALL o_id', undefined], ['``', undefined], ['(``)', undefined], ['`a\\`', undefined],
       ['@param', undefined], ['(@param)', undefined], ['@@project_id', undefined],
       ['(order)', undefined], ['(ALL)', undefined], ['(LIMIT)', undefined],
-      ['`a``b`', undefined], ['`a\\\\``b`', undefined],
+      ['`a``b`', undefined], ['`a\\\\``b`', undefined], ['`a\\qb`', undefined],
+      ['`a\\x5`', undefined], ['`a\\uD800`', undefined], ['`a\\400`', undefined],
       ['`a\nb`', undefined], ['`a\rb`', undefined], ['`a\\\nb`', undefined], ['(`a\nb`)', undefined],
       ['source.o_id', undefined], ['address.city', undefined], ['Order.order_id', undefined],
     ];
@@ -508,6 +511,22 @@ describe('0.3.0 graph deployment key/join column validation', () => {
       }
       expect(errs.filter(e => e.includes(`'customers.c1'`))).toHaveLength(1);
       expect(errs.some(e => e.includes(`'orders.u1'`))).toBe(false);
+
+      // Escaped backtick spellings decode to the same physical column.
+      const escErrs = validateDeployments(loadOne(salesDoc({
+        engine, deployments: [{name: 'g', target}],
+        ordersPk: ['k1', 'k2'],
+        ordersFields: [
+          f('k1', ansiExpr('order_id')), f('k2', ansiExpr('`order\\x5fid`')),
+          f('f1', ansiExpr('cust_id')), f('f2', ansiExpr('`cust\\u005Fid`')),
+        ],
+        customersPk: ['c1', 'c2'],
+        customersFields: [f('c1', ansiExpr('c_id')), f('c2', ansiExpr('`c\\137id`'))],
+        fromCols: ['f1', 'f2'], toCols: ['c1', 'c2'],
+      })), 'sales.yaml', {});
+      expect(escErrs.some(e => e.includes("key fields 'orders.k1' and 'orders.k2' both read column 'order_id'"))).toBe(true);
+      expect(escErrs.some(e => e.includes("join fields 'orders.f1' and 'orders.f2' both read column 'cust_id'"))).toBe(true);
+      expect(escErrs.some(e => e.includes("key fields 'customers.c1' and 'customers.c2' both read column 'c_id'"))).toBe(true);
     }
 
     const spUkErrs = validateDeployments(loadOne(salesDoc({

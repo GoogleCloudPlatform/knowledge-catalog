@@ -240,4 +240,252 @@ scenarios('a Spanner graph', [
       events: ['preflight', 'apply', 'deploy sp'],
     }],
   },
+  {
+    name: 'checks exact table and schema case (including indexless tables and named schemas) without duplicating on FK edges',
+    deployments: [{name: 'sp', target: spannerGraph('g')}],
+    entities: [{
+      name: 'employee', source: `${SPANNER}/tables/employees`, primary_key: ['id'],
+      fields: [{name: 'id', expression: ansi('id')}],
+    }, {
+      name: 'purchase', source: `${SPANNER}/tables/sales.Orders`, primary_key: ['id'],
+      fields: [{name: 'id', expression: ansi('id')}, {name: 'emp_id', expression: ansi('emp_id')}],
+    }],
+    relationships: [{
+      name: 'placed_by', from: 'purchase', to: 'employee',
+      from_columns: ['emp_id'], to_columns: ['id'],
+    }],
+    services: {
+      executeQuery: (_s: string, sql: string) => {
+        if (!isKeys(sql)) return undefined;
+        expect(sql).toContain('INFORMATION_SCHEMA.TABLES');
+        return {
+          status: 200,
+          result: {rows: [
+            ['', 'Employees', '', ''],
+            ['Sales', 'Orders', 'PRIMARY_KEY', 'id'],
+          ]},
+        };
+      },
+    },
+    errors: [
+      err(`${at('sp')}: the node table of entity 'employee' names table 'employees', ` +
+          "but Spanner database test-project/i/db stores it as 'Employees'; Spanner DDL " +
+          "matches table names with exact letter case, so write 'Employees' in the source."),
+      err(`${at('sp')}: the node table of entity 'purchase' names table 'sales.Orders', ` +
+          "but Spanner database test-project/i/db stores it as 'Sales.Orders'; Spanner DDL " +
+          "matches table names with exact letter case, so write 'Sales.Orders' in the source."),
+    ],
+    then: [{
+      entities: [{
+        name: 'employee', source: `${SPANNER}/tables/Employees`, primary_key: ['id'],
+        fields: [{name: 'id', expression: ansi('id')}],
+      }, {
+        name: 'purchase', source: `${SPANNER}/tables/Sales.Orders`, primary_key: ['id'],
+        fields: [{name: 'id', expression: ansi('id')}, {name: 'emp_id', expression: ansi('emp_id')}],
+      }],
+      code: 0,
+      events: ['preflight', 'apply', 'deploy sp'],
+    }],
+  },
+  {
+    name: 'rejects volatile built-ins and query parameters in property expressions while accepting stable calls, literals, and escaped keys',
+    deployments: [{name: 'sp', target: spannerGraph('g')}],
+    entities: [{
+      name: 'employee', source: `${SPANNER}/tables/employees`, primary_key: ['id'],
+      fields: [
+        {name: 'id', expression: ansi('`emp\\x5fid`')},
+        {name: 'rnd', expression: ansi('SAFE.RAND()')},
+        {name: 'ai_note', expression: {nonportable_dialects: [{dialect: 'SPANNER', expression: "AI.GENERATE('x')"}]}},
+        {name: 'tok', expression: ansi("SEARCH(TOKENIZE_FULLTEXT(name), 'a')")},
+        {name: 'bound_param', expression: ansi('amount + @`ra\\x74e` + @RATE')},
+        {name: 'ok_stable', expression: ansi("CONCAT('a@b.com', 'RAND()', CAST(CURRENT_TIMESTAMP() AS STRING))")},
+      ],
+    }],
+    services: {
+      executeQuery: (_s: string, sql: string, opts: any) =>
+          isKeys(sql) ? {status: 200, result: {rows: [['', 'employees', 'PRIMARY_KEY', 'emp_id']]}} :
+          opts?.plan ? {
+            status: 200,
+            result: {
+              metadata: {
+                rowType: {fields: [{type: {code: 'INT64'}}, {type: {code: 'FLOAT64'}}, {type: {code: 'STRING'}}, {type: {code: 'BOOL'}}, {type: {code: 'FLOAT64'}}, {type: {code: 'STRING'}}]},
+                undeclaredParameters: {fields: [{name: 'rate'}, {name: 'server_only'}]},
+              },
+            },
+          } : undefined,
+    },
+    errors: [
+      err(`${at('sp')}: the node table of entity 'employee' property 'rnd' calls volatile ` +
+          "function 'RAND', which Spanner property graph DDL does not allow; use a deterministic expression."),
+      err(`${at('sp')}: the node table of entity 'employee' property 'ai_note' calls volatile ` +
+          "function 'AI.GENERATE', which Spanner property graph DDL does not allow; use a deterministic expression."),
+      err(`${at('sp')}: the node table of entity 'employee' property 'tok' calls volatile ` +
+          "function 'TOKENIZE_FULLTEXT', which Spanner property graph DDL does not allow; use a deterministic expression."),
+      err(`${at('sp')}: the node table of entity 'employee' property 'bound_param' references query ` +
+          "parameter '@rate', which Spanner property graph DDL does not allow; replace it with a column or constant expression."),
+      err(`${at('sp')}: the node table of entity 'employee' references query parameter '@server_only', ` +
+          'which Spanner property graph DDL does not allow; replace it with a column or constant expression.'),
+    ],
+    then: [{
+      entities: [{
+        name: 'employee', source: `${SPANNER}/tables/employees`, primary_key: ['id'],
+        fields: [
+          {name: 'id', expression: ansi('`emp\\x5fid`')},
+          {name: 'ok_stable', expression: ansi("CONCAT('a@b.com', 'RAND()', CAST(CURRENT_TIMESTAMP() AS STRING))")},
+        ],
+      }],
+      services: {
+        executeQuery: (_s: string, sql: string, opts: any) =>
+            isKeys(sql) ? {status: 200, result: {rows: [['', 'employees', 'PRIMARY_KEY', 'emp_id']]}} :
+            opts?.plan ? planned('INT64', 'STRING') : undefined,
+      },
+      code: 0,
+      events: ['preflight', 'apply', 'deploy sp'],
+    }],
+  },
+  {
+    name: 'accepts valid STRUCT and ARRAY<STRUCT> derived properties via IS NULL fallback without recording BOOL, while still catching bad columns and join mismatches',
+    deployments: [{name: 'sp', target: spannerGraph('g')}],
+    entities: [{
+      name: 'employee', source: `${SPANNER}/tables/employees`, primary_key: ['id'],
+      fields: [
+        {name: 'id', expression: ansi('id')},
+        {name: 'summary', expression: ansi('STRUCT(qty AS units, status AS state)')},
+        {name: 'items', expression: ansi('[STRUCT(qty AS units)]')},
+        {name: 'empty_items', expression: ansi('ARRAY<STRUCT<x INT64>>[]')},
+      ],
+    }, {
+      name: 'purchase', source: `${SPANNER}/tables/Order`, primary_key: ['order'],
+      fields: [
+        {name: 'order', expression: ansi('order')},
+        {name: 'emp_id', expression: ansi('emp_id')},
+        {name: 'summary', expression: ansi('note')},
+      ],
+    }],
+    relationships: [{
+      name: 'placed_by', from: 'purchase', to: 'employee',
+      from_columns: ['emp_id'], to_columns: ['id'],
+    }],
+    services: {
+      executeQuery: (_s: string, sql: string, opts: any) => {
+        if (isKeys(sql)) return keyRows(true);
+        if (!opts?.plan) return undefined;
+        if (sql.includes('FROM employees AS')) {
+          if (sql.includes('IS NULL')) return planned('BOOL');
+          if (sql.includes('ARRAY<STRUCT')) {
+            return {status: 400, message: 'Unsupported query shape: Spanner does not support array constructor syntax for an empty array where array elements are Structs.'};
+          }
+          if (sql.includes('STRUCT(')) {
+            return {status: 400, message: 'Unsupported query shape: A struct value cannot be returned as a column value.'};
+          }
+          return planned('INT64');
+        }
+        if (sql.includes('FROM `Order` AS')) return planned('INT64', 'STRING', 'STRING');
+        return undefined;
+      },
+    },
+    // Join mismatch on emp_id (STRING vs INT64) still fires, while summary (STRUCT vs STRING) does not falsely record BOOL and fail.
+    errors: [err(
+        `${at('sp')}: relationship 'placed_by' joins column emp_id of table \`Order\`, ` +
+        "of type STRING, to column id of entity 'employee', of type INT64; Spanner " +
+        'needs each join column to have the type of the column it references. Join on columns of one type.')],
+    check: r => {
+      const plans = r.fake.executeQuery.mock.calls.filter(c => c[2]?.plan).map(c => c[1]);
+      expect(plans).toContain(
+          'SELECT (STRUCT(qty AS units, status AS state)) IS NULL FROM employees AS kcmd_table');
+      expect(plans).toContain(
+          'SELECT ([STRUCT(qty AS units)]) IS NULL FROM employees AS kcmd_table');
+      expect(plans).toContain(
+          'SELECT (ARRAY<STRUCT<x INT64>>[]) IS NULL FROM employees AS kcmd_table');
+    },
+    then: [{
+      // Fixing the join type deploys cleanly even with STRUCT and ARRAY<STRUCT> alongside STRING summary.
+      services: {
+        executeQuery: (_s: string, sql: string, opts: any) => {
+          if (isKeys(sql)) return keyRows(true);
+          if (!opts?.plan) return undefined;
+          if (sql.includes('FROM employees AS')) {
+            if (sql.includes('IS NULL')) return planned('BOOL');
+            if (sql.includes('ARRAY<STRUCT')) {
+              return {status: 400, message: 'Unsupported query shape: Spanner does not support array constructor syntax for an empty array where array elements are Structs.'};
+            }
+            if (sql.includes('STRUCT(')) {
+              const msg = sql.includes('[STRUCT(') ?
+                  'Unsupported query shape: This query can return a null-valued array of struct, which is not supported by Spanner.' :
+                  'Unsupported query shape: This query returns a STRUCT value constructed by a scalar subquery or struct construction syntax.';
+              return {status: 400, message: msg};
+            }
+            return planned('INT64');
+          }
+          if (sql.includes('FROM `Order` AS')) return planned('INT64', 'INT64', 'STRING');
+          return undefined;
+        },
+      },
+      code: 0,
+      events: ['preflight', 'apply', 'deploy sp'],
+    }, {
+      // Invalid expression inside STRUCT fails IS NULL planning.
+      services: {
+        executeQuery: (_s: string, sql: string, opts: any) => {
+          if (isKeys(sql)) return keyRows(true);
+          if (!opts?.plan) return undefined;
+          if (sql.includes('FROM employees AS')) {
+            if (sql.includes('IS NULL') && sql.includes('status')) {
+              return {status: 400, message: 'Unrecognized name: status'};
+            }
+            if (sql.includes('IS NULL')) return planned('BOOL');
+            if (sql.includes('STRUCT(')) {
+              return {status: 400, message: 'Unsupported query shape: A struct value cannot be returned as a column value.'};
+            }
+            return planned('INT64');
+          }
+          if (sql.includes('FROM `Order` AS')) return planned('INT64', 'INT64', 'STRING');
+          return undefined;
+        },
+      },
+      code: 1, nothingWritten: true,
+      errors: [err(
+          `${at('sp')}: Spanner cannot read the node table of entity 'employee' from table ` +
+          'employees: Unrecognized name: status. kcmd asked Spanner to plan: ' +
+          'SELECT (STRUCT(qty AS units, status AS state)) IS NULL FROM employees AS kcmd_table')],
+    }],
+  },
+  {
+    name: 'checks table case, volatile functions, and query parameters on named-profile bindings and inherited fields',
+    deployments: [{name: 'sp', target: spannerGraph('g'), profile: 'prod'}],
+    entities: [{
+      name: 'base', abstract: true,
+      fields: [{name: 'id'}, {name: 'tag'}],
+    }, {
+      name: 'employee', extends: ['base'], primary_key: ['id'],
+      fields: [],
+    }],
+    profiles: {
+      prod: {
+        entities: {
+          employee: {
+            source: `${SPANNER}/tables/employees`,
+            fields: [
+              {name: 'id', expression: ansi('id')},
+              {name: 'tag', expression: ansi('GENERATE_UUID() || @suffix')},
+            ],
+          },
+        },
+      },
+    },
+    services: {
+      executeQuery: (_s: string, sql: string, opts: any) =>
+          isKeys(sql) ? {status: 200, result: {rows: [['', 'Employees', 'PRIMARY_KEY', 'id']]}} :
+          opts?.plan ? planned('INT64', 'STRING') : undefined,
+    },
+    errors: [
+      err(`${at('sp')}: the node table of entity 'employee' names table 'employees', ` +
+          "but Spanner database test-project/i/db stores it as 'Employees'; Spanner DDL " +
+          "matches table names with exact letter case, so write 'Employees' in the source."),
+      err(`${at('sp')}: the node table of entity 'employee' property 'tag' calls volatile ` +
+          "function 'GENERATE_UUID', which Spanner property graph DDL does not allow; use a deterministic expression."),
+      err(`${at('sp')}: the node table of entity 'employee' property 'tag' references query ` +
+          "parameter '@suffix', which Spanner property graph DDL does not allow; replace it with a column or constant expression."),
+    ],
+  },
 ], {code: 1, nothingWritten: true, events: ['preflight']});
