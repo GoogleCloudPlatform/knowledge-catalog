@@ -877,15 +877,17 @@ Behavior differences between `OSSIE_SQL_2026` and translated GoogleSQL:
 - BigQuery and Spanner GoogleSQL refuse some translated forms for certain column
   types, and push or query execution then fails. On BigQuery, examples include a
   `DATE` column beside a `TIMESTAMP` column, a part shorter than a day of a
-  `DATE`, a week or longer of a `TIMESTAMP` column in `DATEADD`, a `TIME` in
-  `DATE_TRUNC`, `DATEADD`, and `DATEDIFF`, `%` and `MOD()` of a `FLOAT64`, and
+  `DATE`, a week or longer of a `TIMESTAMP` column in `DATEADD`, a `TIME`
+  column in `TO_CHAR`, `DATE_TRUNC`, `DATEADD`, and `DATEDIFF`, `%` and `MOD()`
+  of a `FLOAT64`, and
   `PARTITION BY` a `FLOAT64`. On Spanner, examples include `DATE_TRUNC` or
   `DATE_ADD` on an unseen `TIMESTAMP` column, a `DATE` column beside a
   `TIMESTAMP` column, a part shorter than a day of a `DATE` column, and `%` or
   `MOD()` of a `FLOAT64`. Some runtime type errors carry no reminder: two unseen
   columns where one is `DATE` and one is `TIMESTAMP` in comparisons, `BETWEEN`,
-  `IN`, `IS DISTINCT FROM`, or simple `CASE`, a `TIME` column in `DATE_TRUNC`,
-  `DATEADD`, or `DATEDIFF` (aside from BigQuery's `DATEDIFF` reminder), and
+  `IN`, `IS DISTINCT FROM`, or simple `CASE`, a `TIME` column in `TO_CHAR`,
+  `DATE_TRUNC`, `DATEADD`, or `DATEDIFF` (aside from BigQuery's `DATEDIFF`
+  reminder), and
   `PARTITION BY` a `FLOAT64`. The two-or-more-capturing-group error in
   `REGEXP_COUNT` and `REGEXP_EXTRACT` is unreminded as well. `REGEXP_EXTRACT`
   still emits its capturing-group reminder for a pattern with a capturing group

@@ -69,6 +69,11 @@ export interface ImportSemanticModelOptions {
    */
   profileFiles?: SerializedFile[];
   /**
+   * The `--out` path passed to `kcmd import`, preserved in `--transpile`
+   * advice commands so re-running the advised command writes to the same path.
+   */
+  out?: string;
+  /**
    * The input file's name. The warning that a JSON input was written as YAML
    * names it, or `<model>.yaml` when it is unset. When set, in strict mode
    * each message about the model's bindings names the input file or profile
@@ -212,6 +217,12 @@ interface ImportDocument {
   modified: boolean;
   /** Collected non-fatal warnings. */
   warnings: string[];
+  /**
+   * Bare-source warnings emitted during repair, so validateOutputDocument can
+   * add `--input first-party` when an in-place import overwrites the input
+   * with a first-party file.
+   */
+  bareSourceWarnings?: Array<{oldMsg: string; ctx: string; source: string}>;
   /** Collected validation or strict-mode errors. */
   errors: string[];
   /** Appends `msg` to `errors` in strict mode or `warnings` otherwise. */
@@ -263,7 +274,8 @@ function prefixKinds(prefix?: ParsedSourcePrefix):
 // or another --source-prefix run when a prefix of that kind, or of any kind
 // when none ran, completes the name, or else why the table cannot be named.
 function sourceWarning(
-    ctx: string, source: string, prefix?: ParsedSourcePrefix): string {
+    ctx: string, source: string, prefix?: ParsedSourcePrefix,
+    firstParty = false): string {
   const problem = oldSourceForm(source) ?? systemEntrySourceProblem(source);
   if (problem !== undefined) {
     return `${ctx}: source '${source}' is ${problem}. 'kcmd push' rejects ` +
@@ -294,14 +306,15 @@ function sourceWarning(
              why: dottedPartProblem(prefixSegments(source, k.form), k.form),
            }))
           .find(d => d.why);
+  const rerunFlags = `${firstParty ? "'--input first-party' and " : ''}${
+      prefix ? 'a different ' : ''}'--source-prefix'`;
   return `${ctx}: source '${source}' is not a valid GCP resource name` +
       (cannot ? `, and ${cannot}. ` :
            dotted ? `; ${dotted.why}. Write the table's GCP resource name ` +
                    `instead, such as '${dotted.form}'. ` :
                     '; ') +
       `'kcmd push' rejects the file until it is repointed` +
-      (rerun ? `, or until 'kcmd import' runs again with ${
-                   prefix ? 'a different ' : ''}'--source-prefix'.` :
+      (rerun ? `, or until 'kcmd import' runs again with ${rerunFlags}.` :
                '.') +
       (isGoogleCloudForm(source) ? '' : ` ${THIRD_PARTY_SOURCE}`);
 }
@@ -562,8 +575,8 @@ function adaptAiContext(ai: Record<string, unknown>): void {
 /**
  * The load's error for `raw`, the text of a 0.3.0 file, when the data of one
  * of its extension blocks is refused (see blockDataError). Import checks
- * block data in the file as written, since its rewrite of a JSON or
- * flow-mapping file writes each number as its double. When `strict` is true,
+ * block data in the file as written so non-decimal YAML numbers and precision
+ * checks match `loadModels` verbatim. When `strict` is true,
  * the error is the load's for `raw` so import refuses the file with push's
  * message. When `strict` is false, it skips `rawLoadError(raw)` and returns
  * `blockDataError`'s message directly so repairable third-party issues do not
@@ -717,9 +730,9 @@ function parseImportDocument(
     const blockErr = googleBlockError(parsedDoc as Record<string, any>);
     if (blockErr) return blockErr;
   }
-  // Block data is checked in the file as written, since its rewrite as block
-  // YAML writes each number as its double. So import refuses what push
-  // refuses, and writes nothing.
+  // Block data is checked in the file as written so non-decimal YAML numbers
+  // and precision checks match push verbatim, and import writes nothing on
+  // refusal.
   const blockError = rawBlockDataError(rawYaml, strict);
   if (blockError !== undefined) return blockError;
 
@@ -1631,9 +1644,16 @@ function repairDataset(ds: Record<string, any>, doc: ImportDocument): void {
             `import cannot complete it; add the ${lacks} to the source or to ` +
             `'--source-prefix'.`;
       }
-      doc.warnOrError(
-          why ? `${dsLabel}: source '${trimmed}' ${why}` :
-                sourceWarning(dsLabel, trimmed, doc.sourcePrefix));
+      if (why) {
+        doc.warnOrError(`${dsLabel}: source '${trimmed}' ${why}`);
+      } else {
+        const msg = sourceWarning(dsLabel, trimmed, doc.sourcePrefix, doc.strict);
+        if (!doc.strict) {
+          (doc.bareSourceWarnings ??= []).push(
+              {oldMsg: msg, ctx: dsLabel, source: trimmed});
+        }
+        doc.warnOrError(msg);
+      }
     }
   }
   // A table source import wrote as a bare name and did not complete is
@@ -2768,6 +2788,14 @@ async function validateOutputDocument(
   // non-strict mode, deduplicating warnings already recorded. Step 2 gives
   // push's error for a field its table cannot run, so the load warns about
   // it only on a table of the preferred dialect or one no lookup has read.
+  const importPrefix = doc.sourcePrefix?.base ?? doc.entryGroup?.base;
+  const importOut = opts.out ? opts.out : undefined;
+  const importFlags = importPrefix !== undefined || importOut !== undefined ?
+      {
+        ...(importPrefix !== undefined ? {sourcePrefix: importPrefix} : {}),
+        ...(importOut !== undefined ? {out: importOut} : {}),
+      } :
+      undefined;
   const baseLoad = {
     bindingOptional: true,
     warnUnacceptedSource: !doc.strict,
@@ -2776,6 +2804,7 @@ async function validateOutputDocument(
     sourceDialects: load.sourceDialects,
     document,
     messageFlavor: messageFlavor(doc),
+    importFlags,
   };
   // Whether the model file loads and names only deployment targets in an
   // accepted form. The import stops below on either, and writes nothing.
@@ -2801,6 +2830,15 @@ async function validateOutputDocument(
       !((documentHasGoogleBlock(doc.root) ||
          flavorOf(doc.targetVersion) === 'google') &&
         await overwrites());
+  if (!doc.strict && !thirdPartyImport && doc.bareSourceWarnings?.length) {
+    for (const entry of doc.bareSourceWarnings) {
+      const idx = doc.warnings.indexOf(entry.oldMsg);
+      if (idx >= 0) {
+        doc.warnings[idx] = sourceWarning(
+            entry.ctx, entry.source, doc.sourcePrefix, true);
+      }
+    }
+  }
   try {
     const validProfileFiles = doc.profileFileError ? [] : profileFiles;
     const parsedProfiles = readProfileSpecs(validProfileFiles.map(
@@ -2874,9 +2912,25 @@ async function validateOutputDocument(
     if (!profiles || !withFiles) return;
     const declaredBy = () => declaredProfiles(model, profiles).map(
         p => 'spec' in p ? {...p, label: where(p.name, model.name)} : p);
+    const own = loaded.warnings.map(w => `[${model.name}] ${w}`);
+    // Push prints each warning once, after the load's. Each is a warning in
+    // either mode.
+    const warn = (w: string) => {
+      if (!own.includes(w) && !doc.warnings.includes(w)) doc.warnings.push(w);
+    };
+    const checkCatalog = (target: typeof base): boolean => {
+      const catalog = checkCatalogAspects([target], {
+        project: 'p', location: 'l', entryGroup: 'g',
+        systemTypeProject: process.env.KC_TYPE_PROJECT,
+      });
+      for (const w of catalog.warnings) warn(w);
+      if (catalog.error) doc.warnOrError(catalog.error);
+      return !catalog.error;
+    };
     // Push stops at a source its loader rejects. Import still reports each
-    // profile's problems, its sources among them, and 0.3.0 join-key coverage
-    // warnings that baseLoad deferred to localChecks.
+    // profile's problems, 0.3.0 join-key coverage warnings that baseLoad
+    // deferred to localChecks, and Knowledge Catalog aspect checks that do not
+    // depend on resolved sources.
     if (hasLoaderSourceWarning) {
       for (const w of joinKeyLoadWarnings(loaded.models[0], document)) {
         if (!doc.warnings.includes(w) && !doc.errors.includes(w)) {
@@ -2890,22 +2944,19 @@ async function validateOutputDocument(
       for (const {error} of namedProfileErrors(
                [model], new Map([[model.name, loaded.models[0]]]),
                () => profiles, declaredBy, doc.warnings,
-               {...load, transpileOutcomes, siblingProfiles,
-                messageFlavor: baseLoad.messageFlavor},
+               {...load, thirdPartyImport, importFlags, transpileOutcomes,
+                siblingProfiles, messageFlavor: baseLoad.messageFlavor},
                // validateInlineDialects does not run here, so no profile
                // leaves a field to its report.
                deployedByDoc, undefined, missingTextRecord())) {
         doc.warnOrError(error);
       }
+      if (!('errors' in withFiles) && !doc.errors.length && !changed.length) {
+        checkCatalog(withFiles);
+      }
       return;
     }
     if (doc.errors.length || changed.length) return;
-    const own = loaded.warnings.map(w => `[${model.name}] ${w}`);
-    // Push prints each warning once, after the load's. Each is a warning in
-    // either mode.
-    const warn = (w: string) => {
-      if (!own.includes(w) && !doc.warnings.includes(w)) doc.warnings.push(w);
-    };
     const missingText = missingTextRecord();
     const checked = 'errors' in withFiles ? withFiles : await localChecks(
         {
@@ -2920,6 +2971,7 @@ async function validateOutputDocument(
           load: {
             ...load,
             thirdPartyImport,
+            importFlags,
             transpileOutcomes,
             siblingProfiles,
             messageFlavor: baseLoad.messageFlavor,
@@ -2942,15 +2994,7 @@ async function validateOutputDocument(
     // Push next builds the Knowledge Catalog entries and prints the builder's
     // warnings, and checks that Knowledge Catalog can store each aspect. The
     // entry group does not change an aspect's size.
-    const catalog = checkCatalogAspects([withFiles], {
-      project: 'p', location: 'l', entryGroup: 'g',
-      systemTypeProject: process.env.KC_TYPE_PROJECT,
-    });
-    for (const w of catalog.warnings) warn(w);
-    if (catalog.error) {
-      doc.warnOrError(catalog.error);
-      return;
-    }
+    if (!checkCatalog(withFiles)) return;
     // Push then warns about what pruning leaves out of each deployment, and
     // about what each graph leaves out. Import leaves out push's notes.
     for (const line of checked.plans.flatMap(pruningLines)) {

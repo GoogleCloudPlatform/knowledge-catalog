@@ -3932,6 +3932,7 @@ async function planOneImport(
       io.source?.text ?? files.read(file).toString('utf8'), {
         flavor: flavor as 'ossie' | 'google',
         sourcePrefix: options.sourcePrefix,
+        out: options.out,
         transpile: !!options.transpile,
         strict: input === 'first-party',
         profileFiles,

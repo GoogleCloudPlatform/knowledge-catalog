@@ -12,7 +12,7 @@
 import {DeclaredNames, declaredName, lowerAscii, upperAscii} from './names';
 import {isStackOverflow, ossieDatePart, OssieFrameBound, OssieIdentifier, OssieNode, OssieSortItem, OssieSpan, OssieWindow, parseOssie, tokenizeOssie} from './ossie_parser';
 import {backtick, quoteIdentifier} from './sql_identifiers';
-import {ossieSourceQualifierMatches} from './sql_parser';
+import {compareUnsignedToOne, ossieSourceQualifierMatches} from './sql_parser';
 
 /** Target GoogleSQL dialect supported by kcmd's Ossie translator. */
 export type OssieTarget = 'BIGQUERY'|'SPANNER';
@@ -138,6 +138,10 @@ const AGGREGATES = new Set([
 ]);
 const FRAMELESS = new Set(['ROW_NUMBER', 'RANK', 'DENSE_RANK', 'PERCENT_RANK', 'CUME_DIST', 'NTILE', 'LAG', 'LEAD']);
 const WINDOW_FUNCTIONS = new Set([...FRAMELESS, 'FIRST_VALUE', 'LAST_VALUE', 'NTH_VALUE']);
+const BIGQUERY_ORDERED_WINDOWS = new Set([
+  'FIRST_VALUE', 'LAST_VALUE', 'NTH_VALUE', 'PERCENT_RANK', 'CUME_DIST',
+  'LAG', 'LEAD', 'RANK', 'DENSE_RANK', 'NTILE',
+]);
 const PERCENTILES = new Set(['MEDIAN', 'PERCENTILE_CONT', 'PERCENTILE_DISC', 'APPROX_PERCENTILE']);
 
 // Functions that Spanner GoogleSQL lacks (windows, percentiles, STDDEV_POP, VAR_POP).
@@ -318,7 +322,8 @@ function datePartWord(node: Call): string|undefined {
   return ref?.kind === 'reference' ? ref.parts[0].name : undefined;
 }
 
-const TYPE_CACHE: Record<OssieTarget, WeakMap<OssieNode, string|undefined>> = {BIGQUERY: new WeakMap(), SPANNER: new WeakMap()};
+type TypeCache = WeakMap<OssieNode, string|undefined>;
+type AggExpander = OssieTranslateOptions['expandAgg'];
 
 const MIN_INT64 = -(1n << 63n);
 const MAX_INT64 = (1n << 63n) - 1n;
@@ -340,50 +345,51 @@ function exactIntegerLiteral(node: OssieNode): bigint|undefined {
   return v >= MIN_INT64 && v <= MAX_INT64 ? v : undefined;
 }
 
-function isUnseen(node: OssieNode, target: OssieTarget): boolean {
-  return visibleType(node, target) === undefined && unwrapped(node).kind !== 'literal';
-}
-
 function combinedType(
-    nodes: readonly OssieNode[], target: OssieTarget,
-    firstOnly = false): string|undefined {
+    nodes: readonly OssieNode[], target: OssieTarget, cache: TypeCache,
+    expandAgg?: AggExpander, firstOnly = false): string|undefined {
+  let hasTimestamp = false;
   let uniform: 'DATE'|'STRING'|'BOOL'|null|undefined = undefined;
   for (let i = 0; i < nodes.length; i++) {
-    const t = visibleType(nodes[i], target);
-    if (t === 'TIMESTAMP') return 'TIMESTAMP';
-    if ((firstOnly && i > 0) || isNullLiteral(nodes[i])) continue;
+    const t = visibleType(nodes[i], target, cache, expandAgg);
+    if (target === 'BIGQUERY' && t === 'TIME') return 'TIME';
+    if (t === 'TIMESTAMP') hasTimestamp = true;
+    if (hasTimestamp || (firstOnly && i > 0) || isNullLiteral(nodes[i])) continue;
     const tracked = t === 'BOOL' || (target === 'SPANNER' && (t === 'DATE' || t === 'STRING'));
     if (tracked) uniform = uniform === undefined || uniform === t ? t : null;
     else uniform = null;
   }
-  return uniform ?? undefined;
+  return hasTimestamp ? 'TIMESTAMP' : uniform ?? undefined;
 }
 
 function spannerDateArgIsTimestamp(
-    name: 'DATE_TRUNC'|'DATEADD', part: string, date: OssieNode): boolean {
+    name: 'DATE_TRUNC'|'DATEADD', part: string, date: OssieNode, cache: TypeCache): boolean {
   if (SHORT_PARTS.has(part)) return true;
-  const type = visibleType(date, 'SPANNER');
+  const type = visibleType(date, 'SPANNER', cache);
   return type === 'TIMESTAMP' || (type === 'STRING' &&
       (isTimestampString(date) || (name === 'DATE_TRUNC' && unwrapped(date).kind !== 'literal')));
 }
 
-// Target type `node` visibly has (or undefined), memoized per AST node and target.
-function visibleType(node: OssieNode, target: OssieTarget): string|undefined {
+// Target type `node` visibly has (or undefined), memoized per translator.
+function visibleType(
+    node: OssieNode, target: OssieTarget, cache: TypeCache,
+    expandAgg?: AggExpander): string|undefined {
   const n = unwrapped(node);
-  const cache = TYPE_CACHE[target];
   if (cache.has(n)) return cache.get(n);
-  const type = computeVisibleType(n, target);
+  const type = computeVisibleType(n, target, cache, expandAgg);
   cache.set(n, type);
   return type;
 }
 
-function computeVisibleType(n: OssieNode, target: OssieTarget): string|undefined {
+function computeVisibleType(
+    n: OssieNode, target: OssieTarget, cache: TypeCache,
+    expandAgg?: AggExpander): string|undefined {
   switch (n.kind) {
     case 'literal':
       return n.type === 'string' ? 'STRING' : n.type === 'boolean' ? 'BOOL' :
           n.type === 'number' ? numberLiteralType(n.text, target) : undefined;
     case 'unary': {
-      const t = visibleType(n.operand, target);
+      const t = visibleType(n.operand, target, cache, expandAgg);
       return t && NUMBER_TYPES.has(t) ? t : undefined;
     }
     case 'comparison':
@@ -412,7 +418,8 @@ function computeVisibleType(n: OssieNode, target: OssieTarget): string|undefined
     case 'additive':
       return target === 'SPANNER' && n.op === '||' ? 'STRING' : undefined;
     case 'case':
-      return combinedType([...n.whens.map(w => w.result), ...n.else ? [n.else] : []], target);
+      return combinedType(
+          [...n.whens.map(w => w.result), ...n.else ? [n.else] : []], target, cache, expandAgg);
     case 'functionCall': {
       const name = n.name.quoted ? '' : upperAscii(n.name.name);
       const date = name === 'DATE_TRUNC' ? n.args[1] : name === 'DATEADD' ? n.args[2] : undefined;
@@ -420,18 +427,50 @@ function computeVisibleType(n: OssieNode, target: OssieTarget): string|undefined
         if (target === 'SPANNER') {
           const word = datePartWord(n);
           const mapped = word ? PARTS[name]?.[upperAscii(word)] : undefined;
-          if (mapped) return spannerDateArgIsTimestamp(name as 'DATE_TRUNC'|'DATEADD', mapped, date) ? 'TIMESTAMP' : 'DATE';
+          if (mapped) return spannerDateArgIsTimestamp(name as 'DATE_TRUNC'|'DATEADD', mapped, date, cache) ? 'TIMESTAMP' : 'DATE';
         }
-        return visibleType(date, target);
+        return visibleType(date, target, cache, expandAgg);
       }
-      if (target === 'SPANNER' && (name === 'MIN' || name === 'MAX') && n.args.length === 1) {
-        return visibleType(n.args[0], target);
+      if ((name === 'MIN' || name === 'MAX') && n.args.length === 1) {
+        const argType = visibleType(n.args[0], target, cache, expandAgg);
+        if (target === 'SPANNER' || argType === 'TIME') return argType;
+      }
+      if (target === 'BIGQUERY') {
+        if (name === 'AGG' && expandAgg && !n.star && !n.distinct &&
+            n.args.length === 1 && !n.filter && !n.over && !n.withinGroup) {
+          const [arg] = n.args;
+          if (arg.kind === 'reference' && arg.parts.length === 2) {
+            const resolved = expandAgg(arg.parts[0], arg.parts[1]);
+            if (resolved) {
+              const parsed = parseOssie(resolved.sql);
+              if (!('error' in parsed) &&
+                  visibleType(parsed.tree, 'BIGQUERY', new WeakMap()) === 'TIME') {
+                return 'TIME';
+              }
+            }
+          }
+        }
+        if (PERCENTILES.has(name)) {
+          const val = name.startsWith('PERCENTILE_') ? n.withinGroup?.[0]?.expr : n.args[0];
+          if (val && visibleType(val, 'BIGQUERY', cache, expandAgg) === 'TIME') return 'TIME';
+        }
+        if (n.args.length >= 1) {
+          if ((name === 'FIRST_VALUE' || name === 'LAST_VALUE' || name === 'NTH_VALUE') &&
+              visibleType(n.args[0], 'BIGQUERY', cache, expandAgg) === 'TIME') {
+            return 'TIME';
+          }
+          if ((name === 'LAG' || name === 'LEAD') &&
+              (visibleType(n.args[0], 'BIGQUERY', cache, expandAgg) === 'TIME' ||
+               (n.args[2] !== undefined && visibleType(n.args[2], 'BIGQUERY', cache, expandAgg) === 'TIME'))) {
+            return 'TIME';
+          }
+        }
       }
       if (RESULT_TYPES[name]) return RESULT_TYPES[name];
       if (BOOL_FUNCTIONS.has(name)) return 'BOOL';
       if (target === 'SPANNER' && STRING_FUNCTIONS.has(name)) return 'STRING';
       const given = stampedPositions(name, n.args.length).map(i => n.args[i]);
-      return combinedType(given, target, name === 'NULLIF');
+      return combinedType(given, target, cache, expandAgg, name === 'NULLIF');
     }
     default:
       return undefined;
@@ -482,143 +521,518 @@ const MISREAD = new Set([
 
 // --- Constants ------------------------------------------------------------------
 
-// What an expression of constants gives: a number, a truth value or NULL.
-type Constant = number|boolean|null;
-
+// Exact base-10 value `unscaled * 10^(-scale)` (`scale >= 0`, stripped of
+// trailing fractional zeros) for exact decimal constant folding.
+interface Decimal {
+  readonly unscaled: bigint;
+  readonly scale: number;
+}
+const MAX_DEC_SCALE = 100;
+type EvalValue =
+  | {readonly kind: 'int'; readonly value: Decimal|null}
+  | {readonly kind: 'dec'; readonly value: Decimal|null}
+  | {readonly kind: 'approx'; readonly value: number|null}
+  | {readonly kind: 'bool'; readonly value: boolean|null}
+  | {readonly kind: 'null'; readonly value: null};
 type Call = Extract<OssieNode, {kind: 'functionCall'}>;
 type Cast = Extract<OssieNode, {kind: 'cast'}>;
 
-// BigQuery's ROUND of `x` to `d` places, which rounds a tie away from zero.
-function roundAway(x: number, d = 0): number {
-  return Math.sign(x) * Math.round(Math.abs(x) * 10 ** d) / 10 ** d;
+const INT_NULL: EvalValue = {kind: 'int', value: null};
+const DEC_NULL: EvalValue = {kind: 'dec', value: null};
+const APPROX_NULL: EvalValue = {kind: 'approx', value: null};
+const BOOL_NULL: EvalValue = {kind: 'bool', value: null};
+const UNTYPED_NULL: EvalValue = {kind: 'null', value: null};
+
+const isDecimal = (v: unknown): v is Decimal => typeof v === 'object' && v !== null;
+const isExactVal = (v: EvalValue): v is Extract<EvalValue, {kind: 'int'|'dec'}> =>
+    v.kind === 'int' || v.kind === 'dec';
+const isNumVal = (v: EvalValue): v is Extract<EvalValue, {kind: 'int'|'dec'|'approx'}> =>
+    v.kind === 'int' || v.kind === 'dec' || v.kind === 'approx';
+const nullOf = (kind: EvalValue['kind']): EvalValue =>
+    kind === 'int' ? INT_NULL : kind === 'dec' ? DEC_NULL : kind === 'approx' ? APPROX_NULL :
+    kind === 'bool' ? BOOL_NULL : UNTYPED_NULL;
+const toNum = (v: Decimal|number): number => typeof v === 'number' ? v : Number(decimalSql(v));
+
+const approxVal = (value: number): EvalValue|undefined =>
+    Number.isFinite(value) ? {kind: 'approx', value} : undefined;
+const boolVal = (value: boolean): EvalValue => ({kind: 'bool', value});
+
+function dec(unscaled: bigint, scale: number): Decimal {
+  if (unscaled === 0n) return {unscaled: 0n, scale: 0};
+  while (scale > 0 && unscaled % 10n === 0n) { unscaled /= 10n; scale--; }
+  return {unscaled, scale};
 }
 
-// TRUNC of `x` to `d` places.
-function truncated(x: number, d = 0): number {
-  return Math.trunc(x * 10 ** d) / 10 ** d;
+function cappedDec(unscaled: bigint, scale: number): Decimal|undefined {
+  const d = dec(unscaled, scale);
+  return d.scale <= MAX_DEC_SCALE &&
+      (d.unscaled < 0n ? -d.unscaled : d.unscaled).toString().length <= 200 ?
+      d :
+      undefined;
 }
 
-// The operators and functions `constant` computes on numbers, by name.
+function decimalSql(d: Decimal): string {
+  if (d.unscaled === 0n) return '0';
+  const neg = d.unscaled < 0n;
+  const s = (neg ? -d.unscaled : d.unscaled).toString();
+  if (d.scale === 0) return `${neg ? '-' : ''}${s}`;
+  if (s.length <= d.scale) return `${neg ? '-' : ''}0.${s.padStart(d.scale, '0')}`;
+  return `${neg ? '-' : ''}${s.slice(0, s.length - d.scale)}.${s.slice(s.length - d.scale)}`;
+}
+
+function decIntDigits(d: Decimal): number {
+  if (d.unscaled === 0n) return 0;
+  const absLen = (d.unscaled < 0n ? -d.unscaled : d.unscaled).toString().length;
+  return Math.max(0, absLen - d.scale);
+}
+
+function parseDecimal(text: string): Decimal|number {
+  const m = /^([-+]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(text);
+  if (!m || !(m[2] || m[3])) return Number(text);
+  const frac = (m[3] ?? '').replace(/0+$/, '');
+  const rawDigits = `${m[2]}${frac}`.replace(/^0+/, '');
+  if (!rawDigits) return {unscaled: 0n, scale: 0};
+  const digits = rawDigits.replace(/0+$/, '');
+  const exp = Number(m[4] ?? 0) - frac.length + (rawDigits.length - digits.length);
+  if (!Number.isSafeInteger(exp) || -exp > MAX_DEC_SCALE || digits.length + Math.max(0, exp) > 200) {
+    return Number(text);
+  }
+  const mag = exp >= 0 ? BigInt(digits) * (10n ** BigInt(exp)) : BigInt(digits);
+  return dec(m[1] === '-' ? -mag : mag, exp >= 0 ? 0 : -exp);
+}
+
+function alignDec(a: Decimal, b: Decimal): [bigint, bigint, number] {
+  const s = Math.max(a.scale, b.scale);
+  return [a.unscaled * (10n ** BigInt(s - a.scale)), b.unscaled * (10n ** BigInt(s - b.scale)), s];
+}
+
+function cmpDec(a: Decimal, b: Decimal): number {
+  const [av, bv] = alignDec(a, b);
+  return av < bv ? -1 : av > bv ? 1 : 0;
+}
+
+const F64_BUF = new ArrayBuffer(8);
+const F64_VIEW = new DataView(F64_BUF);
+
+// Decomposes a finite non-zero IEEE 754 binary64 `f` into sign, 53-bit
+// significand, and binary exponent (`|f| = mant * 2^exp2`).
+function decomposeFloat(f: number): {neg: boolean; mant: bigint; exp2: number} {
+  F64_VIEW.setFloat64(0, Math.abs(f), false);
+  const bits = F64_VIEW.getBigUint64(0, false);
+  const rawExp = Number((bits >> 52n) & 0x7ffn);
+  const rawMant = bits & 0xfffffffffffffn;
+  return {
+    neg: f < 0,
+    mant: rawExp === 0 ? rawMant : (1n << 52n) | rawMant,
+    exp2: rawExp === 0 ? -1074 : rawExp - 1075,
+  };
+}
+
+// Exact decimal value of a finite IEEE 754 binary64 `f` (at most 309 integer
+// digits or 1074 fractional digits, in canonical scale form).
+function floatToExactDec(f: number): Decimal {
+  if (f === 0) return {unscaled: 0n, scale: 0};
+  let {neg, mant, exp2} = decomposeFloat(f);
+  if (exp2 >= 0) {
+    const mag = mant << BigInt(exp2);
+    return {unscaled: neg ? -mag : mag, scale: 0};
+  }
+  let k = -exp2;
+  while (k > 0 && (mant & 1n) === 0n) { mant >>= 1n; k--; }
+  const mag = mant * (5n ** BigInt(k));
+  return {unscaled: neg ? -mag : mag, scale: k};
+}
+
+// Exact algebraic comparison of `d` against finite IEEE 754 binary64 `f`
+// (SQL:2003 8.2 GR 2): returns -1, 0, or 1 without float rounding.
+function cmpDecimalFloat(d: Decimal, f: number): number {
+  if (f === 0) return d.unscaled < 0n ? -1 : d.unscaled > 0n ? 1 : 0;
+  if (d.unscaled === 0n) return f > 0 ? -1 : 1;
+  if ((d.unscaled < 0n) !== (f < 0)) return d.unscaled < 0n ? -1 : 1;
+  const sign = f < 0 ? -1 : 1;
+  const mag = d.unscaled < 0n ? -d.unscaled : d.unscaled;
+  const {mant, exp2} = decomposeFloat(f);
+  const pow10 = 10n ** BigInt(d.scale);
+  const [lhs, rhs] = exp2 >= 0 ?
+      [mag, (mant << BigInt(exp2)) * pow10] :
+      [mag << BigInt(-exp2), mant * pow10];
+  return lhs < rhs ? -sign : lhs > rhs ? sign : 0;
+}
+
+function cmpNumeric(
+    a: Extract<EvalValue, {kind: 'int'|'dec'|'approx'}>,
+    b: Extract<EvalValue, {kind: 'int'|'dec'|'approx'}>): number {
+  if (isExactVal(a) && isExactVal(b)) return cmpDec(a.value!, b.value!);
+  if (a.kind === 'approx' && b.kind === 'approx') {
+    return a.value! < b.value! ? -1 : a.value! > b.value! ? 1 : 0;
+  }
+  return isExactVal(a) && b.kind === 'approx' ?
+      cmpDecimalFloat(a.value!, b.value!) :
+      -cmpDecimalFloat(b.value as Decimal, a.value as number);
+}
+
+function equalVal(a: EvalValue, b: EvalValue): boolean|undefined {
+  if (isNumVal(a) && isNumVal(b)) return cmpNumeric(a, b) === 0;
+  if (a.kind === 'bool' && b.kind === 'bool') return a.value === b.value;
+  return undefined;
+}
+
+function divDec(a: Decimal, b: Decimal): Decimal|undefined {
+  if (b.unscaled === 0n) return undefined;
+  let [num, den] = alignDec(a, b);
+  if (den < 0n) [num, den] = [-num, -den];
+  let x = num < 0n ? -num : num, y = den;
+  while (y !== 0n) [x, y] = [y, x % y];
+  num /= x; den /= x;
+  let d = den, c2 = 0, c5 = 0;
+  while (d % 2n === 0n) { d /= 2n; c2++; }
+  while (d % 5n === 0n) { d /= 5n; c5++; }
+  const s = Math.max(c2, c5);
+  if (d !== 1n || s > MAX_DEC_SCALE) return undefined;
+  return cappedDec(num * (2n ** BigInt(s - c2)) * (5n ** BigInt(s - c5)), s);
+}
+
+// Exact rounding (half away from zero) or truncation of `x` to `places`
+// decimal places, for any INT64 `places` (callers enforce output size caps).
+function scaleExact(x: Decimal, places: bigint, round: boolean): Decimal {
+  if (x.unscaled === 0n || places >= BigInt(x.scale)) return x;
+  if (places < 0n && -places > BigInt(decIntDigits(x))) return {unscaled: 0n, scale: 0};
+  const shift = BigInt(x.scale) - places;
+  const step = 10n ** shift;
+  let q = x.unscaled / step;
+  if (round) {
+    const rem = x.unscaled % step;
+    if ((rem < 0n ? -rem : rem) * 2n >= step) q += x.unscaled < 0n ? -1n : 1n;
+  }
+  return places >= 0n ? dec(q, Number(places)) : dec(q * (10n ** -places), 0);
+}
+
+function intBoundDec(x: Decimal, dir: 'floor'|'ceil'): Decimal {
+  if (x.scale === 0) return x;
+  const step = 10n ** BigInt(x.scale);
+  let q = x.unscaled / step;
+  const r = x.unscaled % step;
+  if (dir === 'floor' && r < 0n) q -= 1n;
+  if (dir === 'ceil' && r > 0n) q += 1n;
+  return {unscaled: q, scale: 0};
+}
+
+// The float-fallback operations `computed` evaluates on approximate numbers.
+// POWER, %, ROUND, TRUNC, and TRUNCATE are handled explicitly in `computed`.
 const NUMBER_OPERATIONS: Record<string, (...v: number[]) => number> = {
-  '+': (a, b) => a + b, '-': (a, b) => a - b, '*': (a, b) => a * b, '/': (a, b) => a / b, '%': (a, b) => a % b,
-  ABS: Math.abs, FLOOR: Math.floor, CEIL: Math.ceil, CEILING: Math.ceil, POWER: Math.pow, ROUND: roundAway,
-  TRUNC: truncated, TRUNCATE: truncated, GREATEST: Math.max, LEAST: Math.min,
+  '+': (a, b) => a + b, '-': (a, b) => a - b, '*': (a, b) => a * b, '/': (a, b) => a / b,
+  ABS: Math.abs, FLOOR: Math.floor, CEIL: Math.ceil, CEILING: Math.ceil, GREATEST: Math.max, LEAST: Math.min,
 };
 
-// The comparisons `constant` computes, by operator.
+// The comparisons `evalConstant` computes, by operator.
 const COMPARED: Record<string, (a: number, b: number) => boolean> = {
   '=': (a, b) => a === b, '<>': (a, b) => a !== b, '<': (a, b) => a < b, '<=': (a, b) => a <= b,
   '>': (a, b) => a > b, '>=': (a, b) => a >= b,
 };
 
-// The value of `node` where the text computes it from constants alone, with
-// JavaScript's numbers, such as 2 for 1 + 1, CAST(2 AS INTEGER), ABS(-2) or
-// GREATEST(1, 2). Undefined where `node` reads a column, or is a construct or
-// calls a function this does not compute.
-function constant(node: OssieNode): Constant|undefined {
+// Whether `node` has no column references, aggregates, or window functions
+// (as required for BigQuery's 3rd argument to LAG/LEAD; CURRENT_DATE,
+// CURRENT_TIME, and CURRENT_TIMESTAMP are STABLE constants in BigQuery).
+function isConstantExpr(node: OssieNode): boolean {
   switch (node.kind) {
-    case 'literal':
-      return node.type === 'number' ? Number(node.text) : node.type === 'null' ? null :
-          node.type === 'boolean' ? node.value.toUpperCase() === 'TRUE' : undefined;
-    case 'parenthesized':
-      return constant(node.inner);
-    case 'unary':
-      return computed(node.op, [0, constant(node.operand)]);
-    case 'additive':
-    case 'multiplicative':
-      return computed(node.op, [node.left, node.right].map(constant));
+    case 'reference': return false;
+    case 'literal': case 'typedLiteral': case 'currentDatetime': return true;
+    case 'parenthesized': return isConstantExpr(node.inner);
+    case 'unary': case 'isNull': case 'not': case 'cast': case 'extract': return isConstantExpr(node.operand);
+    case 'multiplicative': case 'additive': case 'comparison': case 'isDistinctFrom': case 'and': case 'or':
+      return isConstantExpr(node.left) && isConstantExpr(node.right);
+    case 'between': return isConstantExpr(node.operand) && isConstantExpr(node.low) && isConstantExpr(node.high);
+    case 'inList': return isConstantExpr(node.operand) && node.list.every(isConstantExpr);
+    case 'like': return isConstantExpr(node.operand) && isConstantExpr(node.pattern);
+    case 'position': return isConstantExpr(node.substring) && isConstantExpr(node.string);
+    case 'case':
+      return (!node.operand || isConstantExpr(node.operand)) && (!node.else || isConstantExpr(node.else)) &&
+          node.whens.every(w => isConstantExpr(w.condition) && isConstantExpr(w.result));
+    case 'functionCall': {
+      if (node.name.quoted || node.star || node.over || node.filter || node.withinGroup) return false;
+      const name = upperAscii(node.name.name);
+      if (!arity(name) || AGGREGATES.has(name) || WINDOW_FUNCTIONS.has(name) || name === 'AGG') return false;
+      const partArg = PARTS[name] ? ossieDatePart(node) : undefined;
+      return node.args.every(a => a === partArg || isConstantExpr(a));
+    }
+    default: return node satisfies never;
+  }
+}
+
+// Evaluates `node` from constants alone in a single typed pass, keeping exact
+// decimals for exact literals and operations while treating exponent literals
+// (`[eE]`), FLOAT/DOUBLE casts, and POWER as approximate FLOAT64 (SQL:2003
+// 5.3 SR 20-21, 6.12, 6.27 SR 15, 8.2 GR 2, 9.3 SR 3d). NULL values retain
+// their SQL type kind. Values past exact caps or invalid casts return
+// undefined rather than rounding silently.
+function evalConstant(node: OssieNode): EvalValue|undefined {
+  switch (node.kind) {
+    case 'literal': {
+      if (node.type !== 'number') {
+        return node.type === 'null' ? UNTYPED_NULL :
+            node.type === 'boolean' ? boolVal(node.value.toUpperCase() === 'TRUE') : undefined;
+      }
+      if (/[eE]/.test(node.text)) {
+        const n = Number(node.text);
+        return !Number.isFinite(n) || (n === 0 && /[1-9]/.test(node.text.split(/[eE]/)[0])) ?
+            undefined :
+            {kind: 'approx', value: n};
+      }
+      const d = parseDecimal(node.text);
+      return isDecimal(d) ? {kind: /^\d+$/.test(node.text) ? 'int' : 'dec', value: d} : undefined;
+    }
+    case 'parenthesized': return evalConstant(node.inner);
+    case 'unary': {
+      const x = evalConstant(node.operand);
+      if (!x || x.kind === 'bool') return undefined;
+      if (x.value === null) return x;
+      if (node.op === '+') return x;
+      return x.kind === 'approx' ?
+          approxVal(-x.value) :
+          {kind: x.kind, value: {unscaled: -x.value.unscaled, scale: x.value.scale}};
+    }
+    case 'additive': case 'multiplicative': return computed(node.op, [node.left, node.right].map(evalConstant));
     case 'comparison': {
-      const [a, b] = [node.left, node.right].map(constant);
-      if (a === null || b === null) return null;
-      return typeof a === 'number' && typeof b === 'number' ? COMPARED[node.op](a, b) : undefined;
+      const [a, b] = [evalConstant(node.left), evalConstant(node.right)];
+      if (!a || !b) return undefined;
+      const combined = combineBranchKind([a, b]);
+      if (!combined || (combined === 'bool' && node.op !== '=' && node.op !== '<>')) return undefined;
+      if (a.value === null || b.value === null) return BOOL_NULL;
+      return combined === 'bool' ?
+          boolVal((a.value === b.value) === (node.op === '=')) :
+          boolVal(COMPARED[node.op](
+              cmpNumeric(
+                  a as Extract<EvalValue, {kind: 'int'|'dec'|'approx'}>,
+                  b as Extract<EvalValue, {kind: 'int'|'dec'|'approx'}>),
+              0));
     }
     case 'isNull': {
-      const x = constant(node.operand);
-      return x === undefined ? undefined : (x === null) !== node.not;
+      const x = evalConstant(node.operand);
+      return x === undefined ? undefined : boolVal((x.value === null) !== node.not);
     }
     case 'not': {
-      const x = constant(node.operand);
-      return typeof x === 'boolean' ? !x : x;
+      const x = evalConstant(node.operand);
+      if (!x || isNumVal(x)) return undefined;
+      return x.value === null ? BOOL_NULL : boolVal(!x.value);
     }
-    case 'and':
-    case 'or': {
-      const [a, b] = [node.left, node.right].map(constant);
-      if (a === undefined || b === undefined || typeof a === 'number' || typeof b === 'number') return undefined;
+    case 'and': case 'or': {
+      const [a, b] = [evalConstant(node.left), evalConstant(node.right)];
+      if (!a || !b || isNumVal(a) || isNumVal(b)) return undefined;
       const decides = node.kind === 'or';
-      return a === decides || b === decides ? decides : a === null || b === null ? null : !decides;
+      return a.value === decides || b.value === decides ? boolVal(decides) :
+          a.value === null || b.value === null ? BOOL_NULL : boolVal(!decides);
     }
-    case 'case':
-      return chosen(node);
-    case 'cast':
-      return castConstant(node);
-    case 'functionCall':
-      return calledConstant(node);
-    default:
-      return undefined;
+    case 'case': return chosen(node);
+    case 'cast': return castConstant(node);
+    case 'functionCall': return calledConstant(node);
+    default: return undefined;
   }
 }
 
-// The operation `name` of NUMBER_OPERATIONS on `values`: NULL for a NULL
-// among them, and undefined for a value that is not a number.
-function computed(name: string, values: readonly (Constant|undefined)[]): Constant|undefined {
-  if (values.some(v => v === undefined || typeof v === 'boolean') || !NUMBER_OPERATIONS[name]) return undefined;
-  return values.includes(null) ? null : NUMBER_OPERATIONS[name](...values as number[]);
-}
-
-// The value a CASE of constants gives.
-function chosen(node: Extract<OssieNode, {kind: 'case'}>): Constant|undefined {
-  const operand = node.operand ? constant(node.operand) : true;
-  const whens = node.whens.map(w => [constant(w.condition), constant(w.result)]);
-  const otherwise = node.else ? constant(node.else) : null;
-  if (operand === undefined || otherwise === undefined || whens.flat().includes(undefined)) return undefined;
-  const taken = whens.find(([c]) => c !== null && operand !== null && c === operand);
-  return taken ? taken[1]! : otherwise;
-}
-
-// The value a cast of a constant to a number type gives: a cast to an integer,
-// DECIMAL, or NUMERIC rounds half away from zero to its scale, which defaults
-// to 0 when omitted.
-function castConstant(node: Cast): Constant|undefined {
-  const x = constant(node.operand);
-  if (typeof x !== 'number') return x === null ? null : undefined;
-  switch (upperAscii(node.type.name.name)) {
-    case 'INTEGER':
-    case 'INT':
-    case 'BIGINT':
-      return roundAway(x);
-    case 'DECIMAL':
-    case 'NUMERIC':
-      return roundAway(x, Number(node.type.params[1] ?? 0));
-    case 'FLOAT':
-    case 'DOUBLE':
-      return x;
-    default:
-      return undefined;
+function exactComputed(name: string, v: readonly Decimal[]): Decimal|undefined {
+  switch (name) {
+    case '+': case '-': {
+      const [a, b, s] = alignDec(v[0], v[1]);
+      return cappedDec(name === '+' ? a + b : a - b, s);
+    }
+    case '*': {
+      if (v[0].scale + v[1].scale > MAX_DEC_SCALE) return undefined;
+      return cappedDec(v[0].unscaled * v[1].unscaled, v[0].scale + v[1].scale);
+    }
+    case '/': return divDec(v[0], v[1]);
+    case 'ABS': return {unscaled: v[0].unscaled < 0n ? -v[0].unscaled : v[0].unscaled, scale: v[0].scale};
+    case 'FLOOR': return intBoundDec(v[0], 'floor');
+    case 'CEIL': case 'CEILING': return intBoundDec(v[0], 'ceil');
+    case 'GREATEST': return v.reduce((a, b) => cmpDec(a, b) >= 0 ? a : b);
+    case 'LEAST': return v.reduce((a, b) => cmpDec(a, b) <= 0 ? a : b);
+    default: return undefined;
   }
 }
 
-// The value a call of a function in NUMBER_OPERATIONS, IF, IFF, COALESCE or
-// NULLIF gives from constants.
-function calledConstant(node: Call): Constant|undefined {
+function computed(name: string, values: readonly (EvalValue|undefined)[]): EvalValue|undefined {
+  if (values.some(v => v === undefined || v.kind === 'bool')) return undefined;
+  const ops = values as Array<Extract<EvalValue, {kind: 'int'|'dec'|'approx'|'null'}>>;
+  if (name === 'POWER') {
+    if (ops[0].value === null || ops[1].value === null) return APPROX_NULL;
+    const [a, b] = [toNum(ops[0].value), toNum(ops[1].value)];
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return undefined;
+    const res = Math.pow(a, b);
+    const nonZeroBase = isExactVal(ops[0]) ? ops[0].value.unscaled !== 0n : ops[0].value !== 0;
+    return !Number.isFinite(res) || (res === 0 && nonZeroBase) ? undefined : {kind: 'approx', value: res};
+  }
+  if (name === 'ROUND' || name === 'TRUNC' || name === 'TRUNCATE') {
+    let scaleBig = 0n;
+    if (ops.length === 2) {
+      if (ops[1].kind === 'dec' || ops[1].kind === 'approx') return undefined;
+      if (ops[1].value !== null) {
+        if (ops[1].value.scale !== 0 || ops[1].value.unscaled < MIN_INT64 || ops[1].value.unscaled > MAX_INT64) {
+          return undefined;
+        }
+        scaleBig = ops[1].value.unscaled;
+      }
+    }
+    if (ops[0].value === null || (ops.length === 2 && ops[1].value === null)) {
+      return ops[0].kind === 'approx' ? APPROX_NULL : ops[0].kind === 'null' ? UNTYPED_NULL : DEC_NULL;
+    }
+    if (isExactVal(ops[0])) {
+      const scaled = scaleExact(ops[0].value, scaleBig, name === 'ROUND');
+      const d = cappedDec(scaled.unscaled, scaled.scale);
+      return d ? {kind: 'dec', value: d} : undefined;
+    }
+    const exact = floatToExactDec(ops[0].value);
+    if (scaleBig >= BigInt(exact.scale)) return ops[0];
+    return approxVal(Number(decimalSql(scaleExact(exact, scaleBig, name === 'ROUND'))));
+  }
+  if (name === '%') {
+    if (ops.some(v => v.kind === 'approx')) return undefined;
+    const resKind: EvalValue['kind'] = ops.some(v => v.kind === 'dec') ? 'dec' :
+        ops.some(v => v.kind === 'int') ? 'int' : 'null';
+    if (ops[0].value === null || ops[1].value === null) return nullOf(resKind);
+    const [aVal, bVal] = [ops[0].value as Decimal, ops[1].value as Decimal];
+    if (bVal.unscaled === 0n) return undefined;
+    const [a, b, s] = alignDec(aVal, bVal);
+    const d = cappedDec(a % b, s);
+    return d ? {kind: resKind as 'int'|'dec', value: d} : undefined;
+  }
+  if (!NUMBER_OPERATIONS[name]) return undefined;
+  const isApprox = ops.some(v => v.kind === 'approx');
+  const exactKind: 'int'|'dec' =
+      name === '/' || name === 'FLOOR' || name === 'CEIL' || name === 'CEILING' || ops.some(v => v.kind === 'dec') ?
+          'dec' :
+          'int';
+  if (ops.some(v => v.value === null)) {
+    return isApprox ? APPROX_NULL : ops.some(isExactVal) ? nullOf(exactKind) : UNTYPED_NULL;
+  }
+  if (!isApprox) {
+    const d = exactComputed(name, ops.map(v => v.value as Decimal));
+    return d ? {kind: exactKind, value: d} : undefined;
+  }
+  const args = ops.map(v => toNum(v.value!));
+  if (args.some(a => !Number.isFinite(a))) return undefined;
+  return approxVal(NUMBER_OPERATIONS[name](...args));
+}
+
+// SQL:2003 9.3 SR 3c-d (SQL:2011 9.5 SR 3c-d): combines result branch types
+// of CASE, IF/IFF, and COALESCE. Returns undefined on incompatible mixes.
+function combineBranchKind(branches: readonly EvalValue[]): EvalValue['kind']|undefined {
+  let kind: EvalValue['kind'] = 'null';
+  for (const b of branches) {
+    if (b.kind === 'null') continue;
+    if (b.kind === 'bool') {
+      if (kind !== 'null' && kind !== 'bool') return undefined;
+      kind = 'bool';
+    } else {
+      if (kind === 'bool') return undefined;
+      if (b.kind === 'approx') kind = 'approx';
+      else if (b.kind === 'dec' && kind !== 'approx') kind = 'dec';
+      else if (kind === 'null') kind = 'int';
+    }
+  }
+  return kind;
+}
+
+function coerceBranch(picked: EvalValue, target: EvalValue['kind']): EvalValue|undefined {
+  if (picked.value === null) return nullOf(target);
+  if (target === 'bool' || target === 'int') return picked;
+  if (target === 'dec') return {kind: 'dec', value: picked.value as Decimal};
+  return picked.kind === 'approx' ? picked : approxVal(toNum(picked.value as Decimal));
+}
+
+function chosen(node: Extract<OssieNode, {kind: 'case'}>): EvalValue|undefined {
+  const operand = node.operand ? evalConstant(node.operand) : boolVal(true);
+  const whens = node.whens.map(w => [evalConstant(w.condition), evalConstant(w.result)]);
+  const otherwise = node.else ? evalConstant(node.else) : UNTYPED_NULL;
+  if (!operand || !otherwise || whens.flat().includes(undefined)) return undefined;
+  const pairs = whens as Array<[EvalValue, EvalValue]>;
+  const target = combineBranchKind([...pairs.map(([, r]) => r), otherwise]);
+  if (!target) return undefined;
+  if (node.operand && !combineBranchKind([operand, ...pairs.map(([c]) => c)])) return undefined;
+  let picked: EvalValue = otherwise;
+  let matched = false;
+  for (const [c, r] of pairs) {
+    if (!node.operand) {
+      if (isNumVal(c)) return undefined;
+      if (!matched && c.value === true) { picked = r; matched = true; }
+    } else if (!matched && operand.value !== null && c.value !== null) {
+      const eq = equalVal(c, operand);
+      if (eq === undefined) return undefined;
+      if (eq) { picked = r; matched = true; }
+    }
+  }
+  return coerceBranch(picked, target);
+}
+
+function castConstant(node: Cast): EvalValue|undefined {
+  if (node.type.name.quoted) return undefined;
+  const upper = upperAscii(node.type.name.name);
+  const params = node.type.params;
+  const x = evalConstant(node.operand);
+  if (!x) return undefined;
+  switch (upper) {
+    case 'INTEGER': case 'INT': case 'BIGINT': {
+      if (params.length > 0) return undefined;
+      if (x.value === null) return INT_NULL;
+      if (!isNumVal(x)) return undefined;
+      const d = isExactVal(x) ? x.value : floatToExactDec(x.value);
+      const scaled = scaleExact(d, 0n, true);
+      return scaled.scale === 0 && scaled.unscaled >= MIN_INT64 && scaled.unscaled <= MAX_INT64 ?
+          {kind: 'int', value: scaled} :
+          undefined;
+    }
+    case 'DECIMAL': case 'NUMERIC': {
+      if (params.length > 2 || params.some(n => !/^\d+$/.test(n))) return undefined;
+      if (params.length > 0 && (node.try || !decimal(params))) return undefined;
+      if (x.value === null) return DEC_NULL;
+      if (!isNumVal(x)) return undefined;
+      const places = Number(params[1] ?? '0');
+      const maxIntDigits = params.length > 0 ? Number(params[0]) - places : 29;
+      const d = isExactVal(x) ? x.value : floatToExactDec(x.value);
+      const scaled = scaleExact(d, BigInt(places), true);
+      if (decIntDigits(scaled) > maxIntDigits) return undefined;
+      const res = cappedDec(scaled.unscaled, scaled.scale);
+      return res ? {kind: 'dec', value: res} : undefined;
+    }
+    case 'FLOAT': case 'DOUBLE': {
+      if (params.length > 0) return undefined;
+      if (x.value === null) return APPROX_NULL;
+      return isNumVal(x) ? approxVal(toNum(x.value)) : undefined;
+    }
+    case 'BOOLEAN': {
+      if (params.length > 0) return undefined;
+      if (x.value === null) return BOOL_NULL;
+      return x.kind === 'bool' ? x : undefined;
+    }
+    default: return undefined;
+  }
+}
+
+function calledConstant(node: Call): EvalValue|undefined {
   const name = upperAscii(node.name.name);
   const [fewest, most] = arity(name) ?? [1, 0];
   if (node.name.quoted || node.over || node.filter || node.distinct || node.star ||
-      node.args.length < fewest || node.args.length > most) {
-    return undefined;
+      node.args.length < fewest || node.args.length > most) return undefined;
+  const raw = node.args.map(evalConstant);
+  if (raw.includes(undefined)) return undefined;
+  const values = raw as EvalValue[];
+  if (name === 'IF' || name === 'IFF') {
+    if (isNumVal(values[0])) return undefined;
+    const target = combineBranchKind([values[1], values[2]]);
+    return target ? coerceBranch(values[0].value === true ? values[1] : values[2], target) : undefined;
   }
-  const values = node.args.map(constant);
-  if (values.includes(undefined)) return undefined;
-  switch (name) {
-    case 'IF':
-    case 'IFF':
-      return values[0] === true ? values[1] : values[2];
-    case 'COALESCE':
-      return values.find(v => v !== null) ?? null;
-    case 'NULLIF':
-      return values[0] === values[1] ? null : values[0];
-    default:
-      return computed(name, values);
+  if (name === 'COALESCE') {
+    const target = combineBranchKind(values);
+    return target ? coerceBranch(values.find(v => v.value !== null) ?? UNTYPED_NULL, target) : undefined;
   }
+  if (name === 'NULLIF') {
+    const [a, b] = values;
+    if (!combineBranchKind([a, b])) return undefined;
+    if (a.value === null || b.value === null) return a;
+    const eq = equalVal(a, b);
+    if (eq === undefined) return undefined;
+    if (!eq) return a;
+    return nullOf(a.kind);
+  }
+  return computed(name, values);
 }
 
 // `v` as an SQL number literal: a whole number within INT64's range in full,
@@ -721,12 +1135,21 @@ class Translator {
   readonly reminders = new Set<Reminder>();
   // Count of bare entity fields qualified while expanding an entity metric inside AGG.
   private qualifiedFields = 0;
+  private readonly typeCache: TypeCache = new WeakMap();
 
   constructor(
       private readonly text: string,
       private readonly opts: OssieTranslateOptions = {},
       private readonly qualifyBare?: {entity: string; fields: DeclaredNames},
       private readonly target: OssieTarget = 'BIGQUERY') {}
+
+  private typeOf(node: OssieNode): string|undefined {
+    return visibleType(node, this.target, this.typeCache, this.opts.expandAgg);
+  }
+
+  private unseen(node: OssieNode): boolean {
+    return this.typeOf(node) === undefined && unwrapped(node).kind !== 'literal';
+  }
 
   private get engine(): string {
     return this.target === 'SPANNER' ? 'Spanner' : 'BigQuery';
@@ -790,7 +1213,7 @@ class Translator {
         // A literal NULL takes the type the other value visibly has.
         const sides = [node.left, node.right];
         const [l, r] = this.stamped(sides, true).map((o, i) =>
-            o.sql === 'NULL' ? typed(o, visibleType(sides[1 - i], this.target) ?? refuse(`${node.op} on NULL`)) : o);
+            o.sql === 'NULL' ? typed(o, this.typeOf(sides[1 - i]) ?? refuse(`${node.op} on NULL`)) : o);
         return predicate(`${at(l, ADD)} ${node.op} ${at(r, ADD)}`);
       }
       case 'between': {
@@ -838,6 +1261,7 @@ class Translator {
         const what = `EXTRACT with part '${node.field.written}'`;
         const part = EXTRACT_PARTS[upperAscii(node.field.name)] ?? refuse(what);
         this.refuseShortPartOfDate(what, part, [node.operand]);
+        this.refuseTimeOperand(what, [node.operand], true, part);
         if (part === 'DAYOFWEEK') {
           return {sql: `MOD(${this.extracted(part, node.operand)} + 5, 7) + 1`, prec: ADD};
         }
@@ -869,9 +1293,9 @@ class Translator {
   private stamped(
       nodes: readonly OssieNode[], compared = false,
       promoteDate = false): Out[] {
-    const types = nodes.map(n => visibleType(n, this.target));
+    const types = nodes.map(n => this.typeOf(n));
     // A literal NULL is no column.
-    const unknown = nodes.some(n => isUnseen(n, this.target));
+    const unknown = nodes.some(n => this.unseen(n));
     const compareDate = this.target === 'BIGQUERY' && compared && unknown &&
         !types.includes('TIMESTAMP') && types.some(t => t === 'DATE' || t === 'DATETIME');
     if (compareDate) this.reminders.add('BIGQUERY_COMPARE_DATE');
@@ -883,8 +1307,13 @@ class Translator {
     const asDate = this.target === 'SPANNER' && to === 'TIMESTAMP' && !types.includes('TIMESTAMP');
     return nodes.map((n, i) => {
       if (!to || types[i] === to) return this.out(n);
-      if (this.target !== 'SPANNER') return atom(`CAST(${this.out(n).sql} AS ${to})`);
-      if (asDate && isUnseen(n, this.target)) {
+      if (this.target !== 'SPANNER') {
+        if (types[i] === 'TIME') {
+          refuse(`a TIME beside a ${to}, since BigQuery cannot cast TIME to ${to}`);
+        }
+        return atom(`CAST(${this.out(n).sql} AS ${to})`);
+      }
+      if (asDate && this.unseen(n)) {
         this.reminders.add('SPANNER_COMPARE_DATE');
         return atom(`TIMESTAMP(${this.out(n).sql}, 'UTC')`);
       }
@@ -895,11 +1324,11 @@ class Translator {
   // `node` as a Spanner TIMESTAMP in UTC (DATE or zoneless text read in UTC;
   // unseen columns keep CAST with a reminder).
   private spannerTimestamp(node: OssieNode, safe = false, rendered?: string): string {
-    const type = visibleType(node, 'SPANNER');
+    const type = this.typeOf(node);
     const x = rendered ?? this.out(node).sql;
     if (type === 'DATE') return `${safe ? 'SAFE.' : ''}TIMESTAMP(${x}, 'UTC')`;
     if (type === 'STRING') return this.spannerTextTimestamp(node, x, safe);
-    if (isUnseen(node, 'SPANNER')) this.reminders.add('SPANNER_CAST_TIMESTAMP');
+    if (this.unseen(node)) this.reminders.add('SPANNER_CAST_TIMESTAMP');
     return `${safe ? 'SAFE_CAST' : 'CAST'}(${x} AS TIMESTAMP)`;
   }
 
@@ -917,19 +1346,19 @@ class Translator {
   }
 
   private spannerDate(node: OssieNode, safe = false, rendered?: string): string {
-    const type = visibleType(node, 'SPANNER');
+    const type = this.typeOf(node);
     const x = rendered ?? this.out(node).sql;
     if (type === 'DATE') return x;
     if (type === 'TIMESTAMP') return `${safe ? 'SAFE.' : ''}DATE(${x}, 'UTC')`;
     if (isTimestampString(node)) return `DATE(${this.spannerTextTimestamp(node, x, safe)}, 'UTC')`;
-    if (isUnseen(node, 'SPANNER')) this.reminders.add('SPANNER_CAST_DATE');
+    if (this.unseen(node)) this.reminders.add('SPANNER_CAST_DATE');
     return `${safe ? 'SAFE_CAST' : 'CAST'}(${x} AS DATE)`;
   }
 
   private extracted(part: string, node: OssieNode): string {
     const x = this.out(node);
     if (this.target !== 'SPANNER') return `EXTRACT(${part} FROM ${x.sql})`;
-    const type = visibleType(node, 'SPANNER');
+    const type = this.typeOf(node);
     if (type === 'STRING') {
       if (SHORT_PARTS.has(part) || isTimestampString(node) || unwrapped(node).kind !== 'literal') {
         return `EXTRACT(${part} FROM ${this.spannerTextTimestamp(node, x.sql, false)} AT TIME ZONE 'UTC')`;
@@ -937,7 +1366,7 @@ class Translator {
       return `EXTRACT(${part} FROM CAST(${x.sql} AS DATE))`;
     }
     const utc = type === 'TIMESTAMP' || (type === undefined && SHORT_PARTS.has(part));
-    if (!utc && isUnseen(node, 'SPANNER')) this.reminders.add('SPANNER_EXTRACT');
+    if (!utc && this.unseen(node)) this.reminders.add('SPANNER_EXTRACT');
     return `EXTRACT(${part} FROM ${utc ? `${at(x, ATOM)} AT TIME ZONE 'UTC'` : x.sql})`;
   }
 
@@ -958,15 +1387,22 @@ class Translator {
   // keeps the first n characters of the text.
   private cast(node: Cast): Out {
     const fn = node.try ? 'SAFE_CAST' : 'CAST';
-    const params = node.type.params;
+    const rawParams = node.type.params;
     const upper = upperAscii(node.type.name.name);
     if (this.target === 'SPANNER') {
       const what = `${node.try ? 'TRY_CAST' : 'CAST'} to ${this.written(node.type)}`;
       if (SPANNER_TYPE_REASONS[upper]) refuse(`${what}, ${SPANNER_TYPE_REASONS[upper]}`);
-      if ((upper === 'DECIMAL' || upper === 'NUMERIC') && params.length > 0) {
+      if ((upper === 'DECIMAL' || upper === 'NUMERIC') && rawParams.length > 0) {
         refuse(`${what}, since Spanner GoogleSQL's NUMERIC takes no precision or scale`);
       }
     }
+    // SQL:2003 Core default precisions (6.1 SR 30-31, CR 3-4): TIME(0) and
+    // TIMESTAMP(6) match bare TIME and TIMESTAMP in SQL:2003 Core (Spanner
+    // already rejected TIME above).
+    const defaultTemporalPrecision = rawParams.length === 1 && /^\d+$/.test(rawParams[0]) &&
+        ((upper === 'TIME' && BigInt(rawParams[0]) === 0n) ||
+         (upper === 'TIMESTAMP' && BigInt(rawParams[0]) === 6n));
+    const params = defaultTemporalPrecision ? [] : rawParams;
     const named = CAST_TYPES[upper];
     const type = named === 'NUMERIC' && params.length ? decimal(params) : named;
     const sizes = type === 'STRING' ? 1 : type?.endsWith('NUMERIC') ? 2 : 0;
@@ -975,11 +1411,14 @@ class Translator {
     if (!type || params.length > sizes || params.some(n => !/^\d+$/.test(n)) || node.try && sizes === 2 && params.length) {
       refuse(`${node.try ? 'TRY_CAST' : 'CAST'} to ${this.written(node.type)}`);
     }
+    if (type === 'DATE' || type === 'TIMESTAMP' || type === 'DATETIME') {
+      this.refuseTimeOperand(`${node.try ? 'TRY_CAST' : 'CAST'} to ${this.written(node.type)}`, [node.operand]);
+    }
     if (type === 'TIMESTAMP') this.addTimestampReminder();
     if (this.target === 'SPANNER' && type === 'TIMESTAMP') return atom(this.spannerTimestamp(node.operand, node.try));
     if (this.target === 'SPANNER' && type === 'DATE') return atom(this.spannerDate(node.operand, node.try));
-    const opType = visibleType(node.operand, this.target);
-    const unseen = isUnseen(node.operand, this.target);
+    const opType = this.typeOf(node.operand);
+    const unseen = this.unseen(node.operand);
     const x = this.out(node.operand).sql;
     if (NUMBER_TYPES.has(type) && (opType === 'STRING' || unseen)) {
       this.reminders.add('CAST_STRING_TO_NUMBER');
@@ -1097,13 +1536,25 @@ class Translator {
       node.over && !AGGREGATES.has(name) && !WINDOW_FUNCTIONS.has(name) && 'with OVER',
       !node.over && WINDOW_FUNCTIONS.has(name) && 'without OVER',
       node.over?.frame && FRAMELESS.has(name) && 'with a frame', node.over && UNWINDOWED.has(name) && 'with OVER',
+      this.target === 'BIGQUERY' && node.over && node.over.orderBy.length === 0 &&
+          BIGQUERY_ORDERED_WINDOWS.has(name) &&
+          'over a window without ORDER BY, since BigQuery requires ORDER BY there',
       ordered && PERCENTILES.has(name) && 'over a window with ORDER BY or a frame',
       ordered && node.distinct && 'with DISTINCT over a window with ORDER BY or a frame',
       node.over && node.distinct && UNDISTINCT.has(name) && 'with DISTINCT and OVER',
     ].find(c => c);
     if (clause) refuse(`${fn} ${clause}`);
-    // HOUR, MINUTE and SECOND read the part they are named for.
+    if (this.target === 'BIGQUERY' && (name === 'LAG' || name === 'LEAD') &&
+        node.args.length === 3 && !isConstantExpr(node.args[2])) {
+      refuse(`${fn} with non-constant default ${this.written(node.args[2])}, since BigQuery takes only a constant there`);
+    }
+    // HOUR, MINUTE and SECOND read the part they are named for; YEAR through
+    // DAYOFYEAR read date parts that BigQuery rejects on TIME.
     this.refuseShortPartOfDate(fn, name, node.args);
+    if (EXTRACTED.has(name)) this.refuseTimeOperand(fn, node.args, true, name);
+    if (name === 'TO_CHAR' || name === 'TO_DATE' || name === 'TO_TIMESTAMP') {
+      this.refuseTimeOperand(fn, [node.args[0]]);
+    }
     this.remind(node, name);
     // TO_CHAR, TO_DATE and TO_TIMESTAMP with two arguments take a format.
     if (PERCENTILES.has(name) || (name.startsWith('TO_') && node.args.length === 2)) {
@@ -1118,7 +1569,7 @@ class Translator {
       }
       if (EXTRACTED.has(name)) return atom(this.extracted(name, node.args[0]));
       if (name === 'TO_TIMESTAMP' && node.args.length === 1) {
-        const type = visibleType(node.args[0], 'SPANNER');
+        const type = this.typeOf(node.args[0]);
         if (type === 'TIMESTAMP') return this.out(node.args[0]);
         if (type === 'DATE') return atom(this.spannerTimestamp(node.args[0]));
         return atom(this.spannerTextTimestamp(node.args[0], this.out(node.args[0]).sql, false));
@@ -1129,9 +1580,9 @@ class Translator {
         const args = this.args(node, name);
         const idx = name === 'DATE_TRUNC' ? 1 : 2;
         const date = node.args[idx];
-        const type = visibleType(date, 'SPANNER');
-        const ts = spannerDateArgIsTimestamp(name, args[0].sql, date);
-        if (!ts && isUnseen(date, 'SPANNER')) {
+        const type = this.typeOf(date);
+        const ts = spannerDateArgIsTimestamp(name, args[0].sql, date, this.typeCache);
+        if (!ts && this.unseen(date)) {
           this.reminders.add(
               name === 'DATE_TRUNC' ? 'SPANNER_DATE_TRUNC' :
               args[0].sql === 'DAY' || args[0].sql === 'WEEK' ? 'SPANNER_DATEADD_DAYS' : 'SPANNER_DATEADD_MONTHS');
@@ -1163,10 +1614,10 @@ class Translator {
   private bigQueryDateDiff(node: Call): string {
     const part = this.part(node, PARTS.DATEDIFF);
     const pair = [node.args[1], node.args[2]];
-    if (pair.some(n => isUnseen(n, 'BIGQUERY'))) this.reminders.add('BIGQUERY_DATEDIFF');
+    if (pair.some(n => this.unseen(n))) this.reminders.add('BIGQUERY_DATEDIFF');
     if (LONG_PARTS.has(part)) {
       const [a, b] = pair.map(raw => isNullLiteral(raw) ? 'NULL' :
-          visibleType(raw, 'BIGQUERY') === 'DATE' ? this.out(raw).sql : `CAST(${this.out(raw).sql} AS DATE)`);
+          this.typeOf(raw) === 'DATE' ? this.out(raw).sql : `CAST(${this.out(raw).sql} AS DATE)`);
       return `DATE_DIFF(${b}, ${a}, ${part})`;
     }
     const [start, end] = this.stamped(pair, true, true);
@@ -1221,7 +1672,7 @@ class Translator {
   }
 
   private checkMod(operands: readonly OssieNode[]): void {
-    if (operands.some(o => visibleType(o, this.target) === 'FLOAT64' || isUnseen(o, this.target))) {
+    if (operands.some(o => this.typeOf(o) === 'FLOAT64' || this.unseen(o))) {
       this.reminders.add('MOD_FLOAT');
     }
   }
@@ -1231,7 +1682,7 @@ class Translator {
   private spannerDateDiff(node: Call): string {
     const part = this.part(node, PARTS.DATEDIFF);
     const pair = [node.args[1], node.args[2]];
-    const types = pair.map(n => visibleType(n, 'SPANNER'));
+    const types = pair.map(n => this.typeOf(n));
     if (SHORT_PARTS.has(part)) {
       const [a, b] = pair.map((n, i) =>
           types[i] === 'DATE' ? `TIMESTAMP(${this.out(n).sql}, 'UTC')` :
@@ -1285,12 +1736,12 @@ class Translator {
       }
     }
     if (name === 'NULLIF' && node.args.length === 2 && !isNullLiteral(node.args[0])) {
-      const t0 = visibleType(node.args[0], this.target);
-      const t1 = visibleType(node.args[1], this.target);
+      const t0 = this.typeOf(node.args[0]);
+      const t1 = this.typeOf(node.args[1]);
       if ((t1 === 'TIMESTAMP' && t0 !== 'TIMESTAMP') ||
           (this.target === 'BIGQUERY' &&
-              ((t0 === 'DATE' && (t1 === 'DATETIME' || isUnseen(node.args[1], 'BIGQUERY'))) ||
-               (isUnseen(node.args[0], 'BIGQUERY') && t1 === 'DATETIME')))) {
+              ((t0 === 'DATE' && (t1 === 'DATETIME' || this.unseen(node.args[1]))) ||
+               (this.unseen(node.args[0]) && t1 === 'DATETIME')))) {
         this.reminders.add('NULLIF_PROMOTE');
       }
     }
@@ -1310,15 +1761,16 @@ class Translator {
     // a day of a TIMESTAMP. Both targets handle long-part DATEDIFF over DATE
     // values instead.
     if (name === 'DATEADD' && LONG_PARTS.has(part)) {
-      if (dates.some(d => visibleType(d, this.target) === 'TIMESTAMP' ||
+      if (dates.some(d => this.typeOf(d) === 'TIMESTAMP' ||
           (this.target === 'SPANNER' && isTimestampString(d)))) {
         refuse(`${what} of a TIMESTAMP, since ${this.engine} takes no part longer than DAY there`);
       }
-      if (this.target === 'BIGQUERY' && isUnseen(dates[0], 'BIGQUERY')) {
+      if (this.target === 'BIGQUERY' && this.unseen(dates[0])) {
         this.reminders.add('BIGQUERY_DATEADD_LONG');
       }
     }
     this.refuseShortPartOfDate(what, part, dates, name === 'DATEDIFF');
+    this.refuseTimeOperand(what, dates, name === 'DATE_PART', part);
     // DATE_PART is the other syntax of EXTRACT.
     if (name === 'DATE_PART' && PART_REMINDERS[part]) {
       this.reminders.add(PART_REMINDERS[part]);
@@ -1333,13 +1785,24 @@ class Translator {
   private refuseShortPartOfDate(
       what: string, part: string, dates: readonly OssieNode[], isDateDiff = false): void {
     if (!SHORT_PARTS.has(part)) return;
-    const types = dates.map(d => visibleType(d, this.target));
+    const types = dates.map(d => this.typeOf(d));
     if (types.includes('DATE') && types.every((t, i) => t === 'DATE' || isNullLiteral(dates[i]))) {
       refuse(`${what} of a DATE, since ${this.engine} takes no part shorter than DAY there`);
     }
-    const hasUnseen = dates.some(d => isUnseen(d, this.target));
+    const hasUnseen = dates.some(d => this.unseen(d));
     const warn = hasUnseen && (!isDateDiff || this.target === 'SPANNER' || types.every(t => t === undefined));
     if (warn) this.reminders.add('SHORT_PART_DATE');
+  }
+
+  // Refuses `what` on BigQuery when any operand is visibly TIME. When
+  // `allowSubDay` is set, sub-day parts in SHORT_PARTS remain allowed on TIME.
+  private refuseTimeOperand(
+      what: string, operands: readonly OssieNode[],
+      allowSubDay = false, part?: string): void {
+    if (this.target !== 'BIGQUERY' || (allowSubDay && part && SHORT_PARTS.has(part))) return;
+    if (!operands.some(o => this.typeOf(o) === 'TIME')) return;
+    refuse(`${what} of a TIME, since BigQuery takes no ${
+        allowSubDay ? 'part of DAY or longer' : 'TIME'} there`);
   }
 
   // The literal for `node` where BigQuery takes only a literal, which a
@@ -1348,16 +1811,38 @@ class Translator {
   // number keeps the digits a literal writes, so it stays exact past 2^53, and
   // 1e2 becomes 100. Any other number keeps a literal's text.
   private literal(node: OssieNode, what: string, least: number, whole: boolean): string {
-    const n = unwrapped(node);
+    let n = unwrapped(node);
+    while (n.kind === 'unary' && n.op === '+') n = unwrapped(n.operand);
     const text = n.kind === 'literal' && n.type === 'number' ? n.text : undefined;
     const digits = text !== undefined && /^\d+$/.test(text) ? text : undefined;
-    const v = constant(node);
+    const ev = evalConstant(node);
+    if (ev && isExactVal(ev) && ev.value !== null) {
+      const v = ev.value;
+      const ok = cmpDec(v, {unscaled: BigInt(least), scale: 0}) >= 0 &&
+          (!whole || (v.scale === 0 && v.unscaled <= MAX_INT64));
+      if (!ok) {
+        refuse(`${what} ${this.written(node)}, since BigQuery takes only a literal ${whole ? 'INT64' : 'number'} of ${
+            least} or more there`);
+      }
+      // BigQuery rejects bare integer literals above INT64_MAX; emit a FLOAT64
+      // literal for RANGE frame offsets past INT64_MAX.
+      if (!whole && v.scale === 0 && v.unscaled > MAX_INT64) {
+        return text !== undefined && text.includes('.') ? text : `${decimalSql(v)}.0`;
+      }
+      return digits ?? (v.scale === 0 || text === undefined ? decimalSql(v) : text);
+    }
+    const v = ev?.kind === 'approx' && ev.value !== null ? ev.value : undefined;
     if (typeof v !== 'number' || !Number.isFinite(v) || v < least ||
-        whole && !(digits ? BigInt(digits) < 2n ** 63n : Number.isInteger(v) && Math.abs(v) < 2 ** 63)) {
+        whole && !(Number.isInteger(v) && Math.abs(v) < 2 ** 63)) {
       refuse(`${what} ${this.written(node)}, since BigQuery takes only a literal ${whole ? 'INT64' : 'number'} of ${
           least} or more there`);
     }
-    return digits ?? (Number.isInteger(v) || text === undefined ? numberSql(v) : text);
+    if (Number.isInteger(v) && Math.abs(v) < 2 ** 63) {
+      if (whole || text === undefined) return numberSql(v);
+      const td = parseDecimal(text);
+      if (isDecimal(td) && td.scale === 0 && td.unscaled === BigInt(v)) return numberSql(v);
+    }
+    return text ?? numberSql(v);
   }
 
   // `node`, TO_CHAR, or TO_DATE or TO_TIMESTAMP with a format, named `name`.
@@ -1385,13 +1870,13 @@ class Translator {
       if (name === 'TO_DATE') {
         return timed ? `DATE(PARSE_TIMESTAMP(${f}, ${x}, 'UTC'), 'UTC')` : `PARSE_DATE(${f}, ${x})`;
       }
-      const vType = visibleType(value, 'SPANNER');
+      const vType = this.typeOf(value);
       if (!timed && vType === 'DATE') return `FORMAT_DATE(${f}, ${x})`;
       if (vType === 'TIMESTAMP') return `FORMAT_TIMESTAMP(${f}, ${x}, 'UTC')`;
       if (vType === 'DATE' || vType === 'STRING') {
         return `FORMAT_TIMESTAMP(${f}, ${this.spannerTimestamp(value, false, x)}, 'UTC')`;
       }
-      if (isUnseen(value, 'SPANNER')) this.reminders.add('SPANNER_TO_CHAR');
+      if (this.unseen(value)) this.reminders.add('SPANNER_TO_CHAR');
       return `FORMAT_TIMESTAMP(${f}, CAST(${x} AS TIMESTAMP))`;
     }
     if (name === 'TO_TIMESTAMP') return `PARSE_TIMESTAMP(${f}, ${x})`;
@@ -1414,13 +1899,17 @@ class Translator {
     const x = this.aggregated(node, this.out(within ? order![0].expr : node.args[0]).sql);
     const fraction = node.args.at(-1)!;
     const p = name === 'MEDIAN' ? '0.5' : this.literal(fraction, `${fn} with the fraction`, 0, false);
-    if (Number(p) > 1) refuse(`${fn} with the fraction ${this.written(fraction)}, since a fraction is at most 1`);
+    const ev = name === 'MEDIAN' ? undefined : evalConstant(fraction);
+    if (compareUnsignedToOne(p) > 0 || (ev?.kind === 'approx' && ev.value !== null && ev.value > 1)) {
+      refuse(`${fn} with the fraction ${this.written(fraction)}, since a fraction is at most 1`);
+    }
     if (node.over) return `${name === 'PERCENTILE_DISC' ? name : 'PERCENTILE_CONT'}(${x}, ${p})`;
     if (name !== 'APPROX_PERCENTILE') this.reminders.add('PERCENTILE');
-    const [digits, exponent = '0'] = p.split(/e/i);
-    const places = Math.max(2, (digits.split('.')[1] ?? '').length - Number(exponent));
-    if (places > 5) refuse(`${fn} with a fraction of more than 5 decimal places`);
-    return `APPROX_QUANTILES(${x}, ${10 ** places})[OFFSET(${Math.round(Number(p) * 10 ** places)})]`;
+    const pd = parseDecimal(p);
+    if (!isDecimal(pd) || pd.scale > 5) refuse(`${fn} with a fraction of more than 5 decimal places`);
+    const places = Math.max(2, pd.scale);
+    const offset = pd.unscaled * (10n ** BigInt(places - pd.scale));
+    return `APPROX_QUANTILES(${x}, ${10 ** places})[OFFSET(${offset})]`;
   }
 
   // The OVER clause of `over`, the window of a call of `name`, with each
@@ -1435,7 +1924,7 @@ class Translator {
     // A ROWS offset, and a RANGE offset beside an ORDER BY value that is
     // visibly an INT64, is an INT64. BigQuery takes no RANGE offset beside an
     // ORDER BY value that is visibly not a number.
-    const key = over.orderBy.length === 1 ? visibleType(over.orderBy[0].expr, 'BIGQUERY') : undefined;
+    const key = over.orderBy.length === 1 ? this.typeOf(over.orderBy[0].expr) : undefined;
     const whole = frame?.unit === 'ROWS' || key === 'INT64';
     const offsetSql = (expr: OssieNode) => frame?.unit === 'RANGE' && key && !NUMBER_TYPES.has(key) ?
         refuse(`the frame offset ${this.written(expr)}, since BigQuery takes no RANGE offset beside an ORDER BY value of type ${key}`) :

@@ -759,9 +759,9 @@ export function loadProfileFile(
 export type DialectLoad =
     Pick<
         LoadOptions,
-        'sourceDialects'|'assumedDialects'|'thirdPartyImport'|'fieldTextChecked'|
-        'joinKeysChecked'|'transpileOutcomes'|'siblingProfiles'|
-        'messageFlavor'>&{
+        'sourceDialects'|'assumedDialects'|'thirdPartyImport'|'importFlags'|
+        'fieldTextChecked'|'joinKeysChecked'|'transpileOutcomes'|
+        'siblingProfiles'|'messageFlavor'>&{
       sourceDatabases?: ReadonlyMap<string, string>;
       readWithoutDialect?: boolean;
     };
@@ -2508,19 +2508,35 @@ export function fieldsOnTables(model: SemanticModel, withUnread = false):
   });
 }
 
+// Double-quotes a CLI flag value when it is empty or holds whitespace or shell
+// metacharacters, avoiding single quotes inside single-quoted command hints.
+function quoteShellArg(value: string): string {
+  if (/^[A-Za-z0-9_./:@+-]+$/.test(value)) return value;
+  return `"${value.replace(/[\\"$`]/g, '\\$&')}"`;
+}
+
 // The import command, ending in `flags`, that keeps the model file of `model`
 // in its own flavor: `--flavor google` for a Google model, `--flavor ossie` for
 // a vanilla one, and both flavors when no model is known. Push reads only files
 // written for kcmd, so the command takes `--input first-party`. A third-party
 // import names the command for the file it imports instead, which reads that
-// file as another product's.
+// file as another product's. Active `--source-prefix` and `--out` flags from
+// `kcmd import` are preserved so following the command writes to the same
+// target and keeps source completion.
 export function importCommand(
     flags: string,
-    model?: Pick<SemanticModel, 'version'|'thirdPartyImport'>): string {
+    model?: Pick<SemanticModel, 'version'|'thirdPartyImport'|'importFlags'>):
+    string {
   const flavor =
       model?.version === undefined ? '<ossie|google>' : flavorOf(model.version);
   const input = model?.thirdPartyImport ? '' : ' --input first-party';
-  return `kcmd import <file>${input} --flavor ${flavor} ${flags}`;
+  const prefix = model?.importFlags?.sourcePrefix ?
+      ` --source-prefix ${quoteShellArg(model.importFlags.sourcePrefix)}` :
+      '';
+  const out = model?.importFlags?.out ?
+      ` --out ${quoteShellArg(model.importFlags.out)}` :
+      '';
+  return `kcmd import <file>${input} --flavor ${flavor}${prefix}${out} ${flags}`;
 }
 
 // Target dialects to translate into for `profile` of `model`, matching its
@@ -2627,7 +2643,9 @@ export interface TranspileAdviceContext {
 // ("add one with '<command>'", followed by the first blocking import error in
 // `outcomes` when present), or undefined when translation produces none.
 export function transpileAdvice(
-    model: Pick<SemanticModel, 'entities'|'version'|'thirdPartyImport'|'profiles'>,
+    model: Pick<
+        SemanticModel,
+        'entities'|'version'|'thirdPartyImport'|'importFlags'|'profiles'>,
     document: string,
     node: Pick<Field, 'sql'|'dialects'|'expression'|'importedExpression'|'importedDialect'>,
     outcomes?: TranspileOutcomes, ctx?: TranspileAdviceContext,

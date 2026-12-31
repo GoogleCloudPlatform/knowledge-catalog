@@ -57,3 +57,4 @@ EDGE TABLES (
 
 -- warnings --
 -- entity 'Person' is a supertype in a class hierarchy; its metadata is dropped (a supertype is only a LABEL on its subtypes, and BigQuery accepts OPTIONS only on a table's DEFAULT LABEL)
+-- entities 'Customer' and 'Manager' are multiple root node tables; GRAPH_EXPAND and BQ.SHOW_GRAPH_EXPAND_SCHEMA fail without start_node on a graph with multiple roots, so pass start_node to read its measures

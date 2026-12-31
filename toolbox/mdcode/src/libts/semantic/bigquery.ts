@@ -20,8 +20,8 @@
 // See: https://docs.cloud.google.com/bigquery/docs/graph-measures
 //
 
-import {generateGraphDdl, GenerateResult, GraphEngine, loneColumn, MetricPlacementInput, nodeKey, parseLoneColumn, physicalColumn, PlacedMetrics, quoteExpressionIdentifier} from './graph_ddl';
-import {AiContext, Entity, expressionForDialect, Field, isTimeDimension, Metric, SemanticModel,} from './ir';
+import {generateGraphDdl, GenerateResult, GraphElement, GraphEngine, loneColumn, MetricPlacementInput, nodeKey, parseLoneColumn, physicalColumn, PlacedMetrics, quoteExpressionIdentifier} from './graph_ddl';
+import {AiContext, Entity, expressionForDialect, Field, isTimeDimension, Metric, referencedSide, SemanticModel,} from './ir';
 import {entitiesWord, entityWord, listed} from './loader';
 import {declaredName, QuotedMatch} from './names';
 import {resolveKeyOrJoinField} from './resolve_profiles';
@@ -47,9 +47,12 @@ export type {GenerateResult};
  * table. BigQuery creates such a graph, and then GRAPH_EXPAND and
  * BQ.SHOW_GRAPH_EXPAND_SCHEMA fail on it. GQL queries still read its node
  * properties. When the graph has measures, the warning adds that none of them
- * can be read, because only GRAPH_EXPAND reads measures. It also warns when
- * the graph has a self-relationship and at least one measure, because
- * GRAPH_EXPAND and BQ.SHOW_GRAPH_EXPAND_SCHEMA can fail with a cycle error.
+ * can be read, because only GRAPH_EXPAND reads measures. When the graph has
+ * measures, it also warns on directed relationship cycles, multiple root node
+ * tables (where GRAPH_EXPAND and BQ.SHOW_GRAPH_EXPAND_SCHEMA fail without
+ * `start_node`), and distinct node keys, properties, or measures whose
+ * flattened `<entity>_<property>` column aliases collide case-insensitively
+ * under default flattened expansion (`flatten_results => TRUE`).
  *
  * Throws when the model yields no valid node table -- it declares no entities,
  * every entity is abstract or extended by another, or every leaf lacks a KEY
@@ -58,10 +61,12 @@ export type {GenerateResult};
  */
 export function generatePropertyGraph(
     model: SemanticModel, opts: GenerateOptions = {}): GenerateResult {
-  const result = generateGraphDdl(model, bigQueryEngine(opts));
+  const placedAliases = new Map<string, PlacedAliases>();
+  const result = generateGraphDdl(model, bigQueryEngine(opts, placedAliases));
   const nodes = result.elements.filter(e => e.kind === 'node');
+  const hasEdges = result.elements.some(e => e.kind === 'edge');
   const hasMeasures = nodes.some(e => e.measures.length);
-  if (nodes.length > 1 && !result.elements.some(e => e.kind === 'edge')) {
+  if (nodes.length > 1 && !hasEdges) {
     const unread = hasMeasures ?
         ', and its measures cannot be read because only GRAPH_EXPAND reads ' +
             'them' :
@@ -72,31 +77,222 @@ export function generatePropertyGraph(
         `BQ.SHOW_GRAPH_EXPAND_SCHEMA fail on the graph${unread}; ` +
         `declare at least one relationship`);
   }
-  const selfEdges = result.elements.filter(
-      e => e.kind === 'edge' && e.references.length === 2 &&
-          e.references[0].entity === e.references[1].entity);
-  if (selfEdges.length && hasMeasures) {
-    const selfEntities = [...new Set(selfEdges.map(e => e.references[0].entity))];
-    const noun = selfEntities.length === 1 ? entityWord(model) :
-                                             entitiesWord(model);
-    const subject = selfEdges.length === 1 ? 'a self-relationship references' :
-                                             'self-relationships reference';
-    result.warnings.push(
-        `${subject} ${noun} ${listed(selfEntities.map(name => `'${name}'`))}, ` +
-        `so GRAPH_EXPAND and BQ.SHOW_GRAPH_EXPAND_SCHEMA can fail with a ` +
-        `cycle error on the graph, and measures in the graph may not be ` +
-        `readable because only GRAPH_EXPAND reads them`);
+  if (hasMeasures) {
+    const graph = buildExpansionGraph(model, result.elements);
+    const cycleWarning = directedCycleWarning(model, graph);
+    if (cycleWarning) result.warnings.push(cycleWarning);
+    if (hasEdges) {
+      const rootWarning = multipleRootsWarning(model, graph);
+      if (rootWarning) result.warnings.push(rootWarning);
+    }
+    result.warnings.push(...flattenedAliasWarnings(nodes, placedAliases));
   }
   return result;
 }
 
+const CYCLE_SUFFIX =
+    'so GRAPH_EXPAND and BQ.SHOW_GRAPH_EXPAND_SCHEMA can fail with a cycle error ' +
+    'on the graph, and measures in the graph may not be readable because only GRAPH_EXPAND reads them';
+
+interface ExpansionGraph {
+  ordered: string[];
+  adj: Map<string, string[]>;
+  selfEdges: string[];
+  inDegree: Map<string, number>;
+}
+
+// Builds the backing-to-referenced expansion graph over emitted nodes and
+// non-association edges (ManyToOne/OneToOne expand source to destination;
+// OneToMany reverses it via referencedSide).
+function buildExpansionGraph(
+    model: SemanticModel, elements: readonly GraphElement[]): ExpansionGraph {
+  const relByName = new Map((model.relationships ?? []).map(r => [r.name, r]));
+  const adj = new Map<string, string[]>();
+  const selfEdges: string[] = [];
+  const ordered = new Set(elements.filter(e => e.kind === 'node').map(e => e.name));
+  const inDegree = new Map<string, number>([...ordered].map(n => [n, 0]));
+  for (const e of elements) {
+    if (e.kind !== 'edge' || e.references.length !== 2) continue;
+    const rel = relByName.get(e.name);
+    if (rel?.association) continue;
+    const rev = rel !== undefined && referencedSide(rel) === 'from';
+    const [from, to] = rev ? [e.references[1].entity, e.references[0].entity] :
+                             [e.references[0].entity, e.references[1].entity];
+    ordered.add(from).add(to);
+    if (!inDegree.has(from)) inDegree.set(from, 0);
+    if (!inDegree.has(to)) inDegree.set(to, 0);
+    if (from === to) {
+      selfEdges.push(from);
+    } else {
+      adj.get(from)?.push(to) ?? adj.set(from, [to]);
+      inDegree.set(to, (inDegree.get(to) ?? 0) + 1);
+    }
+  }
+  return {ordered: [...ordered], adj, selfEdges, inDegree};
+}
+
+// Warns when emitted edges contain a directed cycle (length 1 or greater)
+// along the backing-to-referenced expansion direction.
+function directedCycleWarning(
+    model: SemanticModel, graph: ExpansionGraph): string|undefined {
+  const {ordered, adj, selfEdges} = graph;
+  const multiSccs = stronglyConnectedComponents(ordered, adj).filter(s => s.length > 1);
+  if (!multiSccs.length) {
+    if (!selfEdges.length) return undefined;
+    const selfEntities = [...new Set(selfEdges)];
+    const noun = selfEntities.length === 1 ? entityWord(model) : entitiesWord(model);
+    const subject = selfEdges.length === 1 ? 'a self-relationship references' :
+                                             'self-relationships reference';
+    return `${subject} ${noun} ${listed(selfEntities.map(n => `'${n}'`))}, ${CYCLE_SUFFIX}`;
+  }
+  const inMulti = new Set(multiSccs.flat());
+  const selfSet = new Set(selfEdges);
+  const cyclic = ordered.filter(n => inMulti.has(n) || selfSet.has(n));
+  const phrase = multiSccs.length + selfSet.size === 1 ? 'a directed cycle' : 'directed cycles';
+  return `relationships form ${phrase} across ${entitiesWord(model)} ${
+      listed(cyclic.map(n => `'${n}'`))}, ${CYCLE_SUFFIX}`;
+}
+
+// Warns when more than one node table has no incoming expansion edge from
+// another node, because GRAPH_EXPAND and BQ.SHOW_GRAPH_EXPAND_SCHEMA fail
+// without `start_node` on multi-root graphs.
+function multipleRootsWarning(
+    model: SemanticModel, graph: ExpansionGraph): string|undefined {
+  const roots = graph.ordered.filter(n => (graph.inDegree.get(n) ?? 0) === 0);
+  if (roots.length <= 1) return undefined;
+  return `${entitiesWord(model)} ${listed(roots.map(n => `'${n}'`))} are ` +
+      `multiple root node tables; GRAPH_EXPAND and ` +
+      `BQ.SHOW_GRAPH_EXPAND_SCHEMA fail without start_node on a graph with ` +
+      `multiple roots, so pass start_node to read its measures`;
+}
+
+interface PlacedAliases {
+  derived: string[];
+  measures: string[];
+}
+
+// Warns when distinct emitted node keys, properties, or measures flatten to
+// the same `<node>_<alias>` column name ignoring case (as in `a.b_c` vs
+// `a_b.c`, or an unexposed physical KEY column vs a MEASURE on the same node)
+// under default flattened expansion (`flatten_results => TRUE`).
+function flattenedAliasWarnings(
+    nodes: readonly GraphElement[],
+    placedAliases: ReadonlyMap<string, PlacedAliases>): string[] {
+  type Entry = {node: string; alias: string; kind: 'key'|'property'|'measure'};
+  const byFlat = new Map<string, Entry[]>();
+  const record = (entry: Entry) => {
+    const flat = `${entry.node}_${entry.alias}`.toLowerCase();
+    const list = byFlat.get(flat);
+    if (list) list.push(entry);
+    else byFlat.set(flat, [entry]);
+  };
+  for (const node of nodes) {
+    const placed = placedAliases.get(node.name);
+    // BigQuery's AddKeyColumns omits a physical KEY column only when a
+    // non-measure property (declared field or synthesized derived operand)
+    // already exposes that name. A MEASURE does not suppress a physical KEY
+    // column, so a measure matching an unexposed KEY column collides on the
+    // same node.
+    const nonMeasure = new Set<string>();
+    for (const p of node.properties) {
+      const key = p.name.toLowerCase();
+      if (nonMeasure.has(key)) continue;
+      nonMeasure.add(key);
+      record({node: node.name, alias: p.name, kind: 'property'});
+    }
+    for (const d of placed?.derived ?? []) {
+      const key = d.toLowerCase();
+      if (nonMeasure.has(key)) continue;
+      nonMeasure.add(key);
+      record({node: node.name, alias: d, kind: 'property'});
+    }
+    const seenKeys = new Set<string>();
+    for (const rawKey of node.key) {
+      const col = rawKey.replace(/^`(.*)`$/, '$1');
+      const key = col.toLowerCase();
+      if (nonMeasure.has(key) || seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      record({node: node.name, alias: col, kind: 'key'});
+    }
+    const seenMeasures = new Set<string>();
+    for (const m of placed?.measures ?? []) {
+      const key = m.toLowerCase();
+      if (seenMeasures.has(key)) continue;
+      seenMeasures.add(key);
+      record({node: node.name, alias: m, kind: 'measure'});
+    }
+  }
+  const warnings: string[] = [];
+  for (const [flat, entries] of byFlat) {
+    if (entries.length < 2) continue;
+    const pathCounts = new Map<string, number>();
+    for (const e of entries) {
+      const id = `${e.node}.${e.alias}`.toLowerCase();
+      pathCounts.set(id, (pathCounts.get(id) ?? 0) + 1);
+    }
+    const labelOf = (e: Entry) => {
+      const path = `'${e.node}.${e.alias}'`;
+      if ((pathCounts.get(`${e.node}.${e.alias}`.toLowerCase()) ?? 0) > 1) {
+        return e.kind === 'key'     ? `key column ${path}` :
+            e.kind === 'measure'    ? `measure ${path}` :
+                                      `property ${path}`;
+      }
+      return path;
+    };
+    warnings.push(
+        `${listed(entries.map(labelOf))} flatten to ` +
+        `the same column alias '${flat}', so default GRAPH_EXPAND ` +
+        `(flatten_results => TRUE) and BQ.SHOW_GRAPH_EXPAND_SCHEMA fail ` +
+        `with a duplicate column alias error on the graph`);
+  }
+  return warnings;
+}
+
+// Strongly connected components of a directed graph via Tarjan's algorithm.
+function stronglyConnectedComponents(
+    nodes: readonly string[],
+    adj: ReadonlyMap<string, readonly string[]>): string[][] {
+  let next = 0;
+  const index = new Map<string, number>(), low = new Map<string, number>();
+  const onStack = new Set<string>(), stack: string[] = [], sccs: string[][] = [];
+  const visit = (v: string): void => {
+    const i = next++;
+    index.set(v, i);
+    low.set(v, i);
+    stack.push(v);
+    onStack.add(v);
+    for (const w of adj.get(v) ?? []) {
+      if (!index.has(w)) {
+        visit(w);
+        low.set(v, Math.min(low.get(v)!, low.get(w)!));
+      } else if (onStack.has(w)) {
+        low.set(v, Math.min(low.get(v)!, index.get(w)!));
+      }
+    }
+    if (low.get(v) !== i) return;
+    const scc: string[] = [];
+    let w: string;
+    do {
+      w = stack.pop()!;
+      onStack.delete(w);
+      scc.push(w);
+    } while (w !== v);
+    sccs.push(scc);
+  };
+  for (const n of nodes) if (!index.has(n)) visit(n);
+  return sccs;
+}
+
 // The BigQuery engine for the shared generator.
-function bigQueryEngine(opts: GenerateOptions): GraphEngine {
+function bigQueryEngine(
+    opts: GenerateOptions,
+    placedAliases?: Map<string, PlacedAliases>): GraphEngine {
   return {
     name: 'BigQuery',
     table: qualifyTable,
     graphName: model => qualifyGraph(model, opts),
-    placeMetrics,
+    placeMetrics: (metrics, input, warnings) =>
+        placeMetrics(metrics, input, warnings, placedAliases),
     elementOptions: (description, ai) => optionsClause(
         elementDescription(description), ai?.synonyms, aiExtensions(ai)),
     fieldOptions: field => optionsClause(
@@ -111,8 +307,8 @@ function bigQueryEngine(opts: GenerateOptions): GraphEngine {
 // entity its aggregates reference, lowering it to a MEASURE over exposed
 // properties (see placeMetric).
 function placeMetrics(
-    metrics: Metric[], input: MetricPlacementInput,
-    warnings: string[]): Map<string, PlacedMetrics> {
+    metrics: Metric[], input: MetricPlacementInput, warnings: string[],
+    placedAliases?: Map<string, PlacedAliases>): Map<string, PlacedMetrics> {
   const loweringByEntity = new Map<string, MeasureLowering>();
   const entityMetrics = input.entityMetrics ?? [];
   // Each metric's and field's name in the graph, and each property
@@ -138,6 +334,10 @@ function placeMetrics(
     placed.set(
         name,
         {operands: lowering.derivedProperties, measures: lowering.measures});
+    placedAliases?.set(name, {
+      derived: lowering.derivedNames,
+      measures: lowering.measureNames,
+    });
   }
   return placed;
 }
@@ -152,7 +352,9 @@ function placeMetrics(
 // unique.
 interface MeasureLowering {
   derivedProperties: string[];  // extra property lines to emit on the node
+  derivedNames: string[];       // unquoted aliases of derivedProperties
   measures: string[];           // the MEASURE properties placed on the node
+  measureNames: string[];       // unquoted aliases of measures
   taken: Names;  // the property names already in use on the node
   // The names in the graph no operand property takes, shared by every entity
   // (see placeMetrics). A metric placed on any node becomes a property, so
@@ -234,7 +436,9 @@ function newLowering(
   }
   return {
     derivedProperties: [],
+    derivedNames: [],
     measures: [],
+    measureNames: [],
     taken,
     graphNames,
     byColumn,
@@ -461,6 +665,7 @@ function placeMetric(
       aiExtensions(metric.aiContext));
   const measure = `MEASURE(${body}) AS ${quoteIfReserved(metric.name)}`;
   lowering.measures.push(opts ? `${measure} ${opts}` : measure);
+  lowering.measureNames.push(metric.name);
 }
 
 // What a metric's aggregate operand reads on `entity`'s node table: `sql`,
@@ -571,6 +776,7 @@ function exposeOperand(
     lowering.derivedProperties.push(
         `${column !== undefined ? quoteIfReserved(sql) : sql} AS ${name}`);
   }
+  lowering.derivedNames.push(name);
   lowering.taken.add(name);
   lowering.graphNames.add(name);
   lowering.operandToName.set(sql, name);
