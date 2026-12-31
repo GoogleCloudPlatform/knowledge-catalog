@@ -42,7 +42,7 @@ import {generateSkill, SkillPackage} from '../libts/semantic/skills';
 import {dialectErrors, labeledFiles, SourceDialects, sourceDialects} from '../libts/semantic/source_dialect';
 import {hasCheckedSources, sourceEntryErrors} from '../libts/semantic/source_entries';
 import {loadSqlEngine} from '../libts/semantic/sql_parser';
-import {CatalogModel, FileTarget, formatSemanticPullConflicts, SemanticSyncRecord, SemanticSyncState} from '../libts/semantic/sync_state';
+import {CatalogModel, FileTarget, formatSemanticPullConflicts, isModelEntry, SemanticSyncRecord, SemanticSyncState} from '../libts/semantic/sync_state';
 import {bindingJoinKeyWarnings, DeploymentPlan, inlineBindingWarnings, localChecks, modelFileJoinKeyProblems, pruningLines, validateBigQueryActionStatements, validateBigQueryDataSources, validateInlineDialects, validateSpannerActionStatements, validateSpannerGraph, withProfileFiles, yamlChangedStatementErrors} from '../libts/semantic/validate';
 import {entryGroupCoordinates, Sources} from '../libts/source';
 import {SemanticModelSource} from '../libts/sources/semantic-model';
@@ -1370,9 +1370,13 @@ async function pushInTwoPhases(
   }
   // The catalog already holds the model, so a record that cannot be written
   // warns rather than failing the push.
+  const emittedEntryIds = new Set(
+      (preflight.prepared!.emitted[0]?.resources.entries ?? [])
+          .map(e => entryIdOf(e.name)));
   await recordSemanticPush(
       syncState, scope, overviews, pushedFiles, localDigests,
-      published.anchorUpdateTime, modelName)
+      published.anchorUpdateTime, modelName, emittedEntryIds,
+      published.entryUpdateTimes)
       .catch((err: any) => {
         console.warn(
             `Warning: could not record the semantic model's sync state: ${
@@ -1590,7 +1594,9 @@ async function recordSemanticPush(
     pushedFiles: readonly string[],
     localDigests: ReadonlyMap<string, string>,
     anchorUpdateTime?: string,
-    modelName?: string): Promise<void> {
+    modelName?: string,
+    emittedEntryIds?: ReadonlySet<string>,
+    entryUpdateTimes?: Readonly<Record<string, string>>): Promise<void> {
   const {ctx, layout, source, docs, profileDocs} = scope;
   const form = docs.length === 1 ?
       catalogForm(docs[0], profileDocs, source) :
@@ -1609,7 +1615,8 @@ async function recordSemanticPush(
     listed = undefined;
   }
   if (listed) {
-    const anchors = listed.filter(
+    const modelEntries = listed.filter(isModelEntry);
+    const anchors = modelEntries.filter(
         e => e.entryType?.endsWith('/entryTypes/semantic-model'));
     const anchor = anchors.length === 1 ? anchors[0] : undefined;
     const writing = anchors.some(
@@ -1617,9 +1624,23 @@ async function recordSemanticPush(
     const wrongModel = anchor !== undefined &&
         (anchor.entrySource?.displayName || entryIdOf(anchor.name)) !==
             form.model.name;
-    const mismatch = !anchor || wrongModel ||
+    const anchorMismatch = !anchor || wrongModel ||
         (!!anchorUpdateTime && anchor.updateTime !== anchorUpdateTime);
-    if (writing || mismatch) listed = undefined;
+    const listedIds = new Set(modelEntries.map(e => entryIdOf(e.name)));
+    const setMismatch = !!emittedEntryIds?.size && (
+        modelEntries.length !== emittedEntryIds.size ||
+        listedIds.size !== emittedEntryIds.size ||
+        [...listedIds].some(id => !emittedEntryIds.has(id)));
+    const timeMismatch = !!entryUpdateTimes && (
+        Object.keys(entryUpdateTimes).length !== modelEntries.length ||
+        modelEntries.some(e => {
+          const id = entryIdOf(e.name);
+          return !Object.hasOwn(entryUpdateTimes, id) ||
+              e.updateTime !== entryUpdateTimes[id];
+        }));
+    if (writing || anchorMismatch || setMismatch || timeMismatch) {
+      listed = undefined;
+    }
   }
   syncState.recordPush(
       {model: form.model, overviews}, listed, pushedFiles,
@@ -3074,7 +3095,7 @@ function keptSidecar(
 // store `metrics_exclude: "*"`, so a profile keeps local `metrics_exclude: "*"`.
 function pulledModelFiles(layout: SemanticModelLayout, pulled: SemanticModel) {
   const vanilla = flavorOf(pulled.version) === 'ossie';
-  const locals = localProfiles(layout, pulled.name, vanilla);
+  const locals = localProfiles(layout, pulled.name);
   const metrics = allMetrics(pulled);
   const model = {
     ...pulled,
@@ -3246,18 +3267,21 @@ function updatedFiles(
 }
 
 
-// The local profiles of `model`, by name: those in the GOOGLE block of the
-// local model file for a vanilla model, and else each local profile file that
-// loads.
+// The local profiles of `model`, by name. Reads the GOOGLE block of the local
+// model file when it loads as vanilla for `model`, and reads sibling profile
+// files otherwise (falling back to skipping actions so an unfinished action
+// override still preserves `metrics_exclude`).
 function localProfiles(
-    layout: SemanticModelLayout, model: string,
-    vanilla: boolean): Map<string, ProfileSpec> {
-  if (vanilla) {
-    const doc = layout.modelDocuments().find(
-        d => layout.modelFile(d.name) === layout.modelPath(model));
-    const loaded = doc && loadSemanticModels([doc], {bindingOptional: true});
-    const profiles = loaded?.models[0]?.model.profiles ?? [];
-    return new Map(profiles.map(p => [p.name, p]));
+    layout: SemanticModelLayout, model: string): Map<string, ProfileSpec> {
+  const doc = layout.modelDocuments().find(
+      d => layout.modelFile(d.name) === layout.modelPath(model));
+  const loaded = doc && loadSemanticModels([doc], {bindingOptional: true});
+  const loadedModel = loaded && !loaded.error && loaded.models.length === 1 ?
+      loaded.models[0].model :
+      undefined;
+  if (loadedModel && loadedModel.name === model &&
+      flavorOf(loadedModel.version) === 'ossie') {
+    return new Map((loadedModel.profiles ?? []).map(p => [p.name, p]));
   }
   const out = new Map<string, ProfileSpec>();
   for (const {path: p, profileName: name} of layout.localProfileFiles(model)) {
@@ -3274,6 +3298,11 @@ function localProfiles(
       out.set(name, loadProfileFile(text, name));
     } catch (err) {
       if (!(err instanceof SemanticModelError)) throw err;
+      try {
+        out.set(name, loadProfileFile(text, name, {skipActions: true}));
+      } catch (fallbackErr) {
+        if (!(fallbackErr instanceof SemanticModelError)) throw fallbackErr;
+      }
     }
   }
   return out;

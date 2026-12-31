@@ -11,6 +11,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import {SemanticModel} from '../../../src/libts/semantic/ir';
+import {readAction} from '../../../src/libts/semantic/kc_actions';
 import {modelsFromCatalogResources} from '../../../src/libts/semantic/kc_converter';
 import {scopedEntrySlug} from '../../../src/libts/semantic/kc_ids';
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
@@ -324,6 +325,46 @@ describe('loader parses actions', () => {
       expect(res.warnings.join('\n')).toContain(want);
       expect(validatePushRequirements([{document: 'doc', model: res.models[0]}]).join('\n')).toContain(want);
     }
+  });
+
+  test('b/601806928: readAction canonicalizes stored parameter datatype casing without false warnings', () => {
+    const entry = (parameters: unknown[]) => ({
+      name: 'projects/dest/locations/us/entryGroups/eg/entries/m.actions.a',
+      entryType: 'projects/dest/locations/us/entryTypes/semantic-action',
+      entrySource: {displayName: 'A'},
+      aspects: {
+        'dest.us.semantic-action': {
+          aspectType: 'projects/dest/locations/us/aspectTypes/semantic-action',
+          data: {executorKind: 'mcp', mcpServer: 'ops', mcpTool: 'run', parameters},
+        },
+      },
+    });
+    const okWarnings: string[] = [];
+    const ok = readAction(entry([
+      {name: 'p1', type: 'integer'},
+      {name: 'p2', type: 'DATETIMETZ'},
+      {name: 'p3', type: 'opaque'},
+      {name: 'p4', type: 'OPAQUE'},
+    ]), okWarnings);
+    expect(okWarnings).toEqual([]);
+    expect(ok?.parameters.map(p => [p.name, p.type])).toEqual([
+      ['p1', 'Integer'], ['p2', 'DateTimeTz'], ['p3', 'Opaque'], ['p4', 'Opaque'],
+    ]);
+
+    const badWarnings: string[] = [];
+    const bad = readAction(entry([
+      {name: 'u', type: 'VARCHAR'},
+      {name: 'na', type: '\u0130nteger'},
+      {name: 'half', type: 'integer', concept: 'orders'},
+    ]), badWarnings);
+    expect(bad?.parameters.map(p => [p.name, p.type])).toEqual([
+      ['u', 'VARCHAR'], ['na', '\u0130nteger'], ['half', 'Integer'],
+    ]);
+    expect(badWarnings).toEqual([
+      "action 'A': parameter 'u' type 'VARCHAR' is not a scalar datatype; pulled as stored",
+      "action 'A': parameter 'na' type '\u0130nteger' is not a scalar datatype; pulled as stored",
+      "action 'A': parameter 'half' stores only 'concept' of a field projection; recovered as a plain Integer parameter.",
+    ]);
   });
 
   test('an unknown concept and an unknown field read differently', () => {

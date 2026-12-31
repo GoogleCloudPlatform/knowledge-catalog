@@ -5712,4 +5712,119 @@ datasets:
       expect(res.anchorUpdateTime).toBeUndefined();
     }
   });
+
+  test('b/601806183: reports per-entry entryUpdateTimes across full, unchanged, partial, and omitted-finish pushes', async () => {
+    const model = models([{
+      name: 'sales.yaml',
+      text: `version: "0.3.0.dev0"
+name: sales
+datasets:
+  - name: customers
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/customers
+    fields: [{name: id, expression: {sql: id}}]
+  - name: orders
+    source: bigquery.googleapis.com/projects/p/datasets/d/tables/orders
+    fields: [{name: id, expression: {sql: id}}]
+`,
+    }]);
+    const emitted = generateCatalogResources(model[0].model, OPTS);
+
+    // 1. Full write: anchor gets PUSH_FINISHED updateTime, children get create times.
+    {
+      const {update} = stubClient({
+        create: id => ok({updateTime: `t-create-${id}`}),
+      });
+      update.mockImplementation(async () => ok({updateTime: 't-finished'} as any));
+      const res = await deployKnowledgeCatalog(model, CTX, OPTS);
+      expect(res.entryUpdateTimes).toEqual({
+        'sales': 't-finished',
+        'sales/entities/customers': 't-create-sales/entities/customers',
+        'sales/entities/orders': 't-create-sales/entities/orders',
+      });
+    }
+
+    // 2. Unchanged model (isNothingToWrite): returns stored updateTimes from readStored.
+    mock.restore();
+    {
+      const storedEntries = emitted.entries.map(e => ({
+        ...e,
+        updateTime: `t-stored-${entryIdOf(e.name)}`,
+        ...(entryIdOf(e.name) === 'sales' ? {
+          entrySource: {...e.entrySource, labels: {'kcmd-push-state': 'finished'}},
+        } : {}),
+      }));
+      const byId = new Map(storedEntries.map(e => [entryIdOf(e.name), e]));
+      stubClient({
+        existing: storedEntries.map(e => ({id: entryIdOf(e.name), type: e.entryType, labels: e.entrySource?.labels})),
+        lookup: id => byId.has(id) ? ok(byId.get(id)) : err(404, 'not found'),
+        getEntry: id => byId.has(id) ? ok(byId.get(id)) : err(404, 'not found'),
+      });
+      const res = await deployKnowledgeCatalog(model, CTX, OPTS);
+      expect(res.entryUpdateTimes).toEqual({
+        'sales': 't-stored-sales',
+        'sales/entities/customers': 't-stored-sales/entities/customers',
+        'sales/entities/orders': 't-stored-sales/entities/orders',
+      });
+    }
+
+    // 3. Partial push (1 unchanged child, 1 updated child, unchanged anchor marked writing -> finished).
+    mock.restore();
+    {
+      const storedEntries = emitted.entries.map(e => {
+        const id = entryIdOf(e.name);
+        if (id === 'sales/entities/orders') {
+          return {...e, updateTime: 't-old-orders', entrySource: {...e.entrySource, description: 'stale'}};
+        }
+        return {
+          ...e,
+          updateTime: `t-stored-${id}`,
+          ...(id === 'sales' ? {
+            entrySource: {...e.entrySource, labels: {'kcmd-push-state': 'finished'}},
+          } : {}),
+        };
+      });
+      const byId = new Map(storedEntries.map(e => [entryIdOf(e.name), e]));
+      let anchorUpdates = 0;
+      const {update} = stubClient({
+        existing: storedEntries.map(e => ({id: entryIdOf(e.name), type: e.entryType, labels: e.entrySource?.labels})),
+        lookup: id => byId.has(id) ? ok(byId.get(id)) : err(404, 'not found'),
+        getEntry: id => byId.has(id) ? ok(byId.get(id)) : err(404, 'not found'),
+        create: () => err(409, 'exists'),
+      });
+      update.mockImplementation(async (entry: any) => {
+        const id = entryIdOf(entry.name);
+        if (id === 'sales') {
+          return ok({updateTime: ++anchorUpdates === 1 ? 't-writing' : 't-finished'} as any);
+        }
+        return ok({updateTime: 't-updated-orders'} as any);
+      });
+      const res = await deployKnowledgeCatalog(model, CTX, OPTS);
+      expect(res.entryUpdateTimes).toEqual({
+        'sales': 't-finished',
+        'sales/entities/customers': 't-stored-sales/entities/customers',
+        'sales/entities/orders': 't-updated-orders',
+      });
+    }
+
+    // 4. When PUSH_FINISHED omits updateTime, stale anchor time is cleared rather than kept.
+    mock.restore();
+    {
+      const {update} = stubClient({
+        create: id => ok({updateTime: `t-create-${id}`}),
+      });
+      update.mockImplementation(async () => ok({} as any));
+      const res = await deployKnowledgeCatalog(model, CTX, OPTS);
+      expect(res.entryUpdateTimes?.['sales']).toBeUndefined();
+      expect(res.entryUpdateTimes?.['sales/entities/orders']).toBe('t-create-sales/entities/orders');
+    }
+
+    // 5. When every RPC omits updateTime, returns empty entryUpdateTimes ({}) so push fails closed.
+    mock.restore();
+    {
+      const {update} = stubClient({create: () => ok({} as any)});
+      update.mockImplementation(async () => ok({} as any));
+      const res = await deployKnowledgeCatalog(model, CTX, OPTS);
+      expect(res.entryUpdateTimes).toEqual({});
+    }
+  });
 });

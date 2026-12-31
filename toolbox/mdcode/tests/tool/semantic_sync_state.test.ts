@@ -3152,4 +3152,143 @@ describe('sync recovery and staleLocal safety (b/601548256..b/601549598)', () =>
     preflightLists(listing('t1'));
     expect(await push({validateOnly: true, deployment: false, skipSourceCheck: true})).toBe(0);
   });
+
+  test('b/601806183: post-push listing verifies emitted entry set and per-entry updateTimes while ignoring non-model entries', async () => {
+    const emitted = generateCatalogResources(MODEL, SCOPE);
+    const conceptEntry: Entry = {
+      name: `${GROUP}/entries/okf-concept-1`,
+      entryType: 'projects/test-project/locations/us/entryTypes/concept',
+      updateTime: '2026-12-30T10:05:00Z',
+    };
+    const extraEntity: Entry = {
+      name: `${GROUP}/entries/commerce/entities/Extra`,
+      entryType: ENTITY_ENTRY_TYPE,
+      updateTime: '2026-12-30T10:00:00Z',
+    };
+    const basePost = [
+      {name: `${GROUP}/entries/commerce`, entryType: MODEL_ENTRY_TYPE, updateTime: '2026-12-30T10:00:00Z'},
+      {name: `${GROUP}/entries/commerce/entities/Customer`, entryType: ENTITY_ENTRY_TYPE, updateTime: '2026-12-30T09:59:59Z'},
+    ] as Entry[];
+    const exactTimes = {
+      'commerce': '2026-12-30T10:00:00Z',
+      'commerce/entities/Customer': '2026-12-30T09:59:59Z',
+    };
+    const failCases: ReadonlyArray<{
+      label: string;
+      postListing: Entry[];
+      entryUpdateTimes?: Record<string, string>;
+    }> = [
+      {label: 'extra child added by W2', postListing: [...basePost, extraEntity], entryUpdateTimes: exactTimes},
+      {label: 'extra child added by W2 without entryUpdateTimes', postListing: [...basePost, extraEntity], entryUpdateTimes: undefined},
+      {label: 'child deleted by W2', postListing: [basePost[0]], entryUpdateTimes: exactTimes},
+      {label: 'child deleted by W2 without entryUpdateTimes', postListing: [basePost[0]], entryUpdateTimes: undefined},
+      {label: 'all write RPCs omitted updateTime', postListing: basePost, entryUpdateTimes: {}},
+      {
+        label: 'unchanged child edited by W2 before anchor finish',
+        postListing: [basePost[0], {...basePost[1], updateTime: '2026-12-30T09:59:58Z'}],
+        entryUpdateTimes: exactTimes,
+      },
+      {
+        label: 'child edited by W2 after anchor finish',
+        postListing: [basePost[0], {...basePost[1], updateTime: '2026-12-30T10:00:01Z'}],
+        entryUpdateTimes: exactTimes,
+      },
+    ];
+    for (const flag of ['0', '1'] as const) {
+      await withOssie03KcMetadata(flag, async () => {
+        for (const {label, postListing, entryUpdateTimes} of failCases) {
+          fs.rmSync(dir, {recursive: true, force: true});
+          fs.mkdirSync(dir, {recursive: true});
+          process.chdir(dir);
+          writeWorkspace();
+          baseMocks();
+          spyOn(kc, 'preflightKnowledgeCatalog').mockResolvedValue({
+            prepared: {
+              emitted: [{model: 'commerce', resources: emitted}],
+              existing: listing('t1'), warnings: [], plan: [],
+            },
+          });
+          spyOn(kc, 'applyKnowledgeCatalog').mockResolvedValue({
+            success: true, created: 0, updated: 1, unchangedEntries: 0,
+            deleted: 0, linked: 0, unchangedLinks: 0, unlinked: 0,
+            warnings: [], plan: [], mutatedCatalog: true,
+            anchorUpdateTime: '2026-12-30T10:00:00Z',
+            ...(entryUpdateTimes ? {entryUpdateTimes} : {}),
+          });
+          listsAfterPush(postListing);
+          expect(await push({}), label).toBe(0);
+          expect(record().entries, label).toBeUndefined();
+
+          // Next push reads catalog and refuses instead of trusting the raced listing.
+          baseMocks();
+          const blocked = preflightLists(postListing);
+          catalogHolds(CHANGED, postListing);
+          expect(await push({}), label).toBe(1);
+          expect(blocked, label).not.toHaveBeenCalled();
+        }
+
+        // Positive control: exact match plus non-model OKF concept entry records entries timestamps.
+        fs.rmSync(dir, {recursive: true, force: true});
+        fs.mkdirSync(dir, {recursive: true});
+        process.chdir(dir);
+        writeWorkspace();
+        baseMocks();
+        spyOn(kc, 'preflightKnowledgeCatalog').mockResolvedValue({
+          prepared: {
+            emitted: [{model: 'commerce', resources: emitted}],
+            existing: listing('t1'), warnings: [], plan: [],
+          },
+        });
+        spyOn(kc, 'applyKnowledgeCatalog').mockResolvedValue({
+          success: true, created: 0, updated: 1, unchangedEntries: 0,
+          deleted: 0, linked: 0, unchangedLinks: 0, unlinked: 0,
+          warnings: [], plan: [], mutatedCatalog: true,
+          anchorUpdateTime: '2026-12-30T10:00:00Z',
+          entryUpdateTimes: exactTimes,
+        });
+        listsAfterPush([...basePost, conceptEntry]);
+        expect(await push({})).toBe(0);
+        expect(record().entries).toEqual({
+          [`${GROUP}/entries/commerce`]: '2026-12-30T10:00:00Z',
+          [`${GROUP}/entries/commerce/entities/Customer`]: '2026-12-30T09:59:59Z',
+        });
+      });
+    }
+  });
+
+  test('b/601806295: push catalog-read refuses unmatched semantic-extensions path under both flags', async () => {
+    for (const flag of ['0', '1'] as const) {
+      await withOssie03KcMetadata(flag, async () => {
+        fs.rmSync(dir, {recursive: true, force: true});
+        fs.mkdirSync(dir, {recursive: true});
+        process.chdir(dir);
+        writeWorkspace();
+        baseMocks();
+        catalogHolds(MODEL, listing('t1'));
+        expect(await pull()).toBe(0);
+
+        const stored = structuredClone(generateCatalogResources(MODEL, SCOPE).entries);
+        stored.find(e => e.name.endsWith('/entities/Customer'))!
+            .aspects!['dataplex-types.global.semantic-extensions@Schema.ghost'] = {
+              aspectType: 'projects/dataplex-types/locations/global/aspectTypes/semantic-extensions',
+              data: {customExtensions: [{vendorName: 'DBT', data: '{}'}]},
+            };
+        const byName = new Map(stored.map(e => [e.name, e]));
+        baseMocks();
+        const apply = preflightLists(listing('t2'));
+        spyOn(CatalogClient.prototype, 'listEntries').mockImplementation(async function*() {
+          for (const e of stored) yield {name: e.name, entryType: e.entryType, updateTime: 't2'} as Entry;
+        } as any);
+        spyOn(CatalogClient.prototype, 'lookupEntry').mockImplementation(async (_p, _l, name) => {
+          const found = byName.get(name);
+          return found ? {status: 200, result: structuredClone(found)} : {status: 404};
+        });
+        const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+        expect(await push({skipSourceCheck: true})).toBe(1);
+        expect(apply).not.toHaveBeenCalled();
+        expect(errors(errSpy)).toContain(
+            "entity 'Customer': its stored 'semantic-extensions' aspect at path 'Schema.ghost' (vendor 'DBT') does not match a declared field; fix or remove the aspect in Knowledge Catalog");
+      });
+    }
+  });
 });

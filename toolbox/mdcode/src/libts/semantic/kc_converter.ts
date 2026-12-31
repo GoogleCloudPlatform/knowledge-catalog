@@ -36,7 +36,7 @@ import type {Aspect, Entry} from '../gcp/dataplex';
 import type {OverviewSidecar} from '../layouts/semantic-model';
 
 import {blockDataProblem, keyText} from './block_data';
-import {Action, AiContext, Constraint, CustomExtension, DATA_TYPES, DataType, Entity, Field, FIELD_BINDING_KEYS, FIELD_DEFAULT_AGGREGATIONS, FIELD_DEFAULT_TIME_GRANULARITIES, FieldExtendedMetadata, kcMetadataEnabled, Metric, METRIC_DESIRED_DIRECTIONS, MetricExtendedMetadata, ProfileSpec, Relationship, RelationshipCardinality, SemanticModel} from './ir';
+import {Action, AiContext, canonicalDataType, Constraint, CustomExtension, DataType, Entity, Field, FIELD_BINDING_KEYS, FIELD_DEFAULT_AGGREGATIONS, FIELD_DEFAULT_TIME_GRANULARITIES, FieldExtendedMetadata, kcMetadataEnabled, Metric, METRIC_DESIRED_DIRECTIONS, MetricExtendedMetadata, ProfileSpec, Relationship, RelationshipCardinality, SemanticModel} from './ir';
 import {isActionEntry, readAction} from './kc_actions';
 import {isConstraintEntry, readConstraint} from './kc_constraints';
 import {entryIdOf} from './kc_ids';
@@ -285,6 +285,8 @@ function readModelV2(
     anchor: Entry, name: string, entityEntries: Entry[], metricEntries: Entry[],
     relationshipEntries: Entry[],
     entityMetrics: ReadonlyMap<string, Entry[]> = new Map()): SemanticModel {
+  const modelWhere = `model ${keyText(name)}`;
+  checkSemanticExtensionsPaths(anchor, modelWhere);
   const data = aspectData(anchor, 'semantic-model');
   const version = storedSpecVersion(anchor) as SemanticModel['version'];
   const read: BlockRead = {version};
@@ -381,7 +383,7 @@ function readModelV2(
     metrics,
     ...objectPropertiesV2(
         anchor, '', data.synonyms, anchor.entrySource?.description,
-        `model '${name}'`, read),
+        modelWhere, read),
     profiles: nonEmpty([...profiles.values()]),
     deployments: nonEmpty(asArray(data.deployments).map(
         d => compact({name: d?.name, target: d?.target, profile: d?.profile}))),
@@ -396,19 +398,21 @@ function readEntityV2(
     entry: Entry, profiles: Map<string, ProfileSpec>, read: BlockRead,
     metricEntries: Entry[] = []): Entity {
   const name = idOf(entry.name);
+  const where = entityLocation(read.version, name);
   const unsupportedMetadata =
       storedExtendedMetadataError(entry, 'entity', read.version);
   if (unsupportedMetadata) throw new Error(unsupportedMetadata);
   const schemaFields = asArray(aspectData(entry, 'schema').fields)
                            .filter(fd => typeof fd?.name === 'string');
+  const declared = new Set<string>(schemaFields.map(fd => fd.name));
+  checkSemanticExtensionsPaths(entry, where, declared);
   if (kcMetadataEnabled()) {
-    const declared = new Set<string>(schemaFields.map(fd => fd.name));
     for (const [path] of aspectsOf(entry.aspects, EXTENDED_METADATA_ASPECT)) {
       const field = schemaFieldOf(path);
       if (!field || !declared.has(field)) {
         const at = path ? `path ${keyText(path)}` : 'the entry root';
         throw extendedMetadataError(
-            entityLocation(read.version, name),
+            where,
             `'${EXTENDED_METADATA_ASPECT}' aspect at ${at} does not match a declared field`);
       }
     }
@@ -418,16 +422,19 @@ function readEntityV2(
       asArray(aspectData(entry, 'sql-expressions').fieldExpressions);
   for (const p of asArray(data.profiles)) {
     const bound = records.filter(r => r?.qualifier === p?.name);
+    const boundFields = [...new Set(
+        bound.map(r => r?.name)
+            .filter((f): f is string => typeof f === 'string' && f !== ''))];
     profiles.get(p?.name)?.entities.push(compact({
       name,
       source: p.source?.resource,
       primaryKey: nonEmpty(stringList(p.primaryKey?.fields)),
       uniqueKeys: nonEmpty(uniqueKeysOf(p)),
-      fields: nonEmpty([...new Set(bound.map(r => r.name))].map(
+      fields: nonEmpty(boundFields.map(
           f => ({
             name: f,
             ...expressionOf(
-                bound.filter(r => r.name === f),
+                bound.filter(r => r?.name === f),
                 `profile '${p.name}': entity '${name}': field '${f}'`),
           }))),
       fieldsExclude: nonEmpty(stringList(p.excludedFields)),
@@ -449,7 +456,7 @@ function readEntityV2(
     metrics: nonEmpty(metricEntries.map(e => readMetricV2(e, read, name))),
     ...objectPropertiesV2(
         entry, '', data.synonyms, entry.entrySource?.description,
-        `${entityWord(read.version)} '${name}'`, read),
+        where, read),
   });
 }
 
@@ -462,12 +469,13 @@ function withRebindings(
   const position = (name: string) => records.findIndex(r => r?.name === name);
   const out = [...fields];
   for (const name of new Set(records.map(r => r?.name))) {
+    if (typeof name !== 'string' || !name) continue;
     if (fields.some(f => f.name === name)) continue;
     const at = out.findIndex(f => position(f.name) > position(name));
     out.splice(at < 0 ? out.length : at, 0, {
       name,
       ...expressionOf(
-          records.filter(r => r?.name === name), `field '${entity}.${name}'`),
+          records.filter(r => r?.name === name), fieldLocation(entity, name)),
     });
   }
   return out;
@@ -508,6 +516,7 @@ function readMetricV2(
   const unsupportedMetadata =
       storedExtendedMetadataError(entry, 'metric', read.version, ownerName);
   if (unsupportedMetadata) throw new Error(unsupportedMetadata);
+  checkSemanticExtensionsPaths(entry, where);
   if (kcMetadataEnabled()) {
     for (const [path] of aspectsOf(entry.aspects, EXTENDED_METADATA_ASPECT)) {
       if (path !== '') {
@@ -555,7 +564,37 @@ function storedCardinalityError(
 }
 
 const EXTENDED_METADATA_ASPECT = 'semantic-extended-metadata';
+const SEMANTIC_EXTENSIONS_ASPECT = 'semantic-extensions';
 const ENTITY_METRIC_ID_RE = /^[^/]+\/entities\/([^/]+)\/metrics\/([^/]+)$/;
+
+// Throws when `entry` carries a `semantic-extensions` aspect at a path the
+// reader does not attach. Entities allow the entry root and `Schema.<field>`
+// for declared fields in `allowedFields`. Other entries allow only the root.
+function checkSemanticExtensionsPaths(
+    entry: Entry, where: string, allowedFields?: ReadonlySet<string>): void {
+  for (const [path, aspect] of aspectsOf(
+           entry.aspects, SEMANTIC_EXTENSIONS_ASPECT)) {
+    if (path === '') continue;
+    const field = allowedFields ? schemaFieldOf(path) : undefined;
+    if (field && allowedFields!.has(field)) continue;
+    const vendors = [...new Set(
+        asArray(aspect.data?.customExtensions)
+            .map(x => x?.vendorName)
+            .filter((v): v is string => typeof v === 'string' && v !== ''))];
+    const vendorText = vendors.length === 1 ?
+        ` (vendor ${keyText(vendors[0])})` :
+        vendors.length > 1 ?
+        ` (vendors ${vendors.map(keyText).join(', ')})` :
+        '';
+    const why = allowedFields ?
+        'does not match a declared field' :
+        'is not at the entry root';
+    throw new Error(
+        `${where}: its stored '${SEMANTIC_EXTENSIONS_ASPECT}' aspect at path ` +
+        `${keyText(path)}${vendorText} ${why}; fix or remove the aspect in ` +
+        'Knowledge Catalog');
+  }
+}
 
 const schemaFieldOf = (path: string): string|undefined =>
     path.startsWith('Schema.') && path.length > 'Schema.'.length ?
@@ -643,6 +682,8 @@ function readRelationshipV2(
     entry: Entry, profiles: Map<string, ProfileSpec>,
     read: BlockRead): Relationship {
   const name = idOf(entry.name);
+  const where = `relationship ${keyText(name)}`;
+  checkSemanticExtensionsPaths(entry, where);
   const data = aspectData(entry, 'semantic-relationship');
   for (const p of asArray(data.profiles)) {
     profiles.get(p?.name)?.relationships.push({
@@ -665,7 +706,7 @@ function readRelationshipV2(
     cardinality,
     ...objectPropertiesV2(
         entry, '', data.synonyms, entry.entrySource?.description,
-        `relationship '${name}'`, read),
+        where, read),
   });
 }
 
@@ -690,7 +731,14 @@ function objectPropertiesV2(
   const guidelines = aspectDataOf(entry.aspects, 'guidelines', path);
   // Knowledge Catalog's own guidelines are not part of the model.
   const authored = guidelines.userManaged !== false ? guidelines : {};
-  const members = Object.keys(authored.data ?? {}).sort();
+  const data = isRecord(authored.data) ? authored.data : undefined;
+  if (data && Object.hasOwn(data, '__proto__')) {
+    throw new Error(
+        `${where}: its stored 'guidelines' aspect has custom ai_context ` +
+        `member '__proto__', which is not supported; rename or remove it ` +
+        'in Knowledge Catalog');
+  }
+  const members = Object.keys(data ?? {}).sort();
   const ai: AiContext = compact({
     instructions: authored.instructions || undefined,
     synonyms: nonEmpty(stringList(synonyms)),
@@ -698,7 +746,7 @@ function objectPropertiesV2(
         asArray(aspectDataOf(entry.aspects, 'overview', path).examples)
             .map(x => x?.content))),
     additionalProperties: members.length ?
-        Object.fromEntries(members.map(m => [m, authored.data[m]])) :
+        Object.fromEntries(members.map(m => [m, data![m]])) :
         undefined,
   });
   return {
@@ -903,12 +951,18 @@ function expressionOf(
     records: any[], where: string):
     Partial<Pick<Field, (typeof FIELD_BINDING_KEYS)[number]>> {
   if (!records.length) return {};
-  const portable = records.find(r => !r?.dialect);
+  const portable = records.filter(r => !r?.dialect);
+  if (portable.length > 1) {
+    throw new Error(
+        `${where}: its stored 'sql-expressions' aspect has ${
+            portable.length} dialect-free portable SQL records; fix or ` +
+        'remove the extra record in Knowledge Catalog');
+  }
   const nonportable = records
       .filter(r => r?.dialect)
       .map(r => ({dialect: r.dialect, expression: r.sql}));
   const doc = compact({
-    sql: portable?.sql,
+    sql: portable[0]?.sql,
     nonportable_dialects: nonEmpty(nonportable),
   });
   return readFieldExpression(doc, where, DEFAULT_DIALECT, () => undefined);
@@ -941,13 +995,12 @@ function uniqueKeysOf(data: any): string[][] {
 }
 
 
-// The IR datatype a second-generation `dataType` names. Opaque, stored for an
-// object with no datatype, reads as none.
+// The IR datatype a second-generation `dataType` names, normalized ignoring
+// ASCII letter case. Opaque, stored for an object with no datatype, reads as
+// none.
 function dataTypeOf(dataType: unknown): DataType|undefined {
-  return dataType !== 'Opaque' &&
-          (DATA_TYPES as readonly unknown[]).includes(dataType) ?
-      dataType as DataType :
-      undefined;
+  const canonical = canonicalDataType(dataType);
+  return canonical && canonical !== 'Opaque' ? canonical : undefined;
 }
 
 

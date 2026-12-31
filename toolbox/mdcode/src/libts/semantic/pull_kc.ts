@@ -17,6 +17,8 @@
 // the orchestration layer reads as `push_kc` / `pull_kc`. Rename only -- no
 // logic moves.
 
+import {isDeepStrictEqual} from 'node:util';
+
 import {CatalogClient, Entry} from '../gcp/dataplex';
 
 import {InitFlag, missingEntryGroupMessage} from './deploy_knowledge_catalog';
@@ -115,12 +117,58 @@ export async function pullKnowledgeCatalog(
     throw new UnfinishedPushError(
         modelNameOf(anchor!), writingReason, anchor?.updateTime);
   }
+  if (anchorTarget && anchor &&
+      anchorTarget.entry.updateTime && anchor.updateTime &&
+      anchorTarget.entry.updateTime !== anchor.updateTime) {
+    throw new Error(
+        `model '${modelNameOf(anchor)}' changed in Knowledge Catalog while ` +
+        'it was being read; retry to read a consistent snapshot');
+  }
   // The hydrated entries keep the order of `targets`.
   const hydrated = await mapConcurrent(
       targets, READ_CONCURRENCY,
       async t => t === anchorTarget ?
           anchor! :
           fetchEveryAspect(cat, opts, t.entry, t.aspectTypes));
+  // Re-check the model anchor after hydrating children so a concurrent or
+  // unfinished push started during child reads aborts instead of writing a
+  // mixed-generation model.
+  if (anchorTarget && anchor && targets.length > 1) {
+    const afterRes = await cat.lookupEntry(
+        opts.project, opts.location, anchorTarget.entry.name,
+        {aspects: [anchorTarget.aspectTypes[0]]});
+    if (afterRes.status !== 200 || !afterRes.result) {
+      throw new Error(
+          `failed to fetch entry '${anchorTarget.entry.name}' (status ${
+              afterRes.status}); pull aborted`);
+    }
+    const afterAnchor = afterRes.result;
+    const afterUnsupported = unsupportedVersionMessage(
+        'pull', modelNameOf(afterAnchor), opts.entryGroup, afterAnchor);
+    if (afterUnsupported) throw new Error(afterUnsupported);
+    if (afterAnchor.entrySource?.labels?.[PUSH_STATE_LABEL] === PUSH_WRITING) {
+      throw new UnfinishedPushError(
+          modelNameOf(afterAnchor),
+          `its model entry's ${PUSH_STATE_LABEL} label still says ${
+              PUSH_WRITING}`,
+          afterAnchor.updateTime);
+    }
+    if (modelNameOf(afterAnchor) !== modelNameOf(anchor) ||
+        (afterAnchor.entrySource?.description ?? '') !==
+            (anchor.entrySource?.description ?? '') ||
+        !isDeepStrictEqual(
+            modelAspectData(anchor), modelAspectData(afterAnchor)) ||
+        ((anchor.updateTime || afterAnchor.updateTime) &&
+         anchor.updateTime !== afterAnchor.updateTime) ||
+        targets.some((t, i) =>
+            t !== anchorTarget && t.entry.updateTime &&
+            hydrated[i].updateTime &&
+            t.entry.updateTime !== hydrated[i].updateTime)) {
+      throw new Error(
+          `model '${modelNameOf(anchor)}' changed in Knowledge Catalog while ` +
+          'it was being read; retry to read a consistent snapshot');
+    }
+  }
   const read = modelsFromCatalogResources(hydrated);
   const warnings = [...read.warnings];
   for (const m of read.firstGeneration ?? []) {
@@ -165,6 +213,21 @@ function firstGenerationWarning(
       `with the current kcmd`;
 }
 
+
+// The root `semantic-model` aspect data of an anchor entry, or undefined.
+function modelAspectData(entry: Entry): Record<string, unknown>|undefined {
+  for (const [key, aspect] of Object.entries(entry.aspects ?? {})) {
+    const path = aspect.path ??
+        (key.includes('@') ? key.split('@').slice(1).join('@') : '');
+    if (path !== '') continue;
+    const base = key.split('@')[0];
+    if (base.endsWith('.semantic-model') ||
+        aspect.aspectType?.endsWith('/aspectTypes/semantic-model')) {
+      return aspect.data;
+    }
+  }
+  return undefined;
+}
 
 // Fetches `entry` with every aspect of `aspectTypes`. Throws on a failed
 // fetch.

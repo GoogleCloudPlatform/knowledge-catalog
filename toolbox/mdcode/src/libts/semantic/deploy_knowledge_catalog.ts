@@ -174,6 +174,9 @@ export interface KcDeployResult {
   // The model anchor's `updateTime` from the last successful anchor write
   // (or from the stored unchanged anchor when no write was needed).
   anchorUpdateTime?: string;
+  // Each emitted entry's `updateTime` from the last successful write (or from
+  // the stored unchanged entry when no write was needed), keyed by entry ID.
+  entryUpdateTimes?: Record<string, string>;
 }
 
 interface WriteProgress {
@@ -183,6 +186,7 @@ interface WriteProgress {
   // restoring the pre-push sync record).
   mutatedCatalog: boolean;
   anchorUpdateTime?: string;
+  entryUpdateTimes: Map<string, string>;
 }
 
 // Runs one catalog write or delete RPC and marks `progress.mutatedCatalog`
@@ -383,7 +387,10 @@ export async function applyKnowledgeCatalog(
     };
   }
   const {writePlans, foreign, plan} = planned;
-  const progress: WriteProgress = {mutatedCatalog: false};
+  const progress: WriteProgress = {
+    mutatedCatalog: false,
+    entryUpdateTimes: new Map(),
+  };
   const result: ResultBuilder = (success, details) => ({
     success,
     warnings,
@@ -393,6 +400,7 @@ export async function applyKnowledgeCatalog(
     ...(progress.anchorUpdateTime ?
             {anchorUpdateTime: progress.anchorUpdateTime} :
             {}),
+    entryUpdateTimes: Object.fromEntries(progress.entryUpdateTimes),
     ...(details ? {details} : {}),
   });
 
@@ -894,6 +902,9 @@ interface WritePlan {
   // The number of emitted entries the catalog already holds as the update
   // would leave them. A dry run leaves it 0. Only a real push reads it.
   unchanged: number;
+  // The stored `updateTime` of each unchanged emitted entry read for the plan,
+  // by entry ID. Empty in a dry run.
+  storedUpdateTimes: Map<string, string>;
   // The entrySource each listed entry holds, by entry ID: the one read for
   // the plan, or the listed one when that read failed. In a dry run it holds
   // the listed ones. Only a real push reads it.
@@ -1077,11 +1088,17 @@ async function planModelWrites(
       await mapConcurrent(
           listed, READ_CONCURRENCY, e => readStored(cat, opts, e));
   const unchanged = new Set<Entry>();
+  const storedUpdateTimes = new Map<string, string>();
   listed.forEach((entry, i) => {
     const held = stored[i];
     if (!held) return;
     sources.set(entryId(entry), held.entrySource);
-    if (isUnchanged(entry, held, opts)) unchanged.add(entry);
+    if (isUnchanged(entry, held, opts)) {
+      unchanged.add(entry);
+      if (held.updateTime) {
+        storedUpdateTimes.set(entryId(entry), held.updateTime);
+      }
+    }
   });
   const storedAnchor = listedModel && stored[listed.indexOf(anchor)];
 
@@ -1142,6 +1159,7 @@ async function planModelWrites(
   return {
     writes: resources.entries.filter(e => !unchanged.has(e)),
     unchanged: unchanged.size,
+    storedUpdateTimes,
     sources,
     ...(storedAnchor ? {storedAnchor} : {}),
     orphanedLinks,
@@ -1310,6 +1328,9 @@ async function writeEmittedModels(
     progress: WriteProgress): Promise<WriteModelsOutcome> {
   for (const [i, {model, resources}] of emitted.entries()) {
     const plan = writePlans[i];
+    for (const [id, time] of plan.storedUpdateTimes) {
+      progress.entryUpdateTimes.set(id, time);
+    }
     counts.unchangedEntries += plan.unchanged;
     if (isNothingToWrite(resources, plan)) {
       counts.unchangedLinks += resources.entryLinks.length;
@@ -1397,6 +1418,11 @@ async function writeEmittedModels(
         };
       }
       progress.anchorUpdateTime = finished.updateTime;
+      if (finished.updateTime) {
+        progress.entryUpdateTimes.set(entryId(anchor), finished.updateTime);
+      } else {
+        progress.entryUpdateTimes.delete(entryId(anchor));
+      }
     }
   }
   return {};
@@ -2061,6 +2087,9 @@ async function writeEntries(
       return {created: 0, updated: 0, error: anchorRes.error};
     }
     progress.anchorUpdateTime = anchorRes.updateTime;
+    if (anchorRes.updateTime) {
+      progress.entryUpdateTimes.set(entryId(anchor), anchorRes.updateTime);
+    }
     if (anchorRes.updated) {
       updated++;
     } else {
@@ -2077,6 +2106,11 @@ async function writeEntries(
       };
     }
     progress.anchorUpdateTime = marked.updateTime;
+    if (marked.updateTime) {
+      progress.entryUpdateTimes.set(entryId(anchor), marked.updateTime);
+    } else {
+      progress.entryUpdateTimes.delete(entryId(anchor));
+    }
   }
 
   const children = plan.writes.filter(e => e !== anchor);
@@ -2085,14 +2119,17 @@ async function writeEntries(
 
   for (const entryWave of [independentEntries, dependentEntries]) {
     const res = await Promise.all(entryWave.map(write));
-    for (const r of res) {
-      if (r.error) continue;
+    res.forEach((r, idx) => {
+      if (r.error) return;
+      if (r.updateTime) {
+        progress.entryUpdateTimes.set(entryId(entryWave[idx]), r.updateTime);
+      }
       if (r.updated) {
         updated++;
       } else {
         created++;
       }
-    }
+    });
     const firstErr = res.find(r => r.error);
     if (firstErr) return {created, updated, error: firstErr.error};
   }
