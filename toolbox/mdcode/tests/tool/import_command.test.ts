@@ -1204,4 +1204,27 @@ describe('kcmd import', () => {
       '9007199254740993', '123456789.123456789',
     ]);
   });
+
+  test('CLI import --transpile guards VARCHAR length, Spanner nanoseconds/invalid literals, and SAFE_CAST TIMESTAMP', async () => {
+    const src =
+        'version: "0.3.0.dev0/google"\nname: shop\nentities:\n  - name: orders\n' +
+        `    source: ${PREFIX}/tables/orders\n    primary_key: [order_id]\n` +
+        '    fields:\n' +
+        '      - name: order_id\n        expression: {sql: order_id}\n' +
+        '      - name: bad_vc\n        expression: {sql: "CAST(code AS VARCHAR(9223372036854775808))"}\n' +
+        '      - name: safe_ts\n        expression:\n' +
+        `          nonportable_dialects: [{dialect: SPANNER, expression: "SAFE_CAST('2024-99-99' AS TIMESTAMP)"}]\n` +
+        '      - name: nano_ts\n        expression:\n' +
+        `          nonportable_dialects: [{dialect: SPANNER, expression: "TIMESTAMP '2024-01-15 12:34:56.123456789 UTC'"}]\n` +
+        '      - name: bad_date\n        expression:\n' +
+        `          nonportable_dialects: [{dialect: SPANNER, expression: "DATE '2024-02-30'"}]\n`;
+    write('shop.yaml', src);
+    expect(await importModel('shop.yaml', {input: 'first-party', flavor: 'google', transpile: true, out: 'out'})).toBe(0);
+    expect(errors).toEqual([]);
+    const outYaml = fs.readFileSync(path.join(dir, 'out', 'shop.yaml'), 'utf8');
+    expect(outYaml).toContain(`SAFE_CAST(SAFE.TIMESTAMP('2024-99-99', 'America/Los_Angeles') AS TIMESTAMP)`);
+    expect(warnings.join('\n')).toContain('CAST to VARCHAR(9223372036854775808)');
+    expect(warnings.join('\n')).toContain('TIMESTAMP literal with nanosecond precision');
+    expect(warnings.join('\n')).toContain('an invalid DATE literal');
+  });
 });

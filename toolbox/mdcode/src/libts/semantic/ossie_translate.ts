@@ -1406,9 +1406,14 @@ class Translator {
     const named = CAST_TYPES[upper];
     const type = named === 'NUMERIC' && params.length ? decimal(params) : named;
     const sizes = type === 'STRING' ? 1 : type?.endsWith('NUMERIC') ? 2 : 0;
+    const stringLen = type === 'STRING' && params.length === 1 && /^\d+$/.test(params[0]) ?
+        BigInt(params[0]) : undefined;
     // BigQuery's SAFE_CAST to NUMERIC(p, s) raises an error for a value past
-    // the precision, where TRY_CAST gives NULL.
-    if (!type || params.length > sizes || params.some(n => !/^\d+$/.test(n)) || node.try && sizes === 2 && params.length) {
+    // the precision, where TRY_CAST gives NULL. SUBSTRING length must be at
+    // least 1 (SQL:2003 Core 6.1 SR 5) and fit signed INT64.
+    if (!type || params.length > sizes || params.some(n => !/^\d+$/.test(n)) ||
+        (stringLen !== undefined && (stringLen < 1n || stringLen > MAX_INT64)) ||
+        node.try && sizes === 2 && params.length) {
       refuse(`${node.try ? 'TRY_CAST' : 'CAST'} to ${this.written(node.type)}`);
     }
     if (type === 'DATE' || type === 'TIMESTAMP' || type === 'DATETIME') {
@@ -1437,9 +1442,9 @@ class Translator {
       const spTs = this.target === 'SPANNER' && opType === 'TIMESTAMP';
       const text = opType === 'BOOL' ? `UPPER(${fn}(${x} AS STRING))` :
           spTs ? `${node.try ? 'SAFE.' : ''}STRING(${x}, 'UTC')` : `${fn}(${x} AS STRING)`;
-      if (params.length) {
+      if (stringLen !== undefined) {
         this.reminders.add('VARCHAR');
-        return atom(`SUBSTRING(${text}, 1, ${params[0]})`);
+        return atom(`SUBSTRING(${text}, 1, ${stringLen})`);
       }
       return atom(text);
     }
