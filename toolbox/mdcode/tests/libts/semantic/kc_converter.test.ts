@@ -14,6 +14,7 @@ import type {Entry} from '../../../src/libts/gcp/dataplex';
 import {modelsFromCatalogResources, needsStoredMetadataCheck, unsupportedStoredMetadataError} from '../../../src/libts/semantic/kc_converter';
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
 import {loadModels} from '../../../src/libts/semantic/loader';
+import {serializeModelFiles} from '../../../src/libts/semantic/osi_converter';
 import {loadProfileFile} from '../../../src/libts/semantic/resolve_profiles';
 import {withOssie03KcMetadata} from '../ossie03';
 
@@ -454,5 +455,242 @@ relationships: [{name: r, from: orders, to: customers, from_columns: [cust_id], 
     expect(rawRebuilt.entities.find(e => e.name === 'orders')!.keys).toEqual(['"id"', 'ghost']);
     expect(rawRebuilt.relationships[0].source).toEqual({entity: 'missing_entity', columns: ['ANY']});
     expect(rawRebuilt.profiles![0].relationships[0].fromColumns).toEqual(['Cust_Id', 'Tenant_Id']);
+  });
+});
+
+describe('stored catalog validation and canonicalization', () => {
+  const TBL = (t: string) => `bigquery.googleapis.com/projects/p/datasets/d/tables/${t}`;
+  const EXT_KEY = 'dataplex-types.global.semantic-extensions';
+  const EXT_TYPE = 'projects/dataplex-types/locations/global/aspectTypes/semantic-extensions';
+  const GUIDE_KEY = 'dataplex-types.global.guidelines';
+  const GUIDE_TYPE = 'projects/dataplex-types/locations/global/aspectTypes/guidelines';
+  const SQL_KEY = 'dataplex-types.global.sql-expressions';
+
+  function baseEntries(vanilla = false): Entry[] {
+    const text = vanilla ? `version: "0.3.0.dev0"
+name: retail
+nonportable_extensions:
+  - {vendor_name: DBT, data: {m: 1}}
+  - vendor_name: GOOGLE
+    data:
+      profiles:
+        - name: prod
+          entities: [{name: orders, source: ${TBL('orders_p')}, fields: [{name: id, expression: {sql: p_id}}]}]
+datasets:
+  - {name: base, source: ${TBL('base')}, primary_key: [base_id], fields: [{name: base_id, datatype: Integer, expression: {sql: b_id}}]}
+  - name: orders
+    source: ${TBL('orders')}
+    primary_key: [id]
+    nonportable_extensions: [{vendor_name: DBT, data: {e: 1}}, {vendor_name: GOOGLE, data: {extends: [base]}}]
+    fields:
+      - {name: base_id, expression: {sql: o_base}}
+      - {name: id, datatype: Integer, expression: {sql: o_id}, nonportable_extensions: [{vendor_name: DBT, data: {f: 1}}]}
+    metrics:
+      - {name: rev, datatype: Decimal, expression: {sql: "SUM(id)"}, nonportable_extensions: [{vendor_name: DBT, data: {em: 1}}]}
+relationships:
+  - {name: self_rel, from: orders, to: orders, from_columns: [id], to_columns: [id], nonportable_extensions: [{vendor_name: DBT, data: {r: 1}}]}
+metrics:
+  - {name: total_rev, datatype: Float, expression: {sql: "COUNT(orders.id)"}, nonportable_extensions: [{vendor_name: DBT, data: {mm: 1}}]}
+` : `version: "0.3.0.dev0/google"
+name: retail
+nonportable_extensions: [{vendor_name: DBT, data: {m: 1}}]
+entities:
+  - {name: base, abstract: true, fields: [{name: base_id, datatype: Integer}]}
+  - name: orders
+    extends: [base]
+    source: ${TBL('orders')}
+    primary_key: [id]
+    nonportable_extensions: [{vendor_name: DBT, data: {e: 1}}]
+    fields:
+      - {name: base_id, expression: {sql: o_base}}
+      - {name: id, datatype: Integer, expression: {sql: o_id}, nonportable_extensions: [{vendor_name: DBT, data: {f: 1}}]}
+    metrics:
+      - {name: rev, datatype: Decimal, expression: {sql: "SUM(id)"}, nonportable_extensions: [{vendor_name: DBT, data: {em: 1}}]}
+relationships:
+  - {name: self_rel, from: orders, to: orders, from_columns: [id], to_columns: [id], nonportable_extensions: [{vendor_name: DBT, data: {r: 1}}]}
+metrics:
+  - {name: total_rev, datatype: Float, expression: {sql: "COUNT(orders.id)"}, nonportable_extensions: [{vendor_name: DBT, data: {mm: 1}}]}
+actions:
+  - name: cancel_order
+    executor: {mcp: {server: ops, tool: cancel}}
+    parameters:
+      - {name: order_id, concept: orders, field: id}
+`;
+    const model = loadModels(text).models[0];
+    if (!vanilla) {
+      model.profiles = [loadProfileFile(
+          `name: prod\nentities: [{name: orders, source: ${TBL('orders_p')}, fields: [{name: id, expression: {sql: p_id}}]}]\n`,
+          'prod')];
+    }
+    return generateCatalogResources(model, OPTS).entries;
+  }
+
+  test('b/601806295: refuses unmatched semantic-extensions paths on every entry type under both flags and flavors', () => {
+    const suffix = '; fix or remove the aspect in Knowledge Catalog';
+    const cases: Array<[string, string, Record<string, unknown>|undefined, string, string?]> = [
+      ['/entries/retail', `${EXT_KEY}@Schema.x`, {customExtensions: [{vendorName: 'DBT', data: '{}'}]}, "model 'retail': its stored 'semantic-extensions' aspect at path 'Schema.x' (vendor 'DBT') is not at the entry root"],
+      ['/entries/retail', `${EXT_KEY}@Other.foo`, {}, "model 'retail': its stored 'semantic-extensions' aspect at path 'Other.foo' is not at the entry root"],
+      ['/entities/orders', `${EXT_KEY}@Schema.zzz`, {customExtensions: [{vendorName: 'DBT', data: '{}'}]}, "entity 'orders': its stored 'semantic-extensions' aspect at path 'Schema.zzz' (vendor 'DBT') does not match a declared field"],
+      ['/entities/orders', `${EXT_KEY}@Schema.zzz`, {customExtensions: [{vendorName: 'DBT', data: '{}'}, {vendorName: 'HEX', data: '{}'}, {vendorName: 'DBT', data: '{}'}]}, "entity 'orders': its stored 'semantic-extensions' aspect at path 'Schema.zzz' (vendors 'DBT', 'HEX') does not match a declared field"],
+      ['/entities/orders', `${EXT_KEY}@Schema.base_id`, {customExtensions: [{vendorName: 'DBT', data: '{}'}]}, "entity 'orders': its stored 'semantic-extensions' aspect at path 'Schema.base_id' (vendor 'DBT') does not match a declared field"],
+      ['/entities/orders', `${EXT_KEY}@Other.foo`, {customExtensions: []}, "entity 'orders': its stored 'semantic-extensions' aspect at path 'Other.foo' does not match a declared field"],
+      ['/entities/orders', `${EXT_KEY}@Schema.`, undefined, "entity 'orders': its stored 'semantic-extensions' aspect at path 'Schema.' does not match a declared field"],
+      ['/entities/orders', `${EXT_KEY}@Schema.a\nb`, {customExtensions: [{vendorName: 'DBT\nX', data: '{}'}]}, 'entity \'orders\': its stored \'semantic-extensions\' aspect at path "Schema.a\\nb" (vendor "DBT\\nX") does not match a declared field'],
+      ['/entities/orders', EXT_KEY, {customExtensions: [{vendorName: 'DBT', data: '{}'}]}, "entity 'orders': its stored 'semantic-extensions' aspect at path 'Schema.ghost' (vendor 'DBT') does not match a declared field", 'Schema.ghost'],
+      ['/orders/metrics/rev', `${EXT_KEY}@Schema.x`, {customExtensions: [{vendorName: 'DBT', data: '{}'}]}, "metric 'orders.rev': its stored 'semantic-extensions' aspect at path 'Schema.x' (vendor 'DBT') is not at the entry root"],
+      ['/metrics/total_rev', `${EXT_KEY}@Schema.x`, undefined, "metric 'total_rev': its stored 'semantic-extensions' aspect at path 'Schema.x' is not at the entry root"],
+      ['/relationships/self_rel', `${EXT_KEY}@Other.x`, {customExtensions: [{vendorName: 'DBT', data: '{}'}]}, "relationship 'self_rel': its stored 'semantic-extensions' aspect at path 'Other.x' (vendor 'DBT') is not at the entry root"],
+    ];
+    for (const flag of ['0', '1'] as const) {
+      withOssie03KcMetadata(flag, () => {
+        const google = baseEntries(false);
+        const vanilla = baseEntries(true);
+        // Positive control: root and declared Schema.<field> extensions succeed.
+        expect(modelsFromCatalogResources(google).models[0].customExtensions).toEqual([{vendorName: 'DBT', data: {m: 1}}]);
+        expect(modelsFromCatalogResources(vanilla).models[0].customExtensions).toEqual([{vendorName: 'DBT', data: {m: 1}}]);
+
+        for (const [target, key, data, expected, explicitPath] of cases) {
+          const clone = structuredClone(google);
+          const entry = clone.find(e => e.name.endsWith(target))!;
+          entry.aspects![key] = {
+            aspectType: EXT_TYPE,
+            ...(explicitPath ? {path: explicitPath} : {}),
+            ...(data !== undefined ? {data} : {}),
+          };
+          expect(() => modelsFromCatalogResources(clone), `flag=${flag} ${target} ${key}`)
+              .toThrow(new Error(`${expected}${suffix}`));
+        }
+        // Vanilla uses 'dataset' wording and picks the lexicographically first stray path.
+        const vClone = structuredClone(vanilla);
+        const vOrders = vClone.find(e => e.name.endsWith('/entities/orders'))!;
+        vOrders.aspects![`${EXT_KEY}@Schema.z`] = {aspectType: EXT_TYPE, data: {customExtensions: [{vendorName: 'Z', data: '{}'}]}};
+        vOrders.aspects![`${EXT_KEY}@Schema.base_id`] = {aspectType: EXT_TYPE, data: {customExtensions: [{vendorName: 'DBT', data: '{}'}]}};
+        expect(() => modelsFromCatalogResources(vClone))
+            .toThrow(new Error(`dataset 'orders': its stored 'semantic-extensions' aspect at path 'Schema.base_id' (vendor 'DBT') does not match a declared field${suffix}`));
+      });
+    }
+  });
+
+  test('b/601806928: canonicalizes stored datatype casing on fields, metrics, and projected action parameters', () => {
+    for (const vanilla of [false, true]) {
+      const entries = baseEntries(vanilla);
+      const orders = entries.find(e => e.name.endsWith('/entities/orders'))!;
+      const schemaFields = orders.aspects!['dataplex-types.global.schema'].data!.fields;
+      schemaFields[0].dataType = 'integer';
+      schemaFields.push(
+          {name: 'ts', dataType: 'DATETIMETZ'},
+          {name: 'raw', dataType: 'oPaQuE'},
+          {name: 'unknown_t', dataType: 'VARCHAR'},
+          {name: 'non_ascii', dataType: '\u0130nteger'},
+      );
+      entries.find(e => e.name.endsWith('/orders/metrics/rev'))!
+          .aspects!['dataplex-types.global.semantic-metric'].data!.dataType = 'decimal';
+      entries.find(e => e.name.endsWith('/metrics/total_rev'))!
+          .aspects!['dataplex-types.global.semantic-metric'].data!.dataType = 'OPAQUE';
+      if (!vanilla) {
+        const action = entries.find(e => e.entryType.endsWith('/semantic-action'))!;
+        Object.values(action.aspects!)[0].data!.parameters[0].type = 'integer';
+      }
+      const res = modelsFromCatalogResources(entries);
+      expect(res.warnings).toEqual([]);
+      const rebuilt = res.models[0];
+      const rebuiltOrders = rebuilt.entities.find(e => e.name === 'orders')!;
+      expect(rebuiltOrders.fields.map(f => [f.name, f.type])).toEqual([
+        ['base_id', undefined], ['id', 'Integer'], ['ts', 'DateTimeTz'],
+        ['raw', undefined], ['unknown_t', undefined], ['non_ascii', undefined],
+      ]);
+      expect(rebuiltOrders.metrics![0].type).toBe('Decimal');
+      expect(rebuilt.metrics[0].type).toBeUndefined();
+      if (!vanilla) {
+        expect(rebuilt.actions![0].parameters[0]).toMatchObject({
+          name: 'order_id', type: 'Integer', concept: 'orders', field: 'id',
+        });
+        const yamlOut = serializeModelFiles(rebuilt, {logical: true}).files[0].content;
+        expect(yamlOut).toContain('concept: orders');
+        expect(yamlOut).toContain('field: id');
+      }
+    }
+  });
+
+  test('b/601807112: refuses direct __proto__ custom ai_context member in guidelines across all 6 levels, flags, and flavors', () => {
+    const protoData = JSON.parse('{"__proto__": 1}');
+    const nestedProto = JSON.parse('{"nested": {"__proto__": 1}}');
+    const suffix = ": its stored 'guidelines' aspect has custom ai_context member '__proto__', which is not supported; rename or remove it in Knowledge Catalog";
+    const levels: Array<[string, string, (v: boolean) => string]> = [
+      ['/entries/retail', GUIDE_KEY, () => "model 'retail'"],
+      ['/entities/orders', GUIDE_KEY, v => `${v ? 'dataset' : 'entity'} 'orders'`],
+      ['/entities/orders', `${GUIDE_KEY}@Schema.id`, () => "field 'orders.id'"],
+      ['/orders/metrics/rev', GUIDE_KEY, () => "metric 'orders.rev'"],
+      ['/metrics/total_rev', GUIDE_KEY, () => "metric 'total_rev'"],
+      ['/relationships/self_rel', GUIDE_KEY, () => "relationship 'self_rel'"],
+    ];
+    for (const flag of ['0', '1'] as const) {
+      withOssie03KcMetadata(flag, () => {
+        for (const vanilla of [false, true]) {
+          const base = baseEntries(vanilla);
+          for (const [target, key, label] of levels) {
+            const clone = structuredClone(base);
+            clone.find(e => e.name.endsWith(target))!.aspects![key] = {
+              aspectType: GUIDE_TYPE, data: {data: protoData},
+            };
+            expect(() => modelsFromCatalogResources(clone), `flag=${flag} vanilla=${vanilla} ${target} ${key}`)
+                .toThrow(new Error(`${label(vanilla)}${suffix}`));
+          }
+          // Negative controls: nested __proto__, userManaged: false, and non-object data do not throw.
+          const safe = structuredClone(base);
+          safe.find(e => e.name.endsWith('/entries/retail'))!.aspects![GUIDE_KEY] = {
+            aspectType: GUIDE_TYPE, data: {data: nestedProto},
+          };
+          safe.find(e => e.name.endsWith('/entities/orders'))!.aspects![GUIDE_KEY] = {
+            aspectType: GUIDE_TYPE, data: {userManaged: false, data: protoData},
+          };
+          safe.find(e => e.name.endsWith('/relationships/self_rel'))!.aspects![GUIDE_KEY] = {
+            aspectType: GUIDE_TYPE, data: {data: 'not-an-object' as any},
+          };
+          const [m] = modelsFromCatalogResources(safe).models;
+          expect(m.aiContext?.additionalProperties).toEqual({nested: nestedProto.nested});
+          expect(m.entities.find(e => e.name === 'orders')!.aiContext).toBeUndefined();
+          expect(m.relationships[0].aiContext).toBeUndefined();
+        }
+      });
+    }
+  });
+
+  test('b/601806324 and b/601806354: refuses competing dialect-free SQL records and skips malformed field expression names', () => {
+    const base = baseEntries(false);
+    const sqlSuffix = '; fix or remove the extra record in Knowledge Catalog';
+    const cases: Array<[string, (e: Entry) => void, string]> = [
+      ['/entities/orders', e => {
+        e.aspects![SQL_KEY].data!.fieldExpressions.push({name: 'id', sql: 'o_id_2'});
+      }, "field 'orders.id': its stored 'sql-expressions' aspect has 2 dialect-free portable SQL records"],
+      ['/entities/orders', e => {
+        e.aspects![SQL_KEY].data!.fieldExpressions.push({name: 'base_id', dialect: '', sql: 'o_base_2'});
+      }, "field 'orders.base_id': its stored 'sql-expressions' aspect has 2 dialect-free portable SQL records"],
+      ['/entities/orders', e => {
+        e.aspects![SQL_KEY].data!.fieldExpressions.push({qualifier: 'prod', name: 'id', sql: 'p_id_2'});
+      }, "profile 'prod': entity 'orders': field 'id': its stored 'sql-expressions' aspect has 2 dialect-free portable SQL records"],
+      ['/orders/metrics/rev', e => {
+        e.aspects![SQL_KEY].data!.expressions.push({sql: 'SUM(id) + 1'}, {sql: 'SUM(id) + 2'});
+      }, "metric 'orders.rev': its stored 'sql-expressions' aspect has 3 dialect-free portable SQL records"],
+      ['/metrics/total_rev', e => {
+        e.aspects![SQL_KEY].data!.expressions.push({sql: 'COUNT(*)'});
+      }, "metric 'total_rev': its stored 'sql-expressions' aspect has 2 dialect-free portable SQL records"],
+    ];
+    for (const [target, mutate, expected] of cases) {
+      const clone = structuredClone(base);
+      mutate(clone.find(e => e.name.endsWith(target))!);
+      expect(() => modelsFromCatalogResources(clone), target).toThrow(new Error(`${expected}${sqlSuffix}`));
+    }
+    // Positive control: 1 dialect-free + dialect-specific records, plus malformed nameless records ignored.
+    const guarded = structuredClone(base);
+    const exprs = guarded.find(e => e.name.endsWith('/entities/orders'))!.aspects![SQL_KEY].data!.fieldExpressions;
+    exprs.push(
+        {name: 'id', dialect: 'BIGQUERY', sql: 'o_id_bq'},
+        {sql: 'orphan'}, {name: '', sql: 'empty'}, {name: 42, sql: 'num'}, null,
+        {qualifier: 'prod', sql: 'orphan_p'}, {qualifier: 'prod', name: '', sql: 'empty_p'},
+    );
+    const [m] = modelsFromCatalogResources(guarded).models;
+    expect(m.entities.find(e => e.name === 'orders')!.fields.map(f => f.name)).toEqual(['base_id', 'id']);
+    expect(m.profiles![0].entities[0].fields?.map(f => f.name)).toEqual(['id']);
   });
 });

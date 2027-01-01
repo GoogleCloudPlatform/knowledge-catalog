@@ -33,7 +33,7 @@
 
 import {Entry} from '../gcp/dataplex';
 
-import {Action, ActionParameter, AffectedConcept, AiContext, CONCEPT_OPERATIONS, ConceptOperation, DATA_TYPES, Executor, SemanticModel} from './ir';
+import {Action, ActionParameter, AffectedConcept, AiContext, canonicalDataType, CONCEPT_OPERATIONS, ConceptOperation, Executor, SemanticModel} from './ir';
 import {ACTION_TYPE_ID, aiContextAspectValue, aiContextFromAspect, customAspectKey, customAspectTypeName, customEntryTypeName} from './kc_custom_types';
 import {scopedEntrySlug} from './kc_ids';
 
@@ -310,7 +310,9 @@ export function readAction(entry: Entry, warnings: string[]): Action|undefined {
 function readParameter(
     p: any, actionName: string, warnings: string[]): ActionParameter|undefined {
   const name = typeof p?.name === 'string' ? p.name : '';
-  const type = typeof p?.type === 'string' ? p.type : '';
+  const rawType = typeof p?.type === 'string' ? p.type : '';
+  const canonical = rawType ? canonicalDataType(rawType) : undefined;
+  const type = canonical ?? rawType;
   if (!name) return undefined;
   // An absent type comes back ABSENT, not as an empty string. `type` is
   // required on the aspect, so a record without one is damage -- but the rest
@@ -345,17 +347,17 @@ function readParameter(
   if (p?.default !== undefined && p.default !== '') {
     param.default = parseDefaultFromAspect(p.default);
   }
-  if (!type) {
+  if (!rawType) {
     warnings.push(
         `action '${actionName}': parameter '${name}' stores no type, which ` +
         `the aspect requires; pulled without one`);
-  } else if (!(DATA_TYPES as readonly string[]).includes(type)) {
+  } else if (!canonical) {
     // Every parameter is a scalar now, so a type that is not one is damage
     // rather than a reference this pull failed to resolve. Kept as stored --
     // dropping it would hide what the catalog actually holds -- and reported,
     // because a re-push will refuse it.
     warnings.push(
-        `action '${actionName}': parameter '${name}' type '${type}' is not a ` +
+        `action '${actionName}': parameter '${name}' type '${rawType}' is not a ` +
         `scalar datatype; pulled as stored`);
   }
   return param;

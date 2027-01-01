@@ -1007,7 +1007,10 @@ not prune the model to a deployment's profile first.
   one metric. A pull into an existing workspace keeps the local `"*"`.
 - Entities, entity-scoped metrics within each entity, relationships,
   model-level metrics, actions, and constraints come back sorted by name. Field
-  order within each entity is kept.
+  order within each entity is kept in most cases. On a fresh pull, an inherited
+  field rebinding keeps its position relative to other inline-bound fields. An
+  adjacent unbound declared field has no inline expression record, so it comes
+  first from `schema`. An in-place pull keeps the local field order.
 - Key and join entries (`primary_key`, `unique_keys`, `from_columns`, and
   `to_columns`) come back as each field's declared name, in the model file and
   in each profile. Push stores the declared name, so alternate letter case and

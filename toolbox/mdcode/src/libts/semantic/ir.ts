@@ -348,15 +348,24 @@ export type DataType = typeof DATA_TYPES[number];
 export const CANONICAL_DATA_TYPES = DATA_TYPES.filter(
     (t): t is Exclude<DataType, 'Opaque'> => t !== 'Opaque');
 
+const DATA_TYPE_BY_ASCII_LOWER = new Map<string, DataType>(
+    DATA_TYPES.map(t => [t.toLowerCase(), t]));
+
+function asciiLower(raw: string): string {
+  return raw.replace(/[A-Z]/g, c => String.fromCharCode(c.charCodeAt(0) + 32));
+}
+
 /**
  * Returns the canonical `DataType` spelling, including `Opaque`, when `raw`
- * matches `DATA_TYPES` under `flavor`, or `undefined` otherwise.
+ * matches `DATA_TYPES` under `flavor` (ignoring ASCII letter case for
+ * `'google'`), or `undefined` otherwise.
  */
 export function canonicalDataType(
-    raw: string, flavor: Flavor): DataType|undefined {
-  const lower = flavor === 'google' ? raw.toLowerCase() : undefined;
-  return DATA_TYPES.find(
-      t => lower !== undefined ? t.toLowerCase() === lower : t === raw);
+    raw: unknown, flavor: Flavor = 'google'): DataType|undefined {
+  if (typeof raw !== 'string') return undefined;
+  return flavor === 'google' ?
+      DATA_TYPE_BY_ASCII_LOWER.get(asciiLower(raw)) :
+      DATA_TYPES.find(t => t === raw);
 }
 
 /**

@@ -2667,6 +2667,55 @@ datasets:
          expect(doc.nonportable_extensions[0].data.profiles[0].metrics_exclude)
              .toBe('*');
        });
+
+  test('b/601806448: preserves local metrics_exclude: "*" across flavor switches and broken profile action overrides', async () => {
+    const f = `{name: id, expression: {sql: o_id, nonportable_dialects: [{dialect: ANSI_SQL, expression: o_id}]}}`;
+    const profEnt = `{name: orders, source: ${TABLES}/orders, fields: [${f}]}`;
+    const googleModel = `version: "0.3.0.dev0/google"\nname: commerce\nentities:\n  - name: orders\n    source: ${TABLES}/orders\n    primary_key: [id]\n    fields: [${f}]\n`;
+    const googleWithAction = `${googleModel}actions:\n  - name: ping\n    executor: {mcp: {server: ops, tool: ping}}\n    parameters: [{name: p, datatype: String}]\n`;
+    const vanillaModel = (ex?: string) =>
+        `version: "0.3.0.dev0"\nname: commerce\nnonportable_extensions:\n  - vendor_name: GOOGLE\n    data:\n      profiles:\n        - name: prod\n          entities: [${profEnt}]\n${ex ? `          metrics_exclude: ${ex}\n` : ''}datasets:\n  - name: orders\n    source: ${TABLES}/orders\n    primary_key: [id]\n    fields: [${f}]\n`;
+
+    // 1. Google workspace (with valid actions + metrics_exclude: "*") pulling vanilla zero-metric catalog keeps "*" and drops actions.
+    await pushed({'commerce.yaml': vanillaModel()});
+    fs.writeFileSync(local('commerce.yaml'), googleWithAction);
+    fs.writeFileSync(
+        local('commerce.profile.prod.yaml'),
+        `name: prod\nentities: [${profEnt}]\nactions:\n  - name: ping\n    executor: {mcp: {server: prod_ops, tool: ping}}\nmetrics_exclude: "*"\n`);
+    expect(await pull()).toBe(0);
+    const pulledVanilla = yaml.parse(fs.readFileSync(local('commerce.yaml'), 'utf8'));
+    expect(pulledVanilla.nonportable_extensions[0].data.profiles[0].metrics_exclude).toBe('*');
+    expect(pulledVanilla.nonportable_extensions[0].data.profiles[0].actions).toBeUndefined();
+
+    // 2. Vanilla workspace (GOOGLE block metrics_exclude: "*") pulling Google zero-metric catalog keeps "*".
+    fs.rmSync(path.join(dir, '.kcmd'), {recursive: true, force: true});
+    fs.unlinkSync(local('commerce.profile.prod.yaml'));
+    await pushed({
+      'commerce.yaml': googleModel,
+      'commerce.profile.prod.yaml': `name: prod\nentities: [${profEnt}]\n`,
+    });
+    fs.unlinkSync(local('commerce.profile.prod.yaml'));
+    fs.writeFileSync(local('commerce.yaml'), vanillaModel('"*"'));
+    expect(await pull()).toBe(0);
+    expect(yaml.parse(fs.readFileSync(local('commerce.profile.prod.yaml'), 'utf8')).metrics_exclude)
+        .toBe('*');
+
+    // 3. Google profile with an unfinished/invalid action override still preserves metrics_exclude: "*"
+    //    when pulled into a vanilla zero-metric model (forcing pulledModelFiles to emit from localProfiles);
+    //    a genuinely corrupt sibling profile file skips gracefully.
+    fs.rmSync(path.join(dir, '.kcmd'), {recursive: true, force: true});
+    fs.unlinkSync(local('commerce.profile.prod.yaml'));
+    await pushed({'commerce.yaml': vanillaModel()});
+    fs.writeFileSync(local('commerce.yaml'), googleModel);
+    fs.writeFileSync(
+        local('commerce.profile.prod.yaml'),
+        `name: prod\nentities: [${profEnt}]\nactions:\n  - name: ping\n    executor: {mcp: {server: ""}}\nmetrics_exclude: "*"\n`);
+    fs.writeFileSync(local('commerce.profile.broken.yaml'), 'name: broken\nentities: not-a-list\n');
+    expect(await pull()).toBe(0);
+    const pulledBroken = yaml.parse(fs.readFileSync(local('commerce.yaml'), 'utf8'));
+    expect(pulledBroken.nonportable_extensions[0].data.profiles[0].metrics_exclude).toBe('*');
+    expect(pulledBroken.nonportable_extensions[0].data.profiles[0].actions).toBeUndefined();
+  });
 });
 
 // 0.3.0 form of the `shop` model whose captured first-generation entries live

@@ -242,9 +242,10 @@ describe('pullKnowledgeCatalog: single-model invariant and robustness', () => {
         const cat = new CatalogClient({} as any);
         const {models} = await pullKnowledgeCatalog(cat, OPTS);
         expect(models).toHaveLength(1);
-        // The foreign entry is never hydrated (only the 3 semantic entries
-        // are).
-        expect(lookup).toHaveBeenCalledTimes(3);
+        // The foreign entry is never hydrated (only the 3 semantic entries are,
+        // plus the post-hydration anchor re-check).
+        expect(lookup).toHaveBeenCalledTimes(4);
+        expect(lookup.mock.calls.some((c: any[]) => c[2] === foreign.name)).toBe(false);
       });
 
   test('a failed hydration aborts the pull', async () => {
@@ -319,8 +320,10 @@ describe('pullKnowledgeCatalog: single-model invariant and robustness', () => {
 
         expect(models).toHaveLength(1);
         expect(models[0].metrics.map(m => m.name)).toEqual(['total_revenue']);
-        // The metric was hydrated despite the parent mismatch (3 entries).
-        expect(lookup).toHaveBeenCalledTimes(3);
+        // The metric was hydrated despite the parent mismatch (3 unique entries
+        // plus the post-hydration anchor re-check).
+        expect(lookup).toHaveBeenCalledTimes(4);
+        expect(new Set(lookup.mock.calls.map((c: any[]) => c[2])).size).toBe(3);
       });
 });
 
@@ -846,9 +849,17 @@ metrics:
            mock.restore();
            const {lookup, lookupLinks} = stubClient(entries, entries);
            await withOssie03KcMetadata(flag, () => pullKnowledgeCatalog(cat, OPTS));
-           const read = new Map<string, string[]>(lookup.mock.calls.map(
-               (c: any[]) => [entryIdOf(c[2]), c[3]?.aspects ?? []]));
+           const read = new Map<string, string[]>();
+           for (const c of lookup.mock.calls) {
+             const id = entryIdOf(c[2]);
+             if (!read.has(id)) read.set(id, c[3]?.aspects ?? []);
+           }
            expect(ids.map(id => read.get(id)?.map(t => t.replace(prefix, '')))).toEqual(expectedAspects);
+           const recheck = lookup.mock.calls.at(-1)!;
+           expect([
+             entryIdOf(recheck[2]),
+             recheck[3]?.aspects?.map((t: string) => t.replace(prefix, '')),
+           ]).toEqual(['shop', ['semantic-model']]);
            expect(lookupLinks).not.toHaveBeenCalled();
          }
 
@@ -983,4 +994,154 @@ metrics:
            .rejects.toThrow(new Error(`failed to fetch entry '${
                entity.name}' (status 500); pull aborted`));
      });
+
+  test('b/601806965: aborts when the model anchor changes before or during child hydration', async () => {
+    const withTime = (entries: Entry[], time?: string) =>
+        entries.map(e => time ? {...e, updateTime: time} : {...e});
+    const anchorName = entriesFor(SALES)[0].name;
+
+    // 1. Listing updateTime differs from initial anchor read -> aborts before hydrating children.
+    {
+      const listed = withTime(entriesFor(SALES), 't1');
+      const served = withTime(entriesFor(SALES), 't2');
+      const {lookup} = stubClient(listed, served);
+      await expect(pullKnowledgeCatalog(cat, OPTS))
+          .rejects.toThrow("model 'sales' changed in Knowledge Catalog while it was being read; retry to read a consistent snapshot");
+      expect(lookup.mock.calls.map((c: any[]) => c[2])).toEqual([anchorName]);
+    }
+
+    // 2. Post-hydration anchor re-check covers writing, version change, rename, updateTime drift, and fetch failure.
+    const postCases: Array<{
+      label: string;
+      initialTime?: string;
+      after: (a: Entry) => ApiResult<Entry>;
+      wantError: string | RegExp;
+      unfinishedTime?: string;
+      corruptChild?: boolean;
+    }> = [
+      {
+        label: 'anchor becomes writing mid-pull',
+        initialTime: 't1',
+        corruptChild: true,
+        after: a => ok({
+          ...a,
+          updateTime: 't2',
+          entrySource: {...a.entrySource, labels: {'kcmd-push-state': 'writing'}},
+        }),
+        wantError: /last push of model 'sales' did not finish.*kcmd-push-state label still says writing/,
+        unfinishedTime: 't2',
+      },
+      {
+        label: 'anchor upgraded to unsupported specVersion mid-pull',
+        initialTime: 't1',
+        after: a => ok(storeVersion([structuredClone(a)], '0.4.0')[0]),
+        wantError: "the stored version '0.4.0' of model 'sales' in entry group 'eg' is not supported by this kcmd",
+      },
+      {
+        label: 'anchor displayName changed mid-pull',
+        initialTime: 't1',
+        after: a => ok({...a, entrySource: {...a.entrySource, displayName: 'other'}}),
+        wantError: "model 'sales' changed in Knowledge Catalog while it was being read; retry to read a consistent snapshot",
+      },
+      {
+        label: 'anchor description changed mid-pull without updateTime',
+        initialTime: undefined,
+        after: a => ok({...a, entrySource: {...a.entrySource, description: 'changed'}}),
+        wantError: "model 'sales' changed in Knowledge Catalog while it was being read; retry to read a consistent snapshot",
+      },
+      {
+        label: 'anchor semantic-model aspect changed mid-pull without updateTime',
+        initialTime: undefined,
+        after: a => ok(storeVersion([structuredClone(a)], '0.3.0.dev0')[0]),
+        wantError: "model 'sales' changed in Knowledge Catalog while it was being read; retry to read a consistent snapshot",
+      },
+      {
+        label: 'anchor updateTime advanced mid-pull',
+        initialTime: 't1',
+        after: a => ok({...a, updateTime: 't2'}),
+        wantError: "model 'sales' changed in Knowledge Catalog while it was being read; retry to read a consistent snapshot",
+      },
+      {
+        label: 'anchor updateTime appeared where initial read had none',
+        initialTime: undefined,
+        after: a => ok({...a, updateTime: 't2'}),
+        wantError: "model 'sales' changed in Knowledge Catalog while it was being read; retry to read a consistent snapshot",
+      },
+      {
+        label: 'anchor updateTime disappeared on re-read',
+        initialTime: 't1',
+        after: a => {
+          const copy = {...a};
+          delete copy.updateTime;
+          return ok(copy);
+        },
+        wantError: "model 'sales' changed in Knowledge Catalog while it was being read; retry to read a consistent snapshot",
+      },
+      {
+        label: 'anchor deleted mid-pull (404 on re-read)',
+        initialTime: 't1',
+        after: () => err(404, 'not found'),
+        wantError: `failed to fetch entry '${anchorName}' (status 404); pull aborted`,
+      },
+    ];
+    for (const c of postCases) {
+      mock.restore();
+      const entries = withTime(entriesFor(SALES), c.initialTime);
+      if (c.corruptChild) {
+        const entity = entries.find(e => e.entryType.endsWith('/semantic-entity'))!;
+        entity.aspects!['dataplex-types.global.semantic-extensions@Schema.ghost'] = {
+          aspectType: 'projects/dataplex-types/locations/global/aspectTypes/semantic-extensions',
+          data: {customExtensions: [{vendorName: 'DBT', data: '{}'}]},
+        };
+      }
+      const {lookup} = stubClient(entries, entries);
+      const serve = lookup.getMockImplementation()!;
+      let anchorCalls = 0;
+      lookup.mockImplementation(async (...args: any[]) => {
+        if (args[2] === anchorName && ++anchorCalls === 2) {
+          return c.after(structuredClone(entries[0]));
+        }
+        return serve(...args);
+      });
+      let caught: unknown;
+      try {
+        await pullKnowledgeCatalog(cat, OPTS);
+      } catch (e) {
+        caught = e;
+      }
+      expect(caught, c.label).toBeInstanceOf(Error);
+      if (c.unfinishedTime) {
+        expect(caught, c.label).toBeInstanceOf(UnfinishedPushError);
+        expect((caught as UnfinishedPushError).anchorUpdateTime).toBe(c.unfinishedTime);
+      }
+      expect((caught as Error).message, c.label).toMatch(c.wantError);
+    }
+
+    // 3. Child updateTime drift between listing and hydration aborts even when anchor updateTime matches across listing, initial read, and re-read.
+    mock.restore();
+    {
+      const listed = withTime(entriesFor(SALES), 't2');
+      const entityIdx = listed.findIndex(e => e.entryType.endsWith('/semantic-entity'));
+      listed[entityIdx] = {...listed[entityIdx], updateTime: 't1'};
+      const full = withTime(entriesFor(SALES), 't2');
+      stubClient(listed, full);
+      await expect(pullKnowledgeCatalog(cat, OPTS)).rejects.toThrow(
+          "model 'sales' changed in Knowledge Catalog while it was being read; retry to read a consistent snapshot");
+    }
+
+    // 4. Matching updateTime across listing, initial read, and re-read succeeds; anchor-only model skips re-check.
+    mock.restore();
+    {
+      const stable = withTime(entriesFor(SALES), 't1');
+      stubClient(stable, stable);
+      expect((await pullKnowledgeCatalog(cat, OPTS)).models.map(m => m.name)).toEqual(['sales']);
+    }
+    mock.restore();
+    {
+      const onlyAnchor = [withTime(entriesFor(SALES), 't1')[0]];
+      const {lookup} = stubClient(onlyAnchor, onlyAnchor);
+      expect((await pullKnowledgeCatalog(cat, OPTS)).models.map(m => m.name)).toEqual(['sales']);
+      expect(lookup).toHaveBeenCalledTimes(1);
+    }
+  });
 });
