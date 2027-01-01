@@ -11,7 +11,7 @@ import {describe, expect, spyOn, test} from 'bun:test';
 import {join} from 'node:path';
 
 import {Field, SemanticModel} from '../../../src/libts/semantic/ir';
-import {loadSqlEngine, mysqlForEngine, sqlExpressionTree} from '../../../src/libts/semantic/sql_parser';
+import {loadSqlEngine, mysqlForEngine, sqlColumns, sqlExpressionTree} from '../../../src/libts/semantic/sql_parser';
 import {polyglotTranspiler, transpileModel} from '../../../src/libts/semantic/transpile';
 
 // A model with one entity, `orders`, holding `fields`.
@@ -1012,5 +1012,204 @@ describe('mysqlForEngine', () => {
     // The engine reads $$ as a string that runs to the end of the text, where
     // MySQL reads both # as comments.
     expect(mysqlForEngine('a $$# x\n b # c')).toBe('a $$# x\n b # c');
+  });
+});
+
+describe('polyglotTranspiler (keywords, escapes, casts, and bit literals)', () => {
+  const ERR_IF = "kcmd does not translate an unquoted 'if' identifier in this position";
+  const ALL_DIALECTS = ['POSTGRES', 'SNOWFLAKE', 'DATABRICKS', 'MYSQL', 'SQLSERVER', 'SPANNER', 'ANSI_SQL'] as const;
+
+  test.each([
+    // Dropped bare `if` across all dialects and expression positions.
+    ...ALL_DIALECTS.map(d => [d, 'if + 1', {error: ERR_IF}] as const),
+    ['POSTGRES', 'IF + 1', {error: ERR_IF}],
+    ['POSTGRES', 'if - qty', {error: ERR_IF}],
+    ['POSTGRES', 'CASE WHEN qty > 1 THEN if - qty ELSE 0 END', {error: ERR_IF}],
+    ['POSTGRES', 'SUM(if + 1)', {error: ERR_IF}],
+    ['POSTGRES', 'COALESCE(if + 1, 0)', {error: ERR_IF}],
+    ['POSTGRES', 'if NOT b', {error: ERR_IF}],
+    ['POSTGRES', 'if = 1 AND if + 1 > 0', {error: ERR_IF}],
+    ['POSTGRES', "if + INTERVAL '1 day'", {error: ERR_IF}],
+    ['POSTGRES', 'CAST(if + 1 AS DATE)', {error: ERR_IF}],
+    ['MYSQL', 'IF(if + 1 > 0, if, 0)', {error: ERR_IF}],
+    // Controls for `if`.
+    ['POSTGRES', 'if = 1', {sql: '`if` = 1'}],
+    ['POSTGRES', '(if) + 1', {sql: '(`if`) + 1'}],
+    ['POSTGRES', 'orders.if + 1', {sql: 'orders.`if` + 1'}],
+    ['POSTGRES', 'if.qty + 1', {sql: '`if`.qty + 1'}],
+    ['POSTGRES', '"if" + 1', {sql: '`if` + 1'}],
+    ['POSTGRES', "s = 'if + 1'", {sql: "s = 'if + 1'"}],
+    ['POSTGRES', 'SUM(if)', {sql: 'SUM(`if`)'}],
+    ['POSTGRES', "DATE_TRUNC('month', if)", {sql: 'DATE_TRUNC(`if`, MONTH)'}],
+    ['MYSQL', 'IF(a > 0, 1, 0)', {sql: 'IF(a > 0, 1, 0)'}],
+    ['MYSQL', 'IF(if = 1, if, 0)', {sql: 'IF(`if` = 1, `if`, 0)'}],
+    ['SPANNER', 'IF(a > 0, 1, 0)', {sql: 'IF(a > 0, 1, 0)'}],
+    // Top-level `all` and SELECT modifiers stay columns without being dropped.
+    ...ALL_DIALECTS.map(d => [d, 'all + 1', {sql: '`all` + 1'}] as const),
+    ...ALL_DIALECTS.map(d => [d, 'all - 1', {sql: '`all` - 1'}] as const),
+    ['POSTGRES', '/* c */ all + 1', {sql: '`all` + 1 /* c */'}],
+    ['POSTGRES', "all + INTERVAL '1 day'", {sql: '`all` + INTERVAL 1 DAY'}],
+    ['POSTGRES', 'all - qty', {error: 'kcmd does not translate - without a number, SUM, COUNT or AVG on one side'}],
+    ['POSTGRES', 'all qty', {error: 'kcmd does not translate a text it cannot read as one expression'}],
+    ['POSTGRES', 'all - CURRENT_DATE', {error: 'kcmd does not translate - of a date'}],
+    ['POSTGRES', 'distinct + 1', {sql: '`distinct` + 1'}],
+    ['POSTGRES', 'distinct - 1', {sql: '`distinct` - 1'}],
+    ['POSTGRES', 'distinctrow - 1', {sql: 'distinctrow - 1'}],
+    ['MYSQL', 'high_priority - 1', {sql: 'high_priority - 1'}],
+    // Valid SQL `ALL` set quantifier inside aggregates.
+    ['POSTGRES', 'SUM(ALL qty)', {sql: 'SUM(qty)'}],
+    ['POSTGRES', 'SUM(ALL +1)', {sql: 'SUM(1)'}],
+    ['POSTGRES', 'SUM(ALL -qty)', {sql: 'SUM(-qty)'}],
+    ['POSTGRES', 'COUNT(ALL x)', {sql: 'COUNT(x)'}],
+    // SQL Server has no boolean literals; unquoted true/false name columns there.
+    ['SQLSERVER', 'true', {error: 'kcmd does not translate TRUE'}],
+    ['SQLSERVER', 'false', {error: 'kcmd does not translate FALSE'}],
+    ['SQLSERVER', 'flag = true', {error: 'kcmd does not translate TRUE'}],
+    ['SQLSERVER', 'true + 1', {error: 'kcmd does not translate TRUE'}],
+    ['SQLSERVER', '[true] + 1', {sql: '`true` + 1'}],
+    ['SQLSERVER', 'orders.true + 1', {sql: 'orders.`true` + 1'}],
+    ['SQLSERVER', "s = 'true'", {sql: "s = 'true'"}],
+
+    // Databricks and Snowflake backslash escape screening.
+    ...(['DATABRICKS', 'SNOWFLAKE'] as const).flatMap(d => [
+      [d, "note = 'a\\qb'", {error: 'kcmd does not translate a string with \\q'}] as const,
+      [d, "note = '\\d+'", {error: 'kcmd does not translate a string with \\d'}] as const,
+      [d, "note = 'a\\0b'", {error: 'kcmd does not translate a string with \\0'}] as const,
+      [d, "note = '\\101'", {error: 'kcmd does not translate a string with \\1'}] as const,
+      [d, "note = '\\u0041'", {error: 'kcmd does not translate a string with \\u'}] as const,
+      [d, "note = '\\x41'", {error: 'kcmd does not translate a string with \\x'}] as const,
+      [d, "note = '\\f'", {error: 'kcmd does not translate a string with \\f'}] as const,
+      [d, "note = '\\v'", {error: 'kcmd does not translate a string with \\v'}] as const,
+      [d, "note = '\\a'", {error: 'kcmd does not translate a string with \\a'}] as const,
+      [d, "note = '\\?'", {error: 'kcmd does not translate a string with \\?'}] as const,
+      [d, "note = '\\%'", {error: 'kcmd does not translate a string with \\%'}] as const,
+      [d, "note = '\\_'", {error: 'kcmd does not translate a string with \\_'}] as const,
+      [d, "note = 'a\\\nb'", {error: 'kcmd does not translate a string with a backslash before a line break'}] as const,
+      [d, "note = 'a\\\\b'", {sql: "note = 'a\\\\b'"}] as const,
+      [d, "note = 'a\\'b'", {sql: "note = 'a\\'b'"}] as const,
+      [d, "note = 'a\\\"b'", {sql: "note = 'a\"b'"}] as const,
+      [d, "note = 'a\\bb\\nc\\rd\\te'", {sql: "note = 'a\\bb\\nc\\rd\\te'"}] as const,
+    ]),
+    ['DATABRICKS', 'note = "a\\qb"', {error: 'kcmd does not translate a string with \\q'}],
+    ['DATABRICKS', "note = 'a\\\\\\qb'", {error: 'kcmd does not translate a string with \\q'}],
+    ['DATABRICKS', 'note = "a\\nb"', {sql: "note = 'a\\nb'"}],
+    ['DATABRICKS', "note = r'a\\qb'", {error: 'kcmd does not translate a raw string literal'}],
+    ['DATABRICKS', "note = R'a\\0b'", {error: 'kcmd does not translate a raw string literal'}],
+    ['DATABRICKS', "note = r'a\\%b'", {error: 'kcmd does not translate a raw string literal'}],
+    ['SNOWFLAKE', "note = 'it''s'", {sql: "note = 'it\\'s'"}],
+    ['SNOWFLAKE', "note = 'a''\\qb'", {error: 'kcmd does not translate a string with \\q'}],
+    ['SNOWFLAKE', 'note = $$a\\0b$$', {error: 'kcmd does not translate a dollar string literal'}],
+    ['SNOWFLAKE', 'note = $$a\\qb$$', {error: 'kcmd does not translate a dollar string literal'}],
+    // MySQL backslash escape screening unified with Databricks and Snowflake.
+    ['MYSQL', "note = 'a\\0b'", {error: 'kcmd does not translate a string with \\0'}],
+    ['MYSQL', "note = '\\012'", {error: 'kcmd does not translate a string with \\0'}],
+    ['MYSQL', "note = 'a\\Zb'", {error: 'kcmd does not translate a string with \\Z'}],
+    ['MYSQL', "note = 'a\\\\0b'", {sql: "note = 'a\\\\0b'"}],
+    ['MYSQL', "note = 'a\\\\%b\\_c'", {error: 'kcmd does not translate a string with \\_'}],
+    ['MYSQL', "note = N'a\\%b'", {error: 'kcmd does not translate a national string literal'}],
+
+    // Third-party CAST / TRY_CAST string literal validation for DATE / DATETIME / TIMESTAMP.
+    ['POSTGRES', "CAST('2024-03-05 10:20' AS TIMESTAMP)", {error: "kcmd does not translate CAST to TIMESTAMP of '2024-03-05 10:20'"}],
+    ['POSTGRES', "'now'::timestamp", {error: "kcmd does not translate CAST to TIMESTAMP of 'now'"}],
+    ['POSTGRES', "CAST('2024-03-05 10:20:30+00' AS TIMESTAMP)", {error: "kcmd does not translate CAST to TIMESTAMP of '2024-03-05 10:20:30+00'"}],
+    ['POSTGRES', "CAST('2024-03-05 10:20:30.1234567' AS TIMESTAMP)", {error: "kcmd does not translate CAST to TIMESTAMP of '2024-03-05 10:20:30.1234567'"}],
+    ['POSTGRES', "CAST('2024-03-05 24:00:00' AS TIMESTAMP)", {error: "kcmd does not translate CAST to TIMESTAMP of '2024-03-05 24:00:00'"}],
+    ['POSTGRES', "CAST('2024-03-05 23:59:60' AS TIMESTAMP)", {error: "kcmd does not translate CAST to TIMESTAMP of '2024-03-05 23:59:60'"}],
+    ['POSTGRES', "CAST('2023-02-29 10:20:30' AS TIMESTAMP)", {error: "kcmd does not translate CAST to TIMESTAMP of '2023-02-29 10:20:30'"}],
+    ['POSTGRES', "CAST(' 2024-03-05 10:20:30' AS TIMESTAMP)", {error: "kcmd does not translate CAST to TIMESTAMP of ' 2024-03-05 10:20:30'"}],
+    ['POSTGRES', "TRY_CAST('2024-03-05 10:20' AS TIMESTAMP)", {error: "kcmd does not translate TRY_CAST to TIMESTAMP of '2024-03-05 10:20'"}],
+    ['POSTGRES', "CAST(('2024-03-05 10:20') AS TIMESTAMP)", {error: "kcmd does not translate CAST to TIMESTAMP of '2024-03-05 10:20'"}],
+    ['POSTGRES', "CAST('2024-03-05 10:20' AS TIMESTAMP WITH TIME ZONE)", {error: "kcmd does not translate CAST to TIMESTAMPTZ of '2024-03-05 10:20'"}],
+    ['POSTGRES', "'now'::timestamptz", {error: "kcmd does not translate CAST to TIMESTAMPTZ of 'now'"}],
+    ['POSTGRES', "'2024-03-05 10:20:30 +02:00'::timestamptz", {error: "kcmd does not translate CAST to TIMESTAMPTZ of '2024-03-05 10:20:30 +02:00'"}],
+    ['POSTGRES', "'2024-03-05 10:20:30 UTC+02:00'::timestamptz", {error: "kcmd does not translate CAST to TIMESTAMPTZ of '2024-03-05 10:20:30 UTC+02:00'"}],
+    ['POSTGRES', "'2024-03-05 10:20:30 PST'::timestamptz", {error: "kcmd does not translate CAST to TIMESTAMPTZ of '2024-03-05 10:20:30 PST'"}],
+    ['POSTGRES', "'2024-03-05 10:20:30+14:01'::timestamptz", {error: "kcmd does not translate CAST to TIMESTAMPTZ of '2024-03-05 10:20:30+14:01'"}],
+    ['POSTGRES', "'0001-01-01 00:00:00+02:00'::timestamptz", {error: "kcmd does not translate CAST to TIMESTAMPTZ of '0001-01-01 00:00:00+02:00'"}],
+    ['POSTGRES', "'9999-12-31 23:00:00-02:00'::timestamptz", {error: "kcmd does not translate CAST to TIMESTAMPTZ of '9999-12-31 23:00:00-02:00'"}],
+    ['POSTGRES', "'2024-03-05 10:20:30.1234567Z'::timestamptz", {error: "kcmd does not translate CAST to TIMESTAMPTZ of '2024-03-05 10:20:30.1234567Z'"}],
+    ['POSTGRES', "CAST('2024-02-30' AS DATE)", {error: "kcmd does not translate CAST to DATE of '2024-02-30'"}],
+    ['POSTGRES', "CAST('1900-02-29' AS DATE)", {error: "kcmd does not translate CAST to DATE of '1900-02-29'"}],
+    ['POSTGRES', "CAST('2000-02-29' AS DATE)", {sql: "CAST('2000-02-29' AS DATE)"}],
+    ['POSTGRES', "DATE '2024-02-30'", {error: "kcmd does not translate DATE '2024-02-30'"}],
+    ['POSTGRES', "DATE '0000-01-01'", {error: "kcmd does not translate DATE '0000-01-01'"}],
+    ['SPANNER', "CAST('2024-03-05 10:20:30Z' AS TIMESTAMP)", {sql: "CAST('2024-03-05 10:20:30Z' AS TIMESTAMP)"}],
+    ['SPANNER', "SAFE_CAST('2024-03-05 10:20:30Z' AS TIMESTAMP)", {sql: "SAFE_CAST('2024-03-05 10:20:30Z' AS TIMESTAMP)"}],
+    ['SPANNER', "CAST('2024-02-30' AS DATE)", {error: "kcmd does not translate CAST to DATE of '2024-02-30'"}],
+    ['SNOWFLAKE', "CAST('2024-03-05 10:20' AS TIMESTAMP)", {error: "kcmd does not translate CAST to TIMESTAMP of '2024-03-05 10:20'"}],
+    ['SNOWFLAKE', "CAST('2024-03-05 10:20' AS TIMESTAMP_NTZ)", {error: "kcmd does not translate CAST to TIMESTAMP_NTZ of '2024-03-05 10:20'"}],
+    ['SNOWFLAKE', "'2024-03-05t10:20:30'::TIMESTAMP_NTZ", {error: "kcmd does not translate CAST to TIMESTAMP_NTZ of '2024-03-05t10:20:30'"}],
+    ['SNOWFLAKE', "'2024-03-05 10:20:30.123456789'::TIMESTAMP_NTZ", {error: "kcmd does not translate CAST to TIMESTAMP_NTZ of '2024-03-05 10:20:30.123456789'"}],
+    ['SNOWFLAKE', "'2024-03-05 10:20:30Z'::TIMESTAMP_NTZ", {error: "kcmd does not translate CAST to TIMESTAMP_NTZ of '2024-03-05 10:20:30Z'"}],
+    ['SNOWFLAKE', "'05-Mar-2024'::TIMESTAMP", {error: "kcmd does not translate CAST to TIMESTAMP of '05-Mar-2024'"}],
+    ['SNOWFLAKE', "TRY_CAST('2024-02-30' AS DATE)", {error: "kcmd does not translate TRY_CAST to DATE of '2024-02-30'"}],
+    ['POSTGRES', "CAST('2024-03-05' AS TIMESTAMP)", {sql: "CAST('2024-03-05' AS DATETIME)"}],
+    ['POSTGRES', "CAST('2024-03-05 10:20:30' AS TIMESTAMP)", {sql: "CAST('2024-03-05 10:20:30' AS DATETIME)"}],
+    ['POSTGRES', "CAST('2024-03-05t10:20:30.123456' AS TIMESTAMP)", {sql: "CAST('2024-03-05t10:20:30.123456' AS DATETIME)"}],
+    ['POSTGRES', "'2024-03-05'::timestamptz", {sql: "CAST('2024-03-05' AS TIMESTAMP)"}],
+    ['POSTGRES', "'2024-03-05 10:20:30'::timestamptz", {sql: "CAST('2024-03-05 10:20:30' AS TIMESTAMP)"}],
+    ['POSTGRES', "'2024-03-05T10:20:30.123456Z'::timestamptz", {sql: "CAST('2024-03-05T10:20:30.123456Z' AS TIMESTAMP)"}],
+    ['POSTGRES', "'2024-03-05 10:20:30 UTC'::timestamptz", {sql: "CAST('2024-03-05 10:20:30 UTC' AS TIMESTAMP)"}],
+    ['POSTGRES', "'2024-03-05 10:20:30+02'::timestamptz", {sql: "CAST('2024-03-05 10:20:30+02' AS TIMESTAMP)"}],
+    ['POSTGRES', "'2024-03-05 10:20:30+02:00'::timestamptz", {sql: "CAST('2024-03-05 10:20:30+02:00' AS TIMESTAMP)"}],
+    ['POSTGRES', "'2024-03-05 10:20:30-0530'::timestamptz", {sql: "CAST('2024-03-05 10:20:30-0530' AS TIMESTAMP)"}],
+    ['POSTGRES', "'0001-01-01 02:00:00+02:00'::timestamptz", {sql: "CAST('0001-01-01 02:00:00+02:00' AS TIMESTAMP)"}],
+    ['POSTGRES', "'9999-12-31 21:59:59-02:00'::timestamptz", {sql: "CAST('9999-12-31 21:59:59-02:00' AS TIMESTAMP)"}],
+    ['SNOWFLAKE', "CAST('2024-03-05 10:20:30' AS TIMESTAMP)", {sql: "CAST('2024-03-05 10:20:30' AS DATETIME)"}],
+    ['SNOWFLAKE', "CAST('2024-03-05T10:20:30.123456' AS TIMESTAMP_NTZ)", {sql: "CAST('2024-03-05T10:20:30.123456' AS DATETIME)"}],
+    ['SNOWFLAKE', "TRY_CAST('2024-02-29' AS DATE)", {sql: "SAFE_CAST('2024-02-29' AS DATE)"}],
+
+    // MySQL 0b bit-value literals vs quoted identifiers and other dialects.
+    ['MYSQL', 'qty = 0b101', {error: 'kcmd does not translate a bit string literal'}],
+    ['MYSQL', 'qty = 0b0', {error: 'kcmd does not translate a bit string literal'}],
+    ['MYSQL', '0b101 + 1', {error: 'kcmd does not translate a bit string literal'}],
+    ['MYSQL', 'COALESCE(qty, 0b101)', {error: 'kcmd does not translate a bit string literal'}],
+    ['MYSQL', 'd + INTERVAL 0b101 DAY', {error: 'kcmd does not translate a bit string literal'}],
+    ['MYSQL', "qty = b'101'", {error: 'kcmd does not translate a bit string literal'}],
+    ['MYSQL', 'qty = 0x1f', {error: 'kcmd does not translate a hex string literal'}],
+    ['MYSQL', "qty = X'1f'", {error: 'kcmd does not translate a hex string literal'}],
+    ['MYSQL', 'qty = `0b101`', {sql: 'qty = `0b101`'}],
+    ['MYSQL', "qty = '0b101'", {sql: "qty = '0b101'"}],
+    ['MYSQL', 'qty = 0b102', {sql: 'qty = `0b102`'}],
+    ['MYSQL', 'qty = 0B101', {sql: 'qty = `0B101`'}],
+    ['MYSQL', 'orders.0b101 = 1', {sql: 'orders.`0b101` = 1'}],
+    ['DATABRICKS', 'qty = 0b101', {sql: 'qty = `0b101`'}],
+  ] as const)('handles %s %s', async (dialect, expression, want) => {
+    expect(await polyglotTranspiler([{id: '0', dialect, expression}], 'BIGQUERY'))
+        .toEqual([{id: '0', ...want}]);
+  });
+
+  test('sqlColumns preserves leading `all` in arithmetic expressions', async () => {
+    await loadSqlEngine();
+    expect(sqlColumns('all + 1', 'POSTGRES')).toEqual([{name: 'all'}]);
+  });
+
+  test('transpileModel leaves refused expressions untranslated with warnings and keeps valid `all`', async () => {
+    const field = (name: string, dialect: 'POSTGRES'|'DATABRICKS'|'MYSQL', expression: string): Field =>
+        ({name, dialects: [{dialect, expression}]});
+    const {model, warnings} = await transpileModel(ordersModel([
+      field('f_if', 'POSTGRES', 'if + 1'),
+      field('f_all', 'POSTGRES', 'all + 1'),
+      field('f_esc', 'DATABRICKS', "note = 'a\\qb'"),
+      field('f_ts', 'POSTGRES', "CAST('2024-03-05 10:20' AS TIMESTAMP)"),
+      field('f_bit', 'MYSQL', 'qty = 0b101'),
+    ]));
+    expect(model.entities[0].fields.map(f => f.dialects)).toEqual([
+      [{dialect: 'POSTGRES', expression: 'if + 1'}],
+      [
+        {dialect: 'POSTGRES', expression: 'all + 1'},
+        {dialect: 'BIGQUERY', expression: '`all` + 1'},
+      ],
+      [{dialect: 'DATABRICKS', expression: "note = 'a\\qb'"}],
+      [{dialect: 'POSTGRES', expression: "CAST('2024-03-05 10:20' AS TIMESTAMP)"}],
+      [{dialect: 'MYSQL', expression: 'qty = 0b101'}],
+    ]);
+    expect(warnings).toEqual([
+      `field 'orders.f_if': could not transpile 'POSTGRES' -> 'BIGQUERY' (${ERR_IF}); left untranslated`,
+      "field 'orders.f_all': transpiled 'POSTGRES' -> 'BIGQUERY'",
+      "field 'orders.f_esc': could not transpile 'DATABRICKS' -> 'BIGQUERY' (kcmd does not translate a string with \\q); left untranslated",
+      "field 'orders.f_ts': could not transpile 'POSTGRES' -> 'BIGQUERY' (kcmd does not translate CAST to TIMESTAMP of '2024-03-05 10:20'); left untranslated",
+      "field 'orders.f_bit': could not transpile 'MYSQL' -> 'BIGQUERY' (kcmd does not translate a bit string literal); left untranslated",
+    ]);
   });
 });

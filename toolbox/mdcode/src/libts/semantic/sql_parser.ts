@@ -723,6 +723,12 @@ export function sqlExpressionTree(expression: string, dialect: string): any {
   if (!expression.trim()) return undefined;
   const engineDialect = PARSER_DIALECTS[dialect.toUpperCase()] ?? 'generic';
   const text = engineDialect === 'mysql' ? mysqlForEngine(expression) : expression;
+  // `SELECT ALL <expr>` consumes a leading `ALL` as the SELECT quantifier without
+  // recording it on the AST, so parse leading `ALL` inside parentheses instead.
+  if (loadedEngine.tokenize(text, engineDialect).tokens?.[0]?.token_type === 'ALL') {
+    const ast: any = oneExpression(engineDialect, `SELECT (\n${text}\n)`, 'paren');
+    return ast?.select.expressions[0]?.paren?.this;
+  }
   const ast: any = oneExpression(engineDialect, `SELECT ${text}`) ??
       oneExpression(engineDialect, `SELECT (\n${text}\n)`, 'paren');
   return ast?.select.expressions[0];
