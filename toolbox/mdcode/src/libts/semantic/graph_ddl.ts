@@ -28,7 +28,7 @@ import {NameLookup, QuotedMatch} from './names';
 import {declaredFieldNames, resolveInheritance, survivingModel} from './resolve_inheritance';
 import {filterExcludedMetrics, resolveKeyOrJoinField} from './resolve_profiles';
 import {bareFieldsSpliced, entryQuotedMatch, fieldsNamed, isColumnName, withSiblingsSpliced} from './sql_expr_utils';
-import {backtick, isReservedKeyword, isSimpleIdentifier, NILADIC_DATETIME, quoteColumnIfReserved, quoteIdentifier, quoteIfReserved} from './sql_identifiers';
+import {backtick, decodeGoogleSqlQuotedIdentifier, isReservedKeyword, isSimpleIdentifier, NILADIC_DATETIME, quoteColumnIfReserved, quoteIdentifier, quoteIfReserved} from './sql_identifiers';
 import {sqlExpressionTree} from './sql_parser';
 
 export interface GenerateResult {
@@ -656,9 +656,8 @@ const VALUE_KEYWORDS = new Set(['TRUE', 'FALSE', 'NULL']);
 // outer parentheses) directly from GoogleSQL lexical rules: either a simple
 // identifier (excluding TRUE/FALSE/NULL, bare niladic datetime calls, and
 // parenthesized reserved keywords) or one non-empty backtick-quoted identifier
-// with no raw line breaks. Returns the column name (with escaped backticks
-// unescaped and other backslash escapes left raw for verbatim `keyColumnText`
-// round-tripping) and, when backtick-quoted, the raw backtick token.
+// with valid GoogleSQL escape sequences and no raw line breaks. Returns the
+// decoded column name and, when backtick-quoted, the raw backtick token.
 export function parseLoneColumn(sql: string): {name: string; raw?: string}|undefined {
   let s = sql.trim();
   let wrapped = false;
@@ -689,20 +688,8 @@ export function parseLoneColumn(sql: string): {name: string; raw?: string}|undef
   }
   if (!s) return undefined;
   if (s.startsWith('`')) {
-    if (s.length < 3 || !s.endsWith('`') || /[\r\n]/.test(s)) return undefined;
-    let name = '';
-    for (let i = 1; i < s.length - 1; i++) {
-      if (s[i] === '\\') {
-        if (i + 1 >= s.length - 1) return undefined;
-        const next = s[++i];
-        name += next === '`' ? '`' : `\\${next}`;
-      } else if (s[i] === '`') {
-        return undefined;
-      } else {
-        name += s[i];
-      }
-    }
-    return name.length ? {name, raw: s} : undefined;
+    const name = decodeGoogleSqlQuotedIdentifier(s);
+    return name !== undefined ? {name, raw: s} : undefined;
   }
   if (!isSimpleIdentifier(s)) return undefined;
   const upper = s.toUpperCase();

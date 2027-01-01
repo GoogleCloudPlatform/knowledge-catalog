@@ -19,8 +19,9 @@ const POSTGRES_VIEW = `${INSTANCE}/pg/databases/shop/schemas/sales/tables/open_o
 const SQLSERVER = `${INSTANCE}/ms/databases/shop/schemas/sales/tables/orders`;
 const THIRD_PARTY = 'projects/acme/locations/us-central1/entryGroups/sf/entries/orders';
 const SPANNER = 'spanner.googleapis.com/projects/acme/instances/ops/databases';
+const src = (s: string) => `source: ${s}`;
 // A file that binds THIRD_PARTY, which is collected only as a source.
-const THIRD_PARTY_FILE = `source: ${THIRD_PARTY}`;
+const THIRD_PARTY_FILE = src(THIRD_PARTY);
 // What Dataplex says when its API is off in the project the call is billed
 // to. disabled() gives a 403 with that message, or with `message`. Dataplex's
 // generic denial, which every other entry gives, is not quoted.
@@ -67,8 +68,6 @@ async function read(texts: string[], ...lookup: [EntryLookup, Parameters<typeof 
 }
 
 describe('sourceDialects', () => {
-  // Each argument is read as a file's text; a bare resource name is a file
-  // whose one value is that name.
   test('each Cloud SQL table or view entry type gives its dialect', async () => {
     const {catalog, calls} = fakeCatalog({
       [entryName(MYSQL)]: typed('cloudsql-mysql-table'),
@@ -77,7 +76,7 @@ describe('sourceDialects', () => {
       [entryName(SQLSERVER)]: typed('cloudsql-sqlserver-table'),
     });
     const {dialects, errors} =
-        await read([MYSQL, POSTGRES, POSTGRES_VIEW, SQLSERVER], catalog);
+        await read([MYSQL, POSTGRES, POSTGRES_VIEW, SQLSERVER].map(src), catalog);
     expect(errors).toEqual([]);
     expect(dialects).toEqual(new Map([
       [MYSQL, 'MYSQL'], [POSTGRES, 'POSTGRES'], [POSTGRES_VIEW, 'POSTGRES'],
@@ -95,12 +94,12 @@ describe('sourceDialects', () => {
         result: {entryType: 'projects/655216118709/locations/global/entryTypes/cloudsql-postgresql-table'},
       },
     });
-    expect((await read([POSTGRES], catalog)).dialects.get(POSTGRES)).toBe('POSTGRES');
+    expect((await read([src(POSTGRES)], catalog)).dialects.get(POSTGRES)).toBe('POSTGRES');
   });
 
   test('each table is looked up once', async () => {
     const {catalog, calls} = fakeCatalog({[entryName(MYSQL)]: typed('cloudsql-mysql-table')});
-    const {dialects} = await read([MYSQL, MYSQL], catalog);
+    const {dialects} = await read([src(MYSQL), src(MYSQL)], catalog);
     expect(calls).toHaveLength(1);
     expect(dialects).toEqual(new Map([[MYSQL, 'MYSQL']]));
   });
@@ -108,7 +107,7 @@ describe('sourceDialects', () => {
   test('other sources are not looked up', async () => {
     const {catalog, calls} = fakeCatalog({});
     const {dialects, errors} = await read([
-      'bigquery.googleapis.com/projects/p/datasets/d/tables/t',
+      src('bigquery.googleapis.com/projects/p/datasets/d/tables/t'),
     ], catalog);
     expect(calls).toEqual([]);
     expect(dialects.size).toBe(0);
@@ -202,7 +201,7 @@ describe('sourceDialects', () => {
       async (_, table, types, looked, says) => {
         const {catalog, calls} = fakeCatalog(Object.fromEntries(Object.entries(types).map(
             ([name, type]) => [entryName(name), typeof type === 'string' ? typed(type) : type])));
-        const {dialects, errors, unread} = await read([table], catalog);
+        const {dialects, errors, unread} = await read([src(table)], catalog);
         expect(dialects.size).toBe(0);
         expect(unread).toEqual(errors);
         expect(errors).toEqual([`[sales] source '${table}' ${says}`]);
@@ -227,7 +226,7 @@ describe('sourceDialects', () => {
       },
     });
     const says = async (...failed: Parameters<typeof failing>) =>
-        (await read([SQLSERVER], failing(...failed))).errors;
+        (await read([src(SQLSERVER)], failing(...failed))).errors;
     expect(await says('instances/ms')).toEqual([`[sales] source '${SQLSERVER}' ${NO_TABLE} ` +
         "kcmd could not tell why: looking up the catalog entry of instance 'ms' failed: socket hang up."]);
     // A thrown error whose message is one space leaves no colon.
@@ -244,14 +243,14 @@ describe('sourceDialects', () => {
   // message is left out.
   test('each message labels every file that writes its source, once, in file order', async () => {
     const files = [
-      {label: 'sales', text: `a: //${POSTGRES}\nb: ${POSTGRES}\nsource: //${SPANNER}/x/tables/t\n`},
+      {label: 'sales', text: `a: {source: //${POSTGRES}}\nb: {source: ${POSTGRES}}\nsource: //${SPANNER}/x/tables/t\n`},
       {label: 'sales.profile.pg.yaml', text: `source: //${POSTGRES}\n`},
       {label: 'sales.profile.sf.yaml', text: `${THIRD_PARTY_FILE}\n`},
       {label: 'ops', text: `source: ${SPANNER}/x/tables/u\n`},
     ];
     const spanner = {getDatabase: async () => ({status: 403, message: 'Permission denied.'})};
     const got = await sourceDialects(
-        [...files.map(f => f.text), SQLSERVER], fakeCatalog({}).catalog, {spanner});
+        [...files.map(f => f.text), src(SQLSERVER)], fakeCatalog({}).catalog, {spanner});
     // A source written as a resource URI is named by its resource name.
     expect(dialectErrors(files, got).errors.map(e => e.match(/^\[.*?\] source '.*?'/)![0])).toEqual([
       `[sales, ops] source '${SPANNER}/x/tables/t'`,
@@ -268,7 +267,7 @@ describe('sourceDialects', () => {
       [entryName(MS)]: typed('cloudsql-sqlserver-instance'),
       [entryName(`${MS}/databases/shop`)]: typed('cloudsql-sqlserver-database'),
     });
-    const {errors} = await read([SQLSERVER, `${SQLSERVER}_2`], catalog);
+    const {errors} = await read([src(SQLSERVER), src(`${SQLSERVER}_2`)], catalog);
     expect(errors).toHaveLength(2);
     expect(calls.map(c => c.name).sort()).toEqual([
       SQLSERVER, `${SQLSERVER}_2`, MS, `${MS}/databases/shop`, `${MS}/databases/shop/schemas/sales`,
@@ -277,7 +276,7 @@ describe('sourceDialects', () => {
 
   test('an entry of another type is reported with its type, as an entry that was read', async () => {
     const {catalog} = fakeCatalog({[entryName(MYSQL)]: typed('cloudsql-mysql-database')});
-    const {errors, unread} = await read([MYSQL], catalog);
+    const {errors, unread} = await read([src(MYSQL)], catalog);
     expect(unread).toEqual([]);
     expect(errors).toEqual([
       `[sales] source '${MYSQL}': its Knowledge Catalog entry has type ` +
@@ -298,7 +297,7 @@ describe('sourceDialects', () => {
     // Spanner's error of two lines is printed on one.
     const spanner = {getDatabase: async () => { throw new Error('socket\n  hang up'); }};
     const {errors, unread} = await read(
-        [POSTGRES, MYSQL, THIRD_PARTY_FILE, `source: ${SPANNER}/x/tables/t`,
+        [src(POSTGRES), src(MYSQL), THIRD_PARTY_FILE, `source: ${SPANNER}/x/tables/t`,
          `source: ${SPANNER}/x/tables/u`],
         failing, {spanner});
     expect(unread).toEqual(errors);
@@ -453,7 +452,7 @@ describe('sourceDialects of a third-party table', () => {
 });
 
 describe('sourcesToLookUp', () => {
-  test('collects Cloud SQL resource names, and Spanner tables and third-party entry names written as a source, from YAML values, GOOGLE object and JSON blocks and profile files, not from comments', () => {
+  test('collects Cloud SQL, Spanner, and third-party source values from YAML, GOOGLE extension blocks, and profile files, not from comments', () => {
     const model = `version: "0.3.0.dev0/google"
 name: shop
 # source: ${INSTANCE}/commented/databases/x/tables/y
@@ -487,15 +486,17 @@ entities:
 `;
     expect(sourcesToLookUp([model, vanilla, profile]).sort())
         .toEqual([POSTGRES, MYSQL, SQLSERVER, THIRD_PARTY, `${SPANNER}/db/tables/lines`].sort());
-    // A file whose only source is a BigQuery table collects nothing from an
-    // entry name under another key, as a `source` in a description's JSON, or
-    // as a `source` inside ai_context, an action parameter's default or another
+    // A file whose only source is a BigQuery table collects nothing from
+    // Cloud SQL or third-party strings under non-`source` keys, or under
+    // `source` inside ai_context, an action parameter's default, or another
     // vendor's block (object or JSON-encoded).
     expect(sourcesToLookUp([`source: bigquery.googleapis.com/projects/p/datasets/d/tables/t\n` +
-        `description: '{"source": "${THIRD_PARTY}"}'\nsynonyms: ["${THIRD_PARTY}"]\n` +
-        `ai_context: {custom: {lineage: [{source: ${THIRD_PARTY}}]}}\n` +
-        `actions: [{name: a, parameters: [{name: p, default: {source: ${THIRD_PARTY}}}]}]\n` +
-        `nonportable_extensions: [{vendor_name: ACME, data: {source: ${THIRD_PARTY}}}]\n` +
+        `description: "${MYSQL}"\nsynonyms: ["${THIRD_PARTY}", "${POSTGRES}"]\n` +
+        `ai_context: {examples: ["${MYSQL}"], custom: {lineage: [{source: ${THIRD_PARTY}}, {source: ${MYSQL}}]}}\n` +
+        `actions: [{name: a, parameters: [{name: p, default: "${MYSQL}"}, {name: q, default: {source: ${POSTGRES}}}]}]\n` +
+        `nonportable_extensions:\n` +
+        `  - vendor_name: ACME\n    data: {historical_table: "${MYSQL}", source: "${POSTGRES}", tp: "${THIRD_PARTY}"}\n` +
+        `  - vendor_name: GOOGLE\n    data: {historical_table: "${SQLSERVER}"}\n` +
         `custom_extensions: [{vendor_name: ACME, data: '{"source": "${THIRD_PARTY}"}'}]\n`]))
         .toEqual([]);
     // A file that does not parse collects nothing, even a name it holds.
@@ -509,7 +510,7 @@ entities:
         .toEqual([POSTGRES]);
     // A tag kcmd does not resolve is read as the loader reads it: a !!set
     // stays a plain mapping, so its values are walked.
-    expect(sourcesToLookUp([`tables: !!set\n  orders: ${MYSQL}\n`])).toEqual([MYSQL]);
+    expect(sourcesToLookUp([`tables: !!set\n  source: ${MYSQL}\n`])).toEqual([MYSQL]);
     // A name with quotes is not looked up, since the loader rejects it.
     expect(sourcesToLookUp(['"orders"', '`orders`'].flatMap(q => [
       `source: '${MYSQL.replace('orders', q)}'\n`,

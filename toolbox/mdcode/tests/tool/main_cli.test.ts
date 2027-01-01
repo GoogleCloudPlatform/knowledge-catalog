@@ -500,4 +500,147 @@ describe('kcmd preserves numeric string CLI flags and positionals', () => {
            fs.rmSync(dir, {recursive: true, force: true});
          }
        }, 60000);
+
+  test('boolean flags normalize =false, repeated flags, --no-*, and reject invalid values across commands',
+       async () => {
+         const {dir, env} = makeWorkspace();
+         try {
+           // skills-generate: --force=false and repeated --force=false stay false.
+           const first = runIn(dir, env, 'skills-generate', '--out', 'sk');
+           expect(first.code).toBe(0);
+           for (const flags of [
+             ['--force=false'],
+             ['--force=false', '--force=false'],
+             ['--force', '--no-force'],
+           ]) {
+             const r = runIn(dir, env, 'skills-generate', '--out', 'sk', ...flags);
+             expect(r.code).toBe(1);
+             expect(r.out).toContain('already exists');
+           }
+           const forceTrue = runIn(
+               dir, env, 'skills-generate', '--out', 'sk', '--force=false', '--force=true');
+           expect(forceTrue.code).toBe(0);
+
+           // push: kebab-case and repeated booleans merge raw.options cleanly and override cac strings/arrays.
+           const kcFalse = runIn(dir, env, 'push', '--no-kc', '--kc=false');
+           expect(kcFalse.code).toBe(1);
+           expect(kcFalse.out).toContain(msg.retired['--no-kc']);
+           const pushCleared = runIn(
+               dir, env, 'push', '--no-kc', '--kc=true', '--all-profiles=false',
+               '--emit-expressions=false', '--transpile=false',
+               '--force=false', '--force=false', '--skip-source-check=false', '--profile=ops');
+           expect(pushCleared.code).toBe(1);
+           expect(pushCleared.out).toContain(msg.retiredProfile('ops'));
+           expect(pushCleared.out).not.toContain('--no-kc');
+           expect(pushCleared.out).not.toContain('--all-profiles');
+           expect(pushCleared.out).not.toContain('--emit-expressions');
+           expect(pushCleared.out).not.toContain('--transpile');
+           // Without a retired flag, --force=false --force=false skips the --force no-op warning (contrast --force=true).
+           const forceOff = runIn(dir, env, 'push', '--force=false', '--force=false', '--deployment', 'missing');
+           expect(forceOff.code).toBe(1);
+           expect(forceOff.out).not.toContain('--force has no effect');
+           const forceOn = runIn(dir, env, 'push', '--force=true', '--deployment', 'missing');
+           expect(forceOn.code).toBe(1);
+           expect(forceOn.out).toContain('--force has no effect');
+
+           // owl: --compact=false emits block YAML, while --compact=true emits flow YAML.
+           const ttl = path.join(dir, 'sales.ttl');
+           fs.copyFileSync(OWL_FIXTURE, ttl);
+           expect(runIn(dir, env, 'owl', 'import', ttl, '--compact=false', '--out', 'block.yaml').code).toBe(0);
+           expect(runIn(dir, env, 'owl', 'import', ttl, '--compact=true', '--out', 'flow.yaml').code).toBe(0);
+           expect(fs.readFileSync(path.join(dir, 'block.yaml'), 'utf8')).not.toEqual(
+               fs.readFileSync(path.join(dir, 'flow.yaml'), 'utf8'));
+
+           // Invalid boolean values, space-separated junk after kebab-case booleans, and --no-*=<val> fail before running any command.
+           for (const [argv, expected] of [
+             [['pull', '--force-remove=bogus'], "option '--force-remove' expects 'true' or 'false', got 'bogus'"],
+             [['pull', '--force-remove', '0'], 'Unused args: 0'],
+             [['pull', '--no-force-remove=true'], 'Unknown option'],
+             [['push', '--skip-source-check=0'], "option '--skip-source-check' expects 'true' or 'false', got '0'"],
+             [['push', '--all-profiles', 'FALSE'], 'Unused args: FALSE'],
+             [['push', '--no-kc=false'], 'Unknown option'],
+             [['init', '--pull='], "option '--pull' expects 'true' or 'false', got ''"],
+             [['init', '--pull=yes'], 'Unused args'],
+             [['profiles', '--print-store='], "option '--print-store' expects 'true' or 'false', got ''"],
+             [['profiles', '--print-store', 'FALSE'], 'Unused args: FALSE'],
+             [['owl', 'import', ttl, '--compact='], "option '--compact' expects 'true' or 'false', got ''"],
+             [['owl', 'import', ttl, '--compact=FALSE'], 'Unused args'],
+             [['import', '--transpile=no', '--flavor', 'google'],
+              "option '--transpile' expects 'true' or 'false', got 'no'"],
+             [['skills-generate', '--force='], "option '--force' expects 'true' or 'false', got ''"],
+             [['skills-generate', '--force=1'], 'Unused args'],
+           ] as const) {
+             const res = runIn(dir, env, ...argv);
+             expect(res.code).toBe(1);
+             expect(res.out).toContain(expected);
+           }
+
+           // Unknown commands with malformed global boolean flags report Unknown command cleanly without a stack trace.
+           for (const [argv, cmd] of [
+             [['bogus', '--version=bogus'], 'bogus'],
+             [['bogus', '--help=bogus'], 'bogus'],
+             [['--version=bogus', 'bogus'], 'bogus'],
+             [['--help=bogus', 'bogus'], 'bogus'],
+             [['bogus', '-v=bogus'], 'bogus'],
+             [['bogus', '-h=bogus'], 'bogus'],
+             [['bogus', '--version='], 'bogus'],
+             [['007', '--version=bogus'], '007'],
+           ] as const) {
+             const res = runIn(dir, env, ...argv);
+             expect(res.code).toBe(1);
+             expect(res.out).toContain(`Error: Unknown command '${cmd}'`);
+             expect(res.out).not.toContain('cli_args.ts');
+           }
+
+           // Valid pull --dry-run=false merges normalized raw options into commands.pull
+           // (writing entrygroup.yaml), whereas --dry-run=true writes nothing.
+           const server = Bun.serve({
+             hostname: '127.0.0.1',
+             port: 0,
+             fetch(req) {
+               const url = new URL(req.url);
+               if (url.pathname.endsWith('/entries')) {
+                 return Response.json({entries: []});
+               }
+               return Response.json({
+                 name: 'projects/test-project/locations/us/entryGroups/eg',
+                 displayName: 'Pull Boolean Check',
+               });
+             },
+           });
+           try {
+             const pullEnv = {...env, DATAPLEX_ENDPOINT: server.url.origin};
+             const runPull = async (...args: string[]) => {
+               const p = Bun.spawn({
+                 cmd: ['bun', MAIN, ...args],
+                 cwd: dir,
+                 env: {...process.env, ...pullEnv},
+                 stdout: 'pipe',
+                 stderr: 'pipe',
+               });
+               const [code, stdout, stderr] = await Promise.all([
+                 p.exited,
+                 new Response(p.stdout).text(),
+                 new Response(p.stderr).text(),
+               ]);
+               return {code, out: stdout + stderr};
+             };
+             const egYaml = path.join(dir, 'entrygroup.yaml');
+             const pullDry = await runPull(
+                 'pull', '--force-remove=false', '--dry-run=true');
+             expect(pullDry.code).toBe(0);
+             expect(fs.existsSync(egYaml)).toBe(false);
+
+             const pullFalse = await runPull(
+                 'pull', '--force-remove=false', '--dry-run=false');
+             expect(pullFalse.code).toBe(0);
+             expect(fs.existsSync(egYaml)).toBe(true);
+             expect(fs.readFileSync(egYaml, 'utf8')).toContain('Pull Boolean Check');
+           } finally {
+             server.stop(true);
+           }
+         } finally {
+           fs.rmSync(dir, {recursive: true, force: true});
+         }
+       }, 60000);
 });

@@ -17,12 +17,14 @@ export interface RawCliArgSpec {
   readonly repeated?: readonly string[];
   /** Boolean flags whose following non-`true`/`false` token is a positional. */
   readonly booleans?: readonly string[];
+  /** Maximum positional tokens allowed in `args` (including the command name). */
+  readonly maxArgs?: number;
 }
 
 export interface ParsedRawCliArgs {
   /** Positional tokens before `--` in order, including the subcommand name. */
   args: string[];
-  /** Raw values for matched `strings`, `optionalStrings`, and `repeated` flags, keyed in camelCase. */
+  /** Raw values for matched `strings`, `optionalStrings`, `repeated`, and `booleans` flags, keyed in camelCase. */
   options: Record<string, RawOptionValue>;
 }
 
@@ -37,7 +39,7 @@ function toCamelCase(name: string): string {
 /**
  * Parses `argv` (typically `process.argv.slice(2)`) up to `--`, mirroring
  * cac/mri tokenization while keeping string flag values and positional tokens
- * as exact strings without numeric coercion.
+ * as exact strings without numeric coercion and normalizing declared booleans.
  */
 export function parseRawCliArgs(
     argv: readonly string[], spec: RawCliArgSpec): ParsedRawCliArgs {
@@ -45,10 +47,8 @@ export function parseRawCliArgs(
   const optionalSingles =
       new Set((spec.optionalStrings ?? []).map(toCamelCase));
   const repeated = new Set((spec.repeated ?? []).map(toCamelCase));
-  const booleans = new Set([
-    ...GLOBAL_BOOLEANS,
-    ...(spec.booleans ?? []).map(toCamelCase),
-  ]);
+  const declaredBooleans = new Set((spec.booleans ?? []).map(toCamelCase));
+  const booleans = new Set([...GLOBAL_BOOLEANS, ...declaredBooleans]);
 
   const args: string[] = [];
   const options: Record<string, RawOptionValue> = {};
@@ -67,9 +67,14 @@ export function parseRawCliArgs(
     }
 
     if (token.substring(dashes, dashes + 3) === 'no-') {
-      const flag = token.substring(dashes + 3);
+      const rest = token.substring(dashes + 3);
+      const eqIdx = rest.indexOf('=');
+      const flag = eqIdx < 0 ? rest : rest.slice(0, eqIdx);
       const key = toCamelCase(flag);
-      if (optionalSingles.has(key)) {
+      if (declaredBooleans.has(key) || optionalSingles.has(key)) {
+        if (eqIdx >= 0) {
+          throw new Error(`option '--no-${flag}' does not take a value`);
+        }
         options[key] = false;
       } else if (singles.has(key) || repeated.has(key)) {
         throw new Error(`option '--${flag}' value is missing`);
@@ -80,11 +85,12 @@ export function parseRawCliArgs(
     let eq = dashes + 1;
     while (eq < token.length && token.charCodeAt(eq) !== 61) eq++;
     const rawName = token.substring(dashes, eq);
-    const eqVal = eq < token.length ? token.substring(eq + 1) : '';
+    const hasEq = eq < token.length;
+    const eqVal = hasEq ? token.substring(eq + 1) : '';
 
     let val: string|boolean;
-    if (eqVal.length > 0) {
-      val = eqVal;
+    if (hasEq) {
+      val = eqVal.length > 0 ? eqVal : true;
     } else if (i + 1 === end || argv[i + 1].startsWith('-')) {
       val = true;
     } else {
@@ -96,9 +102,18 @@ export function parseRawCliArgs(
       const key = toCamelCase(names[k]);
       const itemVal: string|boolean = k + 1 < names.length ? true : val;
       if (booleans.has(key)) {
-        if (typeof itemVal === 'string' && itemVal !== 'true' &&
-            itemVal !== 'false') {
-          args.push(itemVal);
+        const itemHasEq = k + 1 === names.length && hasEq;
+        if (itemHasEq) {
+          if (eqVal !== 'true' && eqVal !== 'false') {
+            throw new Error(
+                `option '${dashes === 2 ? '--' : '-'}${names[k]}' expects 'true' or 'false', got '${eqVal}'`);
+          }
+          if (declaredBooleans.has(key)) options[key] = eqVal === 'true';
+        } else if (itemVal === 'true' || itemVal === 'false') {
+          if (declaredBooleans.has(key)) options[key] = itemVal === 'true';
+        } else {
+          if (typeof itemVal === 'string') args.push(itemVal);
+          if (declaredBooleans.has(key)) options[key] = true;
         }
         continue;
       }
@@ -124,6 +139,10 @@ export function parseRawCliArgs(
             Array.isArray(prev) ? [...prev, itemVal] : itemVal;
       }
     }
+  }
+
+  if (spec.maxArgs !== undefined && args.length > spec.maxArgs) {
+    throw new Error(`Unused args: ${args.slice(spec.maxArgs).join(', ')}`);
   }
 
   return {args, options};

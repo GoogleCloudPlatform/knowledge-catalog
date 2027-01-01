@@ -5,7 +5,7 @@
 
 import {describe, expect, test} from 'bun:test';
 
-import {isReservedKeyword, leadingDmlVerb, quoteColumnIfReserved, quoteIdentifier, quoteIfReserved, referencedParameters} from '../../../src/libts/semantic/sql_identifiers';
+import {decodeGoogleSqlQuotedIdentifier, isReservedKeyword, leadingDmlVerb, quoteColumnIfReserved, quoteIdentifier, quoteIfReserved, referencedParameters, spannerVolatileFunction} from '../../../src/libts/semantic/sql_identifiers';
 
 describe('isReservedKeyword', () => {
   test('recognizes reserved keywords case-insensitively', () => {
@@ -262,6 +262,7 @@ describe('referencedParameters', () => {
     'UPDATE t SET a = @ -- c\n note',
     'UPDATE t SET a = @`note`',
     'UPDATE t SET a = @ /* c */ `note`',
+    'UPDATE t SET a = @`no\\x74e`',
     "UPDATE t SET a = @'x' WHERE b = @note",
   ])('reads %p as binding note', sql => {
     expect(referencedParameters(sql)).toEqual(['note']);
@@ -285,4 +286,80 @@ describe('referencedParameters', () => {
              .toEqual(['query']);
          expect(referencedParameters('SELECT @1, @')).toEqual([]);
        });
+});
+
+describe('decodeGoogleSqlQuotedIdentifier', () => {
+  test.each([
+    ['`order_id`', 'order_id'],
+    ['`\\a\\b\\f\\n\\r\\t\\v\\\\\\?\\\'\\"\\``', '\x07\x08\x0c\n\r\t\x0b\\?\'\"`'],
+    ['`order\\x5fid`', 'order_id'],
+    ['`\\X41\\x7a`', 'Az'],
+    ['`order\\u005Fid`', 'order_id'],
+    ['`\\u03B1`', '\u03B1'],
+    ['`order\\U0000005fid`', 'order_id'],
+    ['`\\U0001F600`', '\u{1F600}'],
+    ['`order\\137id`', 'order_id'],
+    ['`\\000\\377`', '\x00\xff'],
+    ['`a\\\\b`', 'a\\b'],
+    ['`a\\\\`', 'a\\'],
+  ] as const)('decodes %s', (token, want) => {
+    expect(decodeGoogleSqlQuotedIdentifier(token)).toBe(want);
+  });
+
+  test.each([
+    '', 'order_id', '``', '`a``b`', '`a\\`', '`a\nb`', '`a\rb`',
+    '`a\\qb`', '`\\12`', '`\\400`', '`\\078`', '`\\x5`', '`\\x5g`',
+    '`\\u005`', '`\\uD800`', '`\\uDFFF`', '`\\U0000D800`', '`\\U00110000`',
+    '`\\U0000005`',
+  ])('rejects invalid token %j', (token) => {
+    expect(decodeGoogleSqlQuotedIdentifier(token)).toBeUndefined();
+  });
+});
+
+describe('spannerVolatileFunction', () => {
+  const ALL_VOLATILE = [
+    'RAND', 'GENERATE_UUID', 'NEW_UUID', 'GET_NEXT_SEQUENCE_VALUE',
+    'GET_INTERNAL_SEQUENCE_STATE', 'GET_TABLE_COLUMN_IDENTITY_STATE',
+    'ML_PREDICT_ROW', 'SPELL_CORRECT', 'SNIPPET',
+    'TOKENIZE_FULLTEXT', 'TOKENIZE_SUBSTRING',
+    'KEYS.NEW_KEYSET', 'KEYS.ROTATE_KEYSET', 'KEYS.NEW_WRAPPED_KEYSET',
+    'KEYS.ROTATE_WRAPPED_KEYSET', 'KEYS.REWRAP_KEYSET',
+    'AEAD.ENCRYPT', 'AEAD.ENVELOPE_ENCRYPT',
+    'AI.CLASSIFY', 'AI.EMBED_ARRAY', 'AI.GENERATE', 'AI.IF', 'AI.SCORE',
+    'OBJ.FETCH_METADATA',
+  ];
+
+  test.each(ALL_VOLATILE)('detects %s bare, lowercased, SAFE-prefixed, and backticked', (fn) => {
+    const parts = fn.split('.');
+    const quoted = parts.map(p => `\`${p.toLowerCase()}\``).join(' . ');
+    expect(spannerVolatileFunction(`${fn}()`)).toBe(fn);
+    expect(spannerVolatileFunction(`COALESCE(SAFE.${fn.toLowerCase()}(x), 'a')`)).toBe(fn);
+    expect(spannerVolatileFunction(`CASE WHEN ok THEN \`SAFE\`.${quoted} /* c */ (1) END`)).toBe(fn);
+  });
+
+  test('decodes escaped backtick identifiers in volatile calls', () => {
+    expect(spannerVolatileFunction('`RA\\x4ED`()')).toBe('RAND');
+    expect(spannerVolatileFunction('`AI`.`GENER\\u0041TE`(\'hi\')')).toBe('AI.GENERATE');
+  });
+
+  test.each([
+    'CURRENT_DATE()',
+    'CURRENT_TIMESTAMP()',
+    'ABS(amount)',
+    'rand',
+    't.RAND',
+    '`RAND()`',
+    "'RAND()'",
+    '"AI.GENERATE()"',
+    "'''NEW_UUID()'''",
+    "r'GENERATE_UUID()'",
+    '-- RAND()\ncol',
+    '# GENERATE_UUID()\ncol',
+    '/* AEAD.ENCRYPT(a, b) */ col',
+    'my_schema.RAND()',
+    '`KEYS.NEW_KEYSET`()',
+    'STRUCT(qty AS units, status AS state)',
+  ])('ignores non-volatile expression %s', (expr) => {
+    expect(spannerVolatileFunction(expr)).toBeUndefined();
+  });
 });

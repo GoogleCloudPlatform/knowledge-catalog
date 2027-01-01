@@ -441,13 +441,12 @@ function databaseOfFqn(fqn: string): string|undefined {
   return [prefix, ...parts.slice(0, n)].join('/');
 }
 
-// Every Cloud SQL table, Spanner table and third-party entry the model and
-// profile files `texts` write. A Cloud SQL table counts as a resource name or
-// resource URI anywhere. A Spanner table or an entry name counts as a `source`
-// value in the YAML, unless it sits in ai_context, an action parameter's
-// default or another vendor's block. Values are read from the parsed YAML, so a
-// name in a comment is not collected. A YAML document that does not parse, or
-// whose values cannot be read, collects nothing.
+// Every Cloud SQL table, Spanner table, and third-party entry the model and
+// profile files `texts` write as a `source` value in the YAML, unless it sits
+// in ai_context, an action parameter's default, or another vendor's block.
+// Values are read from the parsed YAML, so a name in a comment is not
+// collected. A YAML document that does not parse, or whose values cannot be
+// read, collects nothing.
 export function sourcesToLookUp(texts: Iterable<string>): string[] {
   const found = new Set<string>();
   // `key` names the member that holds `value`. `opaque` marks a value whose
@@ -455,9 +454,9 @@ export function sourcesToLookUp(texts: Iterable<string>): string[] {
   // default or another vendor's block.
   const visit = (value: unknown, key?: string, opaque = false): void => {
     if (typeof value === 'string') {
-      if (cloudSqlTableOf(value) ||
-          (key === 'source' && !opaque &&
-           (thirdPartyEntryOf(value) || spannerDatabaseOf(value)))) {
+      if (key === 'source' && !opaque &&
+          (cloudSqlTableOf(value) || thirdPartyEntryOf(value) ||
+           spannerDatabaseOf(value))) {
         found.add(value);
       }
     } else if (Array.isArray(value)) {

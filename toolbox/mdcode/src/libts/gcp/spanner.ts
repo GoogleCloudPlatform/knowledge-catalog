@@ -37,7 +37,12 @@ export interface Session {
 // each column a query returns. A query run without PLAN returns `rows` too,
 // each a list of values, and leaves `rows` out when it returns none.
 export interface ResultSet {
-  metadata?: {rowType?: {fields?: Array<{name?: string; type?: SpannerType}>}};
+  metadata?: {
+    rowType?: {fields?: Array<{name?: string; type?: SpannerType}>};
+    undeclaredParameters?: {
+      fields?: Array<{name?: string; type?: SpannerType}>;
+    };
+  };
   rows?: unknown[][];
   stats?: {queryPlan?: {planNodes?: Array<{[key: string]: any}>}};
   [key: string]: any;

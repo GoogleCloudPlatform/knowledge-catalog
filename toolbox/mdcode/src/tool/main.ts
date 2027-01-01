@@ -106,6 +106,7 @@ initCmd.option('--pull', 'Optionally pull catalog entries during initialization'
         ],
         repeated: ['bigquery-dataset'],
         booleans: ['pull'],
+        maxArgs: 1,
       });
       // Fail before commands.init(), whose error message lists --semantic-model.
       if (!ENABLE_SEMANTIC && !merged.entryGroup && !merged.bigqueryDataset &&
@@ -127,7 +128,9 @@ cli.command('pull', 'Pull catalog entries')
             'Delete stale local OKF concept files not in Knowledge Catalog')
     .action((options) => run(async () => {
       assertScopeSupported();
-      return commands.pull(options);
+      return commands.pull(withRawStringOptions(
+          options, process.argv.slice(2),
+          {booleans: ['dry-run', 'force-remove'], maxArgs: 1}));
     }));
 
 const pushCmd = cli.command('push', 'Push catalog entries')
@@ -189,7 +192,7 @@ pushCmd.action((options) => run(async () => {
   const args = process.argv.slice(2);
   const raw = parseRawCliArgs(args, {
     strings: ['propagation-timeout'],
-    ...(ENABLE_SEMANTIC ? {optionalStrings: ['profile']} : {}),
+    ...(ENABLE_SEMANTIC ? {optionalStrings: ['profile', 'deployment']} : {}),
     booleans: [
       'force', 'dry-run', 'validate-only',
       ...(ENABLE_SEMANTIC ?
@@ -199,13 +202,14 @@ pushCmd.action((options) => run(async () => {
               ] :
               []),
     ],
+    maxArgs: 1,
   });
   const propagationTimeout =
       typeof raw.options.propagationTimeout === 'string' ?
       raw.options.propagationTimeout :
       options.propagationTimeout;
   if (!ENABLE_SEMANTIC) {
-    return commands.push({...options, propagationTimeout});
+    return commands.push({...options, ...raw.options, propagationTimeout});
   }
   const deployment = commands.typedDeployment(args);
   // cac gives a bare --profile, or --profile= with no value, the same true
@@ -215,7 +219,8 @@ pushCmd.action((options) => run(async () => {
   const profile = rawProfile === true ? '' :
       typeof rawProfile === 'string' || rawProfile === false ? rawProfile :
                                                                options.profile;
-  return commands.push({...options, deployment, profile, propagationTimeout});
+  return commands.push(
+      {...options, ...raw.options, deployment, profile, propagationTimeout});
 }));
 
 
@@ -233,6 +238,7 @@ if (ENABLE_SEMANTIC) {
           options, process.argv.slice(2), {
             optionalStrings: ['profile'],
             booleans: ['print-store'],
+            maxArgs: 1,
           }))));
 
 
@@ -249,6 +255,7 @@ if (ENABLE_SEMANTIC) {
         const raw = parseRawCliArgs(process.argv.slice(2), {
           strings: ['out'],
           booleans: ['compact'],
+          maxArgs: 3,
         });
         return commands.owl(
             raw.args[1] ?? String(action), raw.args[2] ?? String(file),
@@ -276,6 +283,7 @@ if (ENABLE_SEMANTIC) {
         const raw = parseRawCliArgs(process.argv.slice(2), {
           strings: ['input', 'flavor', 'source-prefix', 'out'],
           booleans: ['transpile'],
+          maxArgs: 2,
         });
         return commands.importModel(
             raw.args[1] ?? String(file), {...options, ...raw.options});
@@ -302,6 +310,7 @@ if (ENABLE_SEMANTIC) {
             strings: ['out', 'name'],
             optionalStrings: ['profile'],
             booleans: ['force'],
+            maxArgs: 1,
           }))));
 }
 
@@ -312,7 +321,7 @@ cli.command('mcp', 'Run the Model Context Protocol (MCP) server')
       let merged: Record<string, any>;
       try {
         merged = withRawStringOptions(
-            options, process.argv.slice(2), {strings: ['path']});
+            options, process.argv.slice(2), {strings: ['path'], maxArgs: 1});
       } catch (err: any) {
         console.error('Error:', err.message || err);
         process.exit(1);
@@ -381,9 +390,13 @@ if (!cli.matchedCommand && (cli.options.help || cli.options.version) &&
 
 if (!cli.matchedCommand) {
   if (cli.args.length > 0) {
-    const rawCommand =
-        parseRawCliArgs(process.argv.slice(2), {}).args[0] ??
-        String(cli.args[0]);
+    let rawCommand = typed ?? String(cli.args[0]);
+    try {
+      rawCommand =
+          parseRawCliArgs(process.argv.slice(2), {}).args[0] ?? rawCommand;
+    } catch {
+      // Keep the verbatim typed command token if a global flag had a bad value.
+    }
     console.error(`Error: Unknown command '${rawCommand}'`);
   }
 
