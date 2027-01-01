@@ -29,6 +29,7 @@
 //
 
 import {loneColumn} from './graph_ddl';
+import {ianaBoundaryOffsets} from './iana_zones';
 import {allMetrics, Entity, Field, isFieldBound, OSSIE_0_3_VERSION, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
 import {article, dialectLookupKey, entityWord, spannerDatabaseOf, writtenSource} from './loader';
 import {declaredName, lowerAscii, NameLookup, qualifierCaseMiss, QuotedMatch} from './names';
@@ -3860,6 +3861,112 @@ function dateString(literal: any): boolean {
   return literal?.literal_type === 'string' && PLAIN_TIME.test(literal.value);
 }
 
+// Whether `(year, month, day)` is a valid Gregorian calendar date in 0001..9999.
+function isValidCalendarDate(year: number, month: number, day: number): boolean {
+  if (year < 1 || year > 9999 || month < 1 || month > 12 || day < 1) return false;
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  return day <= [0, 31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month];
+}
+
+// Whether `text` is a valid GoogleSQL DATE literal (`YYYY-M-D`, no whitespace).
+function isValidSpannerDateLiteral(text: string): boolean {
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(text);
+  return !!m && isValidCalendarDate(Number(m[1]), Number(m[2]), Number(m[3]));
+}
+
+// Offset in minutes for `[+-]H[H][:?M[M]]` in [-14:00, +14:00], or undefined.
+function tzOffsetMinutes(offset: string): number|undefined {
+  const m = /^([+-])(\d{1,2})(?::?(\d{1,2}))?$/.exec(offset);
+  if (!m) return undefined;
+  const [h, min] = [Number(m[2]), m[3] ? Number(m[3]) : 0];
+  return h <= 14 && min <= 59 && h * 60 + min <= 840 ? (m[1] === '-' ? -1 : 1) * (h * 60 + min) : undefined;
+}
+
+// Offset in seconds for `zone` at `year` (covering fixed `[UTC][+-]H[H][:?M[M]]`
+// offsets and case-sensitive IANA time zone names), or undefined.
+function zoneOffsetSeconds(zone: string, year: number): number|undefined {
+  const mins = tzOffsetMinutes(zone.startsWith('UTC') ? zone.slice(3) : zone);
+  if (mins !== undefined) return mins * 60;
+  const bounds = ianaBoundaryOffsets(zone);
+  return bounds ? bounds[year <= 1 ? 0 : 1] : undefined;
+}
+
+// Classifies a GoogleSQL TIMESTAMP literal or string as `'valid'` (0 to 6
+// fractional digits), `'nano'` (7 to 9 fractional digits, valid in Spanner and
+// rejected by BigQuery), or `'invalid'`. `defaultZone` is the time zone used
+// when `text` has no embedded zone (Spanner's default `America/Los_Angeles`, or
+// the second argument to two-argument `TIMESTAMP(str, tz)` when known, or null
+// for a dynamic zone expression). When `allowEmbeddedTz` is false (two-argument
+// `TIMESTAMP(str, tz)`), an embedded zone in `text` is invalid.
+function classifySpannerTimestamp(
+    text: string, defaultZone: string|null = 'America/Los_Angeles',
+    allowEmbeddedTz = true): 'valid'|'nano'|'invalid' {
+  const m = /^(\d{4,5})-(\d{1,2})-(\d{1,2})(?:[ Tt](.*))?$/.exec(text);
+  if (!m) return 'invalid';
+  const [year, month, day] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const edgeYear = (year === 0 && month === 12 && day === 31) ||
+      (year === 10000 && month === 1 && day === 1);
+  if (!edgeYear && !isValidCalendarDate(year, month, day)) return 'invalid';
+  const rest = m[4];
+  let [h, min, sec] = [0, 0, 0];
+  let frac: string|undefined;
+  let offsetSec: number|undefined;
+  if (rest === undefined) {
+    if (defaultZone !== null) {
+      if ((offsetSec = zoneOffsetSeconds(defaultZone, year)) === undefined) return 'invalid';
+    }
+  } else if (rest[0] === '+' || rest[0] === '-') {
+    if (!allowEmbeddedTz) return 'invalid';
+    const mins = tzOffsetMinutes(rest);
+    if (mins === undefined) return 'invalid';
+    offsetSec = mins * 60;
+  } else {
+    const tm = /^(\d{1,2}):(\d{1,2}):(\d{1,2})(?:\.(\d+))?(.*)$/.exec(rest);
+    if (!tm) return 'invalid';
+    [h, min, sec] = [Number(tm[1]), Number(tm[2]), Number(tm[3])];
+    if (h > 23 || min > 59 || sec > 60) return 'invalid';
+    frac = tm[4];
+    const tz = tm[5];
+    if (tz === '') {
+      if (defaultZone !== null) {
+        if ((offsetSec = zoneOffsetSeconds(defaultZone, year)) === undefined) return 'invalid';
+      }
+    } else if (!allowEmbeddedTz) {
+      return 'invalid';
+    } else if (tz === 'Z' || tz === 'z' || tz === ' UTC') {
+      offsetSec = 0;
+    } else if (tz.startsWith(' UTC')) {
+      const mins = tzOffsetMinutes(tz.slice(4));
+      if (mins === undefined) return 'invalid';
+      offsetSec = mins * 60;
+    } else if (tz[0] === '+' || tz[0] === '-') {
+      const mins = tzOffsetMinutes(tz);
+      if (mins === undefined) return 'invalid';
+      offsetSec = mins * 60;
+    } else if (/^ [A-Za-z][A-Za-z0-9_/+.-]+$/.test(tz)) {
+      const bounds = ianaBoundaryOffsets(tz.slice(1));
+      if (!bounds) return 'invalid';
+      offsetSec = bounds[year <= 1 ? 0 : 1];
+    } else {
+      return 'invalid';
+    }
+  }
+  if (offsetSec !== undefined) {
+    const utcSec = h * 3600 + min * 60 + sec - offsetSec;
+    if ((year === 0 && utcSec < 86400) || (year === 1 && month === 1 && day === 1 && utcSec < 0) ||
+        (year === 9999 && month === 12 && day === 31 && utcSec >= 86400) || (year === 10000 && utcSec >= 0)) {
+      return 'invalid';
+    }
+  }
+  return frac === undefined || frac.length <= 6 ? 'valid' : frac.length <= 9 ? 'nano' : 'invalid';
+}
+
+function isSpannerNanoTimestampString(
+    text: string, defaultZone: string|null = 'America/Los_Angeles',
+    allowEmbeddedTz = true): boolean {
+  return classifySpannerTimestamp(text, defaultZone, allowEmbeddedTz) === 'nano';
+}
+
 // Whether `node`, the value of a SPANNER EXTRACT, ends with AT TIME ZONE. The
 // engine reads `t - INTERVAL 1 HOUR AT TIME ZONE 'UTC'` with the time zone on
 // the INTERVAL, and Spanner and BigQuery read it as EXTRACT's.
@@ -3913,15 +4020,31 @@ function spannerNodes(kind: string, value: any, prefix: string): unknown[]|strin
   const rest = (...used: unknown[]) =>
       Object.values(value).flat(Infinity).filter(c => !used.includes(c));
   const stringLiteral = (n: any) => bare(n)?.literal?.literal_type === 'string';
+  const nanoString = (literal: any, zone: string|null = 'America/Los_Angeles', allowEmbeddedTz = true) =>
+      literal?.literal_type === 'string' && isSpannerNanoTimestampString(literal.value, zone, allowEmbeddedTz);
   if (kind === 'literal') {
-    if (value.literal_type === 'timestamp') return [];
-    return dateString(value) ? 'a date string that Spanner may read as a TIMESTAMP' : undefined;
+    if (value.literal_type === 'date') {
+      return isValidSpannerDateLiteral(value.value) ? [] : 'an invalid DATE literal';
+    }
+    if (value.literal_type === 'timestamp') {
+      const status = classifySpannerTimestamp(value.value, 'America/Los_Angeles');
+      if (status === 'valid') return [];
+      return status === 'nano' ? 'a TIMESTAMP literal with nanosecond precision' :
+          'an invalid TIMESTAMP literal';
+    }
+    if (nanoString(value)) return 'a nanosecond timestamp string that Spanner may read as a TIMESTAMP';
+    if (dateString(value)) return 'a date string that Spanner may read as a TIMESTAMP';
+    return undefined;
   }
   const compared = comparedValues(kind, value);
-  const strings = compared?.filter(v => dateString(bare(v)?.literal)) ?? [];
+  const strings = compared?.filter(v => {
+    const lit = bare(v)?.literal;
+    return dateString(lit) || nanoString(lit);
+  }) ?? [];
   if (strings.length) {
+    const hasNano = strings.some(s => nanoString(bare(s).literal));
     return compared!.every(v => ['string', 'date'].includes(spannerType(v)!)) ? rest(...strings) :
-        `${prefix}${OPERATORS[kind]} of a date string and a value that may be a TIMESTAMP`;
+        `${prefix}${OPERATORS[kind]} of ${hasNano ? 'a nanosecond timestamp string' : 'a date string'} and a value that may be a TIMESTAMP`;
   }
   // Spanner and BigQuery compare INTERVALs with a month as 30 days and a day
   // as 24 hours, so a comparison takes an INTERVAL of any unit, as do BETWEEN,
@@ -3935,7 +4058,14 @@ function spannerNodes(kind: string, value: any, prefix: string): unknown[]|strin
     return [...rest(...intervals), ...intervals.flatMap(v => spannerAmounts(v)!)];
   }
   if (kind === 'timestamp') {
-    if (stringLiteral(value.this)) return rest(value.this);
+    if (stringLiteral(value.this)) {
+      const zone = !value.zone ? 'America/Los_Angeles' :
+          stringLiteral(value.zone) ? bare(value.zone).literal.value : null;
+      if (nanoString(bare(value.this).literal, zone, !value.zone)) {
+        return 'TIMESTAMP of a nanosecond timestamp string';
+      }
+      return rest(value.this);
+    }
     return value.zone || spannerType(value.this) === 'date' ? rest() :
         'TIMESTAMP of a value that may be a string with its own time zone';
   }
@@ -3960,7 +4090,12 @@ function spannerNodes(kind: string, value: any, prefix: string): unknown[]|strin
     const to = castType(value.to);
     const type = spannerType(value.this);
     if (problem) return problem;
-    if (stringLiteral(value.this)) return [];
+    if (stringLiteral(value.this)) {
+      if (to === 'timestamp' && nanoString(bare(value.this).literal)) {
+        return `${kind === 'safe_cast' ? 'SAFE_CAST' : 'CAST'} to TIMESTAMP of a nanosecond timestamp string`;
+      }
+      return [];
+    }
     if (to === 'date' && type !== 'date') return 'CAST to DATE of a value that may be a TIMESTAMP';
     if (to === 'string' && !['date', 'number', 'interval'].includes(type!)) {
       return 'CAST to STRING of a value that may be a TIMESTAMP';
@@ -4019,9 +4154,14 @@ function spannerZone(node: any): unknown {
   // neither database reads it.
   const ownZone = (n: any) => bare(n)?.literal?.literal_type === 'string' &&
       !dateString(bare(n).literal);
-  // TIMESTAMP(<string>, <zone>), since BigQuery takes no time zone name in a
-  // TIMESTAMP literal.
-  const inZone = (n: unknown) => {
+  // TIMESTAMP(<string>, <zone>) or SAFE.TIMESTAMP(<string>, <zone>), since
+  // BigQuery takes no time zone name in a TIMESTAMP literal and SAFE_CAST must
+  // keep returning NULL on invalid timestamp strings.
+  const inZone = (n: unknown, safe = false) => {
+    if (safe) {
+      const tree = sqlExpressionTree(`SAFE.TIMESTAMP(x, ${SPANNER_ZONE})`, 'BIGQUERY');
+      return {function: {...tree.function, args: [n, tree.function.args[1]]}};
+    }
     const tree = sqlExpressionTree(`TIMESTAMP(x, ${SPANNER_ZONE})`, 'BIGQUERY');
     return {timestamp: {...tree.timestamp, this: n}};
   };
@@ -4046,7 +4186,7 @@ function spannerZone(node: any): unknown {
   }
   if ((kind === 'cast' || kind === 'safe_cast') && castType(value.to) === 'timestamp' &&
       dateString(bare(value.this)?.literal)) {
-    return {[kind]: {...value, this: inZone(value.this)}};
+    return {[kind]: {...value, this: inZone(value.this, kind === 'safe_cast')}};
   }
   return undefined;
 }

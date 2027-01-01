@@ -1534,4 +1534,43 @@ describe('exact literals, LIKE, SUBSTRING, casts, reminders, and DATEDIFF', () =
       expect([...new Set(cols!.map(c => c.name))]).toEqual(expectedNames);
     }
   });
+
+  // b/602113920: VARCHAR(n) and STRING(n) lengths must fit signed INT64 [1, MAX_INT64]
+  // and normalize leading zeros on both BigQuery and Spanner. CLI loads already
+  // reject STRING(n) and VARCHAR(0) in validateOssieSql; Translator.cast enforces
+  // the same bounds for standalone translator callers too.
+  test.each([
+    ['CAST(x AS VARCHAR(1))', 'SUBSTRING(CAST(x AS STRING), 1, 1)', true],
+    ['CAST(x AS VARCHAR(9223372036854775807))', 'SUBSTRING(CAST(x AS STRING), 1, 9223372036854775807)', true],
+    ['TRY_CAST(x AS STRING(9223372036854775807))', 'SUBSTRING(SAFE_CAST(x AS STRING), 1, 9223372036854775807)', true],
+    ['CAST(x AS VARCHAR(0000000000000000000010))', 'SUBSTRING(CAST(x AS STRING), 1, 10)', true],
+    ['TRY_CAST(x AS STRING(0000000000000000000010))', 'SUBSTRING(SAFE_CAST(x AS STRING), 1, 10)', true],
+    ['CAST(x AS VARCHAR(9223372036854775808))', 'kcmd does not translate CAST to VARCHAR(9223372036854775808)', false],
+    ['TRY_CAST(x AS VARCHAR(9223372036854775808))', 'kcmd does not translate TRY_CAST to VARCHAR(9223372036854775808)', false],
+    ['CAST(x AS STRING(9223372036854775808))', 'kcmd does not translate CAST to STRING(9223372036854775808)', false],
+    ['TRY_CAST(x AS STRING(9223372036854775808))', 'kcmd does not translate TRY_CAST to STRING(9223372036854775808)', false],
+    ['CAST(x AS VARCHAR(000000000000000000009223372036854775808))',
+     'kcmd does not translate CAST to VARCHAR(000000000000000000009223372036854775808)', false],
+    ['CAST(x AS VARCHAR(0))', 'kcmd does not translate CAST to VARCHAR(0)', false],
+    ['TRY_CAST(x AS STRING(0))', 'kcmd does not translate TRY_CAST to STRING(0)', false],
+    ['CAST(x AS VARCHAR(00))', 'kcmd does not translate CAST to VARCHAR(00)', false],
+  ] as const)('VARCHAR/STRING length bounds on BQ and Spanner: %s', (sql, want, ok) => {
+    const bq = ossieToBigQuery(sql);
+    const sp = ossieToSpanner(sql);
+    if (ok) {
+      expect(bq).toEqual({sql: want, reminders: [REMINDER.CAST_BOOL_TO_STRING, REMINDER.CAST_DECIMAL_TO_STRING, REMINDER.VARCHAR]});
+      expect(sp).toEqual({
+        sql: want,
+        reminders: [
+          spReminder('CAST_BOOL_TO_STRING'),
+          spReminder('CAST_DECIMAL_TO_STRING'),
+          spReminder('SPANNER_CAST_STRING'),
+          spReminder('VARCHAR'),
+        ],
+      });
+    } else {
+      expect(bq).toEqual({error: want});
+      expect(sp).toEqual({error: want});
+    }
+  });
 });
