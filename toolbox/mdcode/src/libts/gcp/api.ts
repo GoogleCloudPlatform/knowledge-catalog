@@ -13,6 +13,10 @@ export interface ApiResult<T> {
   body?: string;
   // True when an earlier retried attempt returned HTTP 5xx.
   retriedServerError?: boolean;
+  // Normalized keys of empty aspects dropped from a read response because the
+  // caller lacked data-read permission (such as dataplex.entries.getData on
+  // the entry group).
+  redactedAspects?: string[];
 }
 
 export interface ApiClientOptions {

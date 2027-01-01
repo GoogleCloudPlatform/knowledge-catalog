@@ -23,7 +23,8 @@
 //     snapshot holds to check its version, guards against foreign models in
 //     the snapshot (unless `--force-remove` is set), and checks that any
 //     required custom entry/aspect types exist in the target project. It also
-//     checks every aspect's size.
+//     checks every aspect's size and every emitted entry's request payload
+//     size.
 //   * Apply first reads each emitted entry the listing holds, with the aspect
 //     types its update names, and sends no write for one the update would
 //     leave as stored. It creates or updates the others in dependency order:
@@ -74,7 +75,7 @@ import {modelNameOf, needsStoredMetadataCheck, unsupportedSpecVersion, unsupport
 import {collectCustomTypes, customTypeHome, PUSH_FINISHED, PUSH_STATE_LABEL, PUSH_WRITING} from './kc_custom_types';
 import {anchorId, collectEntityNames, collectOwnedEntries, entryAspectKeys, entryId, entryTypeId, isAnchorEntry, isDependentEntry, isLinkOwner, isModelLink, KcAnchor, linkId, linkTypeId, sameLinkReferences,} from './kc_entries';
 import {entryIdOf} from './kc_ids';
-import {mapConcurrent, READ_CONCURRENCY, readEveryAspect, semanticAspectTypes} from './kc_read';
+import {mapConcurrent, READ_CONCURRENCY, readEveryAspect, redactedAspectsError, semanticAspectTypes} from './kc_read';
 import * as kcEmit from './knowledge_catalog';
 import {isOlderStoredVersion, LoadedModel, plural} from './loader';
 
@@ -311,7 +312,8 @@ async function withPropagationRetry<T>(
  *      model exists in the target project.
  *   7. Returns the emitted resources, entry-group listing, warnings, and plan
  *      as `prepared` for `applyKnowledgeCatalog`.
- * Step 2 also checks for unstorable 0.3.0 constructs and every aspect's size.
+ * Step 2 also checks for unstorable 0.3.0 constructs, every aspect's size, and
+ * every emitted entry's request payload size.
  */
 export async function preflightKnowledgeCatalog(
     models: LoadedModel[], ctx: context.ApiContext, opts: KcDeployOptions):
@@ -460,8 +462,9 @@ export async function deployEmittedModels(
  *
  * The method performs the following checks:
  *   1. Validates locally that `emitted` contains a single model, has no
- *      unstorable 0.3.0 constructs, and keeps every aspect size within its
- *      limit. Builds the plan that lists the model's entries and links.
+ *      unstorable 0.3.0 constructs, and keeps every aspect size and emitted
+ *      entry payload within its limit. Builds the plan that lists the model's
+ *      entries and links.
  *   2. Reads the destination entry group, and stops when the read throws or
  *      finds no such group. Otherwise it lists the group's entries.
  *   3. Reads the model entry the listing holds, as storedVersionError does,
@@ -683,10 +686,16 @@ async function validateEntryGroup(
 // bytes, with escaping counted. The schema aspect may hold 2 MiB.
 export const MAX_ASPECT_DATA_BYTES = 120 * 1024;
 const MAX_SCHEMA_ASPECT_DATA_BYTES = 2 * 1024 * 1024;
+// The largest HTTP request payload Dataplex accepts for one entry: 2 MiB of
+// UTF-8 JSON bytes. Model anchors carry at most four 120 KiB aspects and entry
+// links carry two references and at most one 120 KiB aspect, so only entries
+// with a large schema or many field aspects can approach this limit.
+export const MAX_ENTRY_PAYLOAD_BYTES = 2 * 1024 * 1024;
 
 /**
- * The emitter's warnings for `models`, and the first 0.3.0 construct or
- * oversized aspect that push's catalog leg cannot store. Calls no service.
+ * The emitter's warnings for `models`, and the first 0.3.0 construct,
+ * oversized aspect, or oversized entry payload that push's catalog leg cannot
+ * store. Calls no service.
  */
 export function checkCatalogAspects(
     models: LoadedModel[],
@@ -700,16 +709,37 @@ export function checkCatalogAspects(
 
 // Why push cannot write what `model` emits, or undefined when it can.
 // While KCMD_OSSIE_0_3_KC_METADATA is off, unstorable 0.3.0 constructs are
-// checked before aspect sizes.
+// checked before aspect and payload sizes.
 function emittedAspectsError(model: EmittedModel): string|undefined {
   if (model.unstorableError) return model.unstorableError;
   for (const entry of model.resources.entries) {
-    const error = aspectDataError(entry.aspects, `entry '${entryId(entry)}'`);
-    if (error) return error;
+    const owner = `entry '${entryId(entry)}'`;
+    const aspectError = aspectDataError(entry.aspects, owner);
+    if (aspectError) return aspectError;
+    const sizeError = payloadSizeError(entry, owner);
+    if (sizeError) return sizeError;
   }
   for (const link of model.resources.entryLinks) {
-    const error = aspectDataError(link.aspects, `entry link '${linkId(link)}'`);
-    if (error) return error;
+    const owner = `entry link '${linkId(link)}'`;
+    const aspectError = aspectDataError(link.aspects, owner);
+    if (aspectError) return aspectError;
+  }
+  return undefined;
+}
+
+// The UTF-8 byte length of `payload` as ApiClient serializes it on the wire.
+function serializedPayloadBytes(payload: unknown): number {
+  return new TextEncoder().encode(JSON.stringify(payload)).length;
+}
+
+// Why Knowledge Catalog cannot accept `payload` for `owner`, or undefined when
+// it fits within Dataplex's request payload limit.
+function payloadSizeError(payload: unknown, owner: string): string|undefined {
+  const bytes = serializedPayloadBytes(payload);
+  if (bytes > MAX_ENTRY_PAYLOAD_BYTES) {
+    return `${owner} is too large to store in Knowledge Catalog: its ` +
+        `serialized request payload takes ${bytes} bytes, and one request ` +
+        `holds at most ${MAX_ENTRY_PAYLOAD_BYTES}.`;
   }
   return undefined;
 }
@@ -1051,11 +1081,13 @@ function removalPlan(
  *   1. Reads each emitted entry the pre-write listing `existing` holds, with
  *      the aspect types its update names, at most READ_CONCURRENCY at a time,
  *      and sorts out the entries the update would leave as stored. A read
- *      that fails counts as a difference. A dry run makes none of these
+ *      that fails because Dataplex redacted aspects fails the push; any other
+ *      failed read counts as a difference. A dry run makes none of these
  *      reads. They feed only push's writes: which entries push writes and
  *      the entrySource each update starts from. The push-state label update
  *      sends back the entrySource of the stored model entry read here. A dry
- *      run writes nothing.
+ *      run writes nothing. Each merged `updateBody` payload is checked against
+ *      `MAX_ENTRY_PAYLOAD_BYTES` before any write or delete runs.
  *   2. Looks up the model's existing relationship links when `existing`
  *      contains entities owned by the model, and finds the orphaned links (no
  *      longer emitted) and stale links (changed endpoints) owned by the model.
@@ -1076,14 +1108,26 @@ async function planModelWrites(
       [] :
       await mapConcurrent(
           listed, READ_CONCURRENCY, e => readStored(cat, opts, e));
+  const redactedRead = stored.find(s => s.error);
+  if (redactedRead?.error) {
+    return {error: `Model '${model}': ${redactedRead.error}`};
+  }
   const unchanged = new Set<Entry>();
   listed.forEach((entry, i) => {
-    const held = stored[i];
+    const held = stored[i]?.entry;
     if (!held) return;
     sources.set(entryId(entry), held.entrySource);
     if (isUnchanged(entry, held, opts)) unchanged.add(entry);
   });
-  const storedAnchor = listedModel && stored[listed.indexOf(anchor)];
+  const storedAnchor = listedModel && stored[listed.indexOf(anchor)]?.entry;
+
+  const writes = resources.entries.filter(e => !unchanged.has(e));
+  for (const entry of writes) {
+    if (!sources.has(entryId(entry))) continue;
+    const body = updateBody(entry, sources.get(entryId(entry)));
+    const sizeError = payloadSizeError(body, `entry '${entryId(entry)}'`);
+    if (sizeError) return {error: sizeError};
+  }
 
   // When the pre-write listing contains entity entries this model owns, look
   // up the model's existing links once and share the map between
@@ -1140,7 +1184,7 @@ async function planModelWrites(
   }
 
   return {
-    writes: resources.entries.filter(e => !unchanged.has(e)),
+    writes,
     unchanged: unchanged.size,
     sources,
     ...(storedAnchor ? {storedAnchor} : {}),
@@ -1172,20 +1216,24 @@ function isNothingToWrite(
 
 /**
  * Returns the emitted entry `entry` as the catalog holds it, read with the
- * aspect types its update names and with its source `resource` as stored, or
- * undefined when the read fails.
+ * aspect types its update names and with its source `resource` as stored, an
+ * error when Dataplex redacted any requested aspect, or empty when the read
+ * fails.
  */
 async function readStored(
     cat: CatalogClient, opts: KcDeployOptions,
-    entry: Entry): Promise<Entry|undefined> {
+    entry: Entry): Promise<{entry?: Entry; error?: string}> {
   try {
     const types = [...new Set([...entryAspectKeys(entry, opts)].map(
         key => _typeRefToName(key.split('@')[0], 'aspect')))];
     const res = await readEveryAspect(
         cat, opts, entry, types, {keepSourceResource: true});
-    return isOkStatus(res) ? res.result : undefined;
+    if (!isOkStatus(res)) return {};
+    const error = redactedAspectsError(entry.name, res.redactedAspects);
+    if (error) return {error};
+    return {entry: res.result};
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -1226,6 +1274,14 @@ async function storedVersionError(
                  model}' in entry group '${opts.entryGroup}', so it cannot ` +
           `check the model's version and wrote nothing for it: ${
                  typeof read === 'string' ? read : errText(read)}`,
+    };
+  }
+  const redacted = redactedAspectsError(emitted.name, read.redactedAspects);
+  if (redacted) {
+    return {
+      error: `push could not read the stored model entry of '${
+                 model}' in entry group '${opts.entryGroup}', so it cannot ` +
+          `check the model's version and wrote nothing for it: ${redacted}`,
     };
   }
   const error =
@@ -1277,6 +1333,15 @@ async function storedUnsupportedMetadataError(
                  opts.entryGroup}', so it cannot check ${check.what} ` +
           `and wrote nothing for it: ${
                  typeof read === 'string' ? read : errText(read)}`;
+    }
+    const redacted =
+        redactedAspectsError(targets[i].name, read.redactedAspects);
+    if (redacted) {
+      const check = STORED_METADATA_CHECKS.get(entryTypeId(targets[i]))!;
+      return `push could not read the stored ${check.noun} entry '${
+                 entryId(targets[i])}' of '${model}' in entry group '${
+                 opts.entryGroup}', so it cannot check ${check.what} ` +
+          `and wrote nothing for it: ${redacted}`;
     }
     const error = unsupportedStoredMetadataError(storedAnchor, read.result);
     if (error) return error;
