@@ -186,7 +186,10 @@ export class CatalogClient extends api.ApiClient {
 
     const res = await this._get<Entry>(name, params);
     if (res.status == 200 && res.result) {
-      await _fixEntry(res.result, this.context, fix);
+      const recordRedacted = params.view === 'CUSTOM';
+      const redacted = await _fixEntry(
+          res.result, this.context, { ...fix, recordRedacted });
+      if (redacted.length) res.redactedAspects = redacted;
     }
 
     return res;
@@ -209,7 +212,10 @@ export class CatalogClient extends api.ApiClient {
 
     const res = await this._get<Entry>(container, params);
     if (res.status == 200 && res.result) {
-      await _fixEntry(res.result, this.context, fix);
+      const recordRedacted = params.view === 'CUSTOM' || params.view === 'ALL';
+      const redacted = await _fixEntry(
+          res.result, this.context, { ...fix, recordRedacted });
+      if (redacted.length) res.redactedAspects = redacted;
     }
 
     return res;
@@ -536,28 +542,38 @@ export class CatalogClient extends api.ApiClient {
 
 // How `_fixEntry` treats an entry. `keepSourceResource` leaves
 // `entrySource.resource` as stored, so a caller that writes it back changes
-// nothing and makes no Resource Manager lookup for it.
+// nothing and makes no Resource Manager lookup for it. `recordRedacted`
+// records normalized keys of dropped empty aspects in the returned list.
 export interface FixOptions {
   keepSourceResource?: boolean;
+  recordRedacted?: boolean;
 }
 
-// Normalises an entry and its aspects in place so resource names and aspect
+// Normalizes an entry and its aspects in place so resource names and aspect
 // keys consistently use project IDs (rather than project numbers), while
 // preserving `@<path>` suffixes and `path` fields on field-level aspects.
 // Drops an aspect whose value is null or has no fields. An update's response
-// lists each aspect it removed with an empty value.
+// lists each aspect it removed with an empty value. When `fix.recordRedacted`
+// is true, returns the normalized keys of the dropped empty aspects.
 export async function _fixEntry(entry: Entry, ctx: context.ApiContext,
-                                fix: FixOptions = {}): Promise<void> {
+                                fix: FixOptions = {}): Promise<string[]> {
   entry.name = await crm.fixProject(entry.name, ctx);
   entry.entryType = await crm.fixProject(entry.entryType, ctx);
   if (entry.entrySource?.resource && !fix.keepSourceResource) {
     entry.entrySource.resource = await crm.fixProject(entry.entrySource.resource, ctx);
   }
 
+  const redacted: string[] = [];
   if (entry.aspects) {
     const fixedAspects: Record<string, Aspect> = {};
+    const redactedTypes = new Map<string, string>();
     for (const [aspectKey, aspectValue] of Object.entries(entry.aspects)) {
-      if (!aspectValue || !Object.keys(aspectValue).length) continue;
+      if (!aspectValue || !Object.keys(aspectValue).length) {
+        if (fix.recordRedacted) {
+          redacted.push(await _normalizeRedactedKey(aspectKey, ctx, redactedTypes));
+        }
+        continue;
+      }
       const { aspectType, keyPath } = await _aspectTypeOfKey(aspectKey, ctx);
 
       const path = aspectValue.path || keyPath;
@@ -572,6 +588,30 @@ export async function _fixEntry(entry: Entry, ctx: context.ApiContext,
     }
     entry.aspects = fixedAspects;
   }
+  return redacted;
+}
+
+// Normalizes a redacted aspect key when its type reference matches `TYPE_REF`,
+// caching per type reference so repeated field paths on an unreadable project
+// do not repeat CRM lookups. Falls back to the raw key when malformed or when
+// CRM lookup fails.
+async function _normalizeRedactedKey(
+    key: string, ctx: context.ApiContext,
+    cache: Map<string, string>): Promise<string> {
+  const atIdx = key.indexOf('@');
+  const typeRef = atIdx === -1 ? key : key.slice(0, atIdx);
+  if (!TYPE_REF.test(typeRef)) return key;
+  let baseKey = cache.get(typeRef);
+  if (baseKey === undefined) {
+    try {
+      const { aspectType } = await _aspectTypeOfKey(typeRef, ctx);
+      baseKey = _nameToTypeRef(aspectType);
+    } catch {
+      baseKey = typeRef;
+    }
+    cache.set(typeRef, baseKey);
+  }
+  return atIdx === -1 ? baseKey : `${baseKey}@${key.slice(atIdx + 1)}`;
 }
 
 // The aspect type an aspect key names, as a resource name with a project ID,

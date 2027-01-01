@@ -17,13 +17,14 @@
 // the orchestration layer reads as `push_kc` / `pull_kc`. Rename only -- no
 // logic moves.
 
+import {errorMessage} from '../gcp/api';
 import {CatalogClient, Entry} from '../gcp/dataplex';
 
 import {InitFlag, missingEntryGroupMessage} from './deploy_knowledge_catalog';
 import {FirstGenerationModel, modelNameOf, modelsFromCatalogResources, ReadResult, unsupportedVersionMessage} from './kc_converter';
 import {PUSH_STATE_LABEL, PUSH_WRITING} from './kc_custom_types';
 import {entryIdOf} from './kc_ids';
-import {mapConcurrent, READ_CONCURRENCY, readEveryAspect, semanticAspectTypes} from './kc_read';
+import {mapConcurrent, READ_CONCURRENCY, readEveryAspect, redactedAspectsError, semanticAspectTypes} from './kc_read';
 import {loadSqlEngine} from './sql_parser';
 
 export interface KcPullOptions {
@@ -167,14 +168,20 @@ function firstGenerationWarning(
 
 
 // Fetches `entry` with every aspect of `aspectTypes`. Throws on a failed
-// fetch.
+// fetch or when Dataplex redacts any requested aspect.
 async function fetchEveryAspect(
     cat: CatalogClient, opts: KcPullOptions, entry: Entry,
     aspectTypes: string[]): Promise<Entry> {
   const res = await readEveryAspect(cat, opts, entry, aspectTypes);
   if (res.status !== 200 || !res.result) {
+    const detail =
+        res.message?.trim() || (res.body ? errorMessage(res.body) : '');
     throw new Error(`failed to fetch entry '${entry.name}' (status ${
-        res.status}); pull aborted`);
+        res.status}${detail ? `: ${detail}` : ''}); pull aborted`);
+  }
+  const redacted = redactedAspectsError(entry.name, res.redactedAspects);
+  if (redacted) {
+    throw new Error(redacted);
   }
   return res.result;
 }

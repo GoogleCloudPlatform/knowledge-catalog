@@ -4635,6 +4635,32 @@ entities:
          ]);
        });
 
+  test('a push stops when an entry exceeds 2 MiB even if every aspect fits under 120 KiB',
+       async () => {
+         const fields = Array.from(
+             {length: 19},
+             (_, i) => `      - { name: f${i}, expression: ${ansiExpr(`f${i}`)}, ` +
+                 `nonportable_extensions: [{ vendor_name: DBT, data: { b: ${JSON.stringify('x'.repeat(115_000))} } }] }\n`)
+             .join('');
+         writeModel(`version: "0.3.0.dev0/google"\nname: commerce\ndeployments:\n` +
+             `  - { name: g, target: "${BQ}/propertyGraphs/g" }\nentities:\n` +
+             `  - name: customer\n    source: ${BQ}/tables/customer\n    primary_key: [c_id]\n` +
+             `    fields:\n      - { name: c_id, expression: ${ansiExpr('c_id')} }\n${fields}`);
+         spyOn(validateMod, 'validateBigQueryDataSources').mockResolvedValue([]);
+         const bqSpy = spyOn(bqLeg, 'deployBigQuery').mockResolvedValue(
+             {success: true, deployed: 0, ddl: [], warnings: []} as any);
+         for (const validateOnly of [true, false]) {
+           expect(await push({validateOnly})).toBe(1);
+           const errOut = prints(console.error).join('\n');
+           expect(errOut).toContain("entry 'commerce/entities/customer' is too large to store in Knowledge Catalog");
+           expect(errOut).toContain(`at most ${kc.MAX_ENTRY_PAYLOAD_BYTES}.`);
+           (console.error as any).mockClear();
+         }
+         expect(bqSpy.mock.calls.map(c => c[2])).toEqual([
+           {validateOnly: true}, {validateOnly: true},
+         ]);
+       });
+
   // Unlike a field with no expression, a field with a blank one stops the push
   // when its model file loads.
   test('a push stops at a blank field expression and names the field', async () => {

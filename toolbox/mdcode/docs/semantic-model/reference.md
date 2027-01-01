@@ -1484,7 +1484,8 @@ Writing an entry with aspects needs permission on **both** the entry operation
 and each aspect type attached, so a push needs, on the destination entry group:
 
 * `dataplex.entries.create`, `dataplex.entries.update`, `dataplex.entries.delete`,
-  `dataplex.entries.list` and `dataplex.entries.get`: push creates or updates
+  `dataplex.entries.list`, `dataplex.entries.get`, and
+  `dataplex.entries.getData`: push creates or updates
   the model's entries. It deletes orphaned entries. It reads the model entry
   with the aspect types of its own entry type, to check the model's version.
   When overwriting a stored 0.3.0 model, it also reads each owned
@@ -1494,7 +1495,9 @@ and each aspect type attached, so a push needs, on the destination entry group:
   When it refuses an entry group that holds another model, it reads that
   model's entry the same way, to name its version. It reads each entry the
   model defines that the catalog already holds, to skip the unchanged ones.
-  Each read requests every aspect type push writes or removes on that entry.
+  Each read requests every aspect type push writes or removes on that entry,
+  and reading `sql-expressions` aspects requires `dataplex.entries.getData` on
+  the entry group.
   It reads the model entry again before it labels the push finished. It also
   looks up the links of each entity entry the group already holds, including
   another model's under `--force-remove`. Each lookup needs
@@ -1534,8 +1537,9 @@ and each aspect type attached, so a push needs, on the destination entry group:
 `--validate-only` writes nothing, so of this list it needs only
 `dataplex.entries.list`, `dataplex.entries.get` for the reads of model entries,
 stored 0.3.0 relationship, entity, and metric entries, and the link lookups,
-`dataplex.entryLinks.get` for the link reads, and the reads of the custom types
-above.
+`dataplex.entries.getData` when sync-state conflict checks read the stored
+model, `dataplex.entryLinks.get` for the link reads, and the reads of the
+custom types above.
 
 > The `schema`, `overview` and `guidelines` use-permissions are on Dataplex's
 > [permissions page](https://cloud.google.com/dataplex/docs/iam-permissions).
@@ -1576,6 +1580,7 @@ opaque parsing error. When the write quota refuses the create of a type, init
 says to run it again in a minute.
 
 `kcmd pull` needs read access to the same entry group instead (to list its
-entries and fetch each `semantic-*` entry with its aspects) and
+entries and fetch each `semantic-*` entry with its aspects, including
+`dataplex.entries.getData` to read `sql-expressions`) and
 `dataplex.entryGroups.get`, to read the context set's display name and
 description.

@@ -40,11 +40,28 @@ function isRead(res: ApiResult<Entry>): boolean {
 }
 
 /**
+ * Formats an error when Dataplex redacted one or more aspect types from a read
+ * of `entryName`, or returns undefined when none were redacted.
+ */
+export function redactedAspectsError(
+    entryName: string, redacted?: readonly string[]): string|undefined {
+  if (!redacted?.length) return undefined;
+  const types = [...new Set(redacted.map(
+      key => key.split('@')[0].split('.').pop() || key))].sort();
+  const plural = types.length > 1;
+  return `Knowledge Catalog redacted ${
+             plural ? 'aspect types' : 'aspect type'} ${
+             types.map(t => `'${t}'`).join(', ')} on entry '${
+             entryName}'. Grant dataplex.entries.getData on the entry group ` +
+      'and try again.';
+}
+
+/**
  * Reads `entry` with every aspect of `aspectTypes`, one read at a time, and
- * returns the first response that failed or carried no entry. A read that
- * returns MAX_ASPECTS_PER_READ is repeated once per type, and a type that
- * returns that many is read again at the entry and at each field. Every read
- * passes `fix` to the client.
+ * returns the first response that failed, carried no entry, or reported
+ * redacted aspects. A read that returns MAX_ASPECTS_PER_READ is repeated once
+ * per type, and a type that returns that many is read again at the entry and
+ * at each field. Every read passes `fix` to the client.
  */
 export async function readEveryAspect(
     cat: CatalogClient, place: Place, entry: Entry, aspectTypes: string[],
@@ -52,11 +69,13 @@ export async function readEveryAspect(
   const full = (e: Entry) =>
       Object.keys(e.aspects ?? {}).length >= MAX_ASPECTS_PER_READ;
   const read = await readEntry(cat, place, entry, aspectTypes, fix);
-  if (!isRead(read) || !full(read.result!)) return read;
+  if (!isRead(read) || read.redactedAspects?.length || !full(read.result!)) {
+    return read;
+  }
   const byType: Entry[] = [];
   for (const t of aspectTypes) {
     const res = await readEntry(cat, place, entry, [t], fix);
-    if (!isRead(res)) return res;
+    if (!isRead(res) || res.redactedAspects?.length) return res;
     byType.push(res.result!);
   }
   const schema =
@@ -71,7 +90,7 @@ export async function readEveryAspect(
   for (const t of aspectTypes.filter((_, i) => full(byType[i]))) {
     for (const batch of pathBatches(place, entry, t, paths)) {
       const res = await readEntry(cat, place, entry, [t], fix, batch);
-      if (!isRead(res)) return res;
+      if (!isRead(res) || res.redactedAspects?.length) return res;
       byPath.push(res.result!);
     }
   }

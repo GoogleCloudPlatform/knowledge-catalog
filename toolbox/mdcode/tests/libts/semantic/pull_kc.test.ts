@@ -981,6 +981,93 @@ metrics:
 
        await expect(pullKnowledgeCatalog(cat, OPTS))
            .rejects.toThrow(new Error(`failed to fetch entry '${
-               entity.name}' (status 500); pull aborted`));
+               entity.name}' (status 500: boom); pull aborted`));
      });
+
+  test('fetch failure surfaces Dataplex error detail from message or JSON body', async () => {
+    const entries = entriesFor(SALES);
+    const metric = entries.find(e => e.entryType.endsWith('/semantic-metric'))!;
+    for (const [resp, expected] of [
+      [err(403, "Permission 'dataplex.entries.get' denied"), "(status 403: Permission 'dataplex.entries.get' denied); pull aborted"],
+      [{status: 403, body: JSON.stringify({error: {message: 'Denied via body'}})}, '(status 403: Denied via body); pull aborted'],
+      [{status: 500}, '(status 500); pull aborted'],
+    ] as const) {
+      mock.restore();
+      const {lookup} = stubClient(entries, entries);
+      const serve = lookup.getMockImplementation()!;
+      lookup.mockImplementation(async (...args: any[]) => args[2] === metric.name ? resp : serve(...args));
+      await expect(pullKnowledgeCatalog(cat, OPTS)).rejects.toThrow(
+          new Error(`failed to fetch entry '${metric.name}' ${expected}`));
+    }
+  });
+
+  test('redacted aspects abort pull on anchor, child, and >100-aspect sub-reads', async () => {
+    const entries = entriesFor(SALES);
+    const anchor = entries[0];
+    const entity = entries.find(e => e.entryType.endsWith('/semantic-entity'))!;
+
+    // Redacted semantic-model on anchor stops before hydrating child entries.
+    const {lookup: anchorLookup} = stubClient(entries, entries);
+    const serveAnchor = anchorLookup.getMockImplementation()!;
+    anchorLookup.mockImplementation(async (...args: any[]) => {
+      const res = await serveAnchor(...args);
+      return args[2] === anchor.name ? {...res, redactedAspects: ['dataplex-types.global.semantic-model']} : res;
+    });
+    await expect(pullKnowledgeCatalog(cat, OPTS)).rejects.toThrow(new Error(
+        `Knowledge Catalog redacted aspect type 'semantic-model' on entry '${anchor.name}'. ` +
+        'Grant dataplex.entries.getData on the entry group and try again.'));
+    expect(anchorLookup).toHaveBeenCalledTimes(1);
+
+    // End-to-end through real CatalogClient.lookupEntry + _fixEntry: deduplicated sorted types.
+    mock.restore();
+    const client = new CatalogClient({} as any);
+    spyOn(client, 'listEntries').mockImplementation(async function*() { for (const e of entries) yield e; } as any);
+    const byName = new Map(entries.map(e => [e.name, e]));
+    spyOn(client as any, '_get').mockImplementation(async (_url: string, params: any) => {
+      const e = structuredClone(byName.get(params.entry)!);
+      if (e.name === entity.name) {
+        e.aspects!['655216118709.global.sql-expressions'] = {};
+        e.aspects!['655216118709.global.semantic-extensions@Schema.o_orderkey'] = {};
+        e.aspects!['655216118709.global.semantic-extensions@Schema.o_totalprice'] = {};
+      }
+      return {status: 200, result: e};
+    });
+    await expect(pullKnowledgeCatalog(client, OPTS)).rejects.toThrow(new Error(
+        `Knowledge Catalog redacted aspect types 'semantic-extensions', 'sql-expressions' ` +
+        `on entry '${entity.name}'. Grant dataplex.entries.getData on the entry group and try again.`));
+
+    // Redacted aspect on byType or byPath sub-reads of a >100-aspect entry aborts pull.
+    const wideFields = Array.from({length: 100}, (_, i) =>
+        `      - { name: f${i}, expression: { sql: f${i} }, ai_context: { instructions: "Say it." } }`).join('\n');
+    const wideYaml = [
+      'version: "0.3.0.dev0/google"',
+      'name: wide',
+      'entities:',
+      '  - name: events',
+      '    source: bigquery.googleapis.com/projects/demo/datasets/sales/tables/events',
+      '    primary_key: [f0]',
+      '    fields:',
+      wideFields,
+    ].join('\n');
+    const wideEntries = entriesFor(loadModels(wideYaml).models[0]);
+    const wideEntity = wideEntries.find(e => e.entryType.endsWith('/semantic-entity'))!;
+    for (const [label, match, maxCalls] of [
+      ['initial >=100 aspects', (o: any) => (o.aspects?.length ?? 0) > 1 && !o.paths, 2],
+      ['by type', (o: any) => o.aspects?.length === 1 && !o.paths, undefined],
+      ['by path', (o: any) => !!o.paths, undefined],
+    ] as const) {
+      mock.restore();
+      const {lookup} = stubClient(wideEntries, wideEntries);
+      const serve = lookup.getMockImplementation()!;
+      lookup.mockImplementation(async (...args: any[]) => {
+        const res = await serve(...args);
+        return args[2] === wideEntity.name && match(args[3]) ?
+            {...res, redactedAspects: ['dataplex-types.global.guidelines@Schema.f0']} : res;
+      });
+      await expect(pullKnowledgeCatalog(cat, OPTS), label).rejects.toThrow(new Error(
+          `Knowledge Catalog redacted aspect type 'guidelines' on entry '${wideEntity.name}'. ` +
+          'Grant dataplex.entries.getData on the entry group and try again.'));
+      if (maxCalls !== undefined) expect(lookup).toHaveBeenCalledTimes(maxCalls);
+    }
+  });
 });

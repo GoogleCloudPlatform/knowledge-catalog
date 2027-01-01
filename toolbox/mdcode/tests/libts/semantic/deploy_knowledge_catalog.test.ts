@@ -16,7 +16,7 @@ import {ApiResult} from '../../../src/libts/gcp/api';
 import {ApiContext} from '../../../src/libts/gcp/context';
 import {fixProject, ResourceManagerClient} from '../../../src/libts/gcp/crm';
 import {CatalogClient} from '../../../src/libts/gcp/dataplex';
-import {applyKnowledgeCatalog, checkCatalogAspects, deployEmittedModels, deployKnowledgeCatalog, EmittedModel, preflightKnowledgeCatalog,} from '../../../src/libts/semantic/deploy_knowledge_catalog';
+import {applyKnowledgeCatalog, checkCatalogAspects, deployEmittedModels, deployKnowledgeCatalog, EmittedModel, MAX_ENTRY_PAYLOAD_BYTES, preflightKnowledgeCatalog,} from '../../../src/libts/semantic/deploy_knowledge_catalog';
 import {modelsFromCatalogResources} from '../../../src/libts/semantic/kc_converter';
 import {entryIdOf, semanticLinkId} from '../../../src/libts/semantic/kc_ids';
 import {generateCatalogResources} from '../../../src/libts/semantic/knowledge_catalog';
@@ -4933,6 +4933,102 @@ describe('deployKnowledgeCatalog: the size of an aspect', () => {
                                      {...OPTS, validateOnly: true}))
         .toMatchObject({success: false, details});
   });
+
+  const payloadTooLarge = (owner: string, bytes: number) =>
+      `${owner} is too large to store in Knowledge Catalog: its serialized ` +
+      `request payload takes ${bytes} bytes, and one request holds at most ${MAX_ENTRY_PAYLOAD_BYTES}.`;
+  const utf8JsonBytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).length;
+
+  test('total entry payload over 2 MiB fails even when every aspect fits its limit', async () => {
+    const multiAspect = models([{
+      name: 'sales.yaml',
+      text: OSSIE.replace('- name: o_orderkey\n', Array.from({length: 19}, (_, i) =>
+          `- { name: f${i}, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: f${i}}]}, ` +
+          `ai_context: {instructions: ${JSON.stringify('x'.repeat(115_000))}} }\n      `).join('') +
+          '- name: o_orderkey\n'),
+    }]);
+    const multiBytes = utf8JsonBytes(generateCatalogResources(multiAspect[0].model, OPTS).entries[1]);
+    expect(multiBytes).toBeGreaterThan(MAX_ENTRY_PAYLOAD_BYTES);
+    const multiErr = payloadTooLarge("entry 'sales/entities/orders'", multiBytes);
+    expect(checkCatalogAspects(multiAspect, OPTS).error).toBe(multiErr);
+    for (const validateOnly of [true, false]) {
+      mock.restore();
+      const {list, create} = stubClient();
+      expect(await deployKnowledgeCatalog(multiAspect, CTX, {...OPTS, validateOnly}))
+          .toMatchObject({success: false, details: multiErr});
+      expect([list.mock.calls.length, create.mock.calls.length]).toEqual([0, 0]);
+    }
+
+    const nearSchema = models([{
+      name: 'sales.yaml',
+      text: OSSIE.replace('- name: o_orderkey\n',
+          `- name: o_orderkey\n        description: ${'d'.repeat(MAX_ENTRY_PAYLOAD_BYTES - 300)}\n`),
+    }]);
+    const nearBytes = utf8JsonBytes(generateCatalogResources(nearSchema[0].model, OPTS).entries[1]);
+    expect(nearBytes).toBeGreaterThan(MAX_ENTRY_PAYLOAD_BYTES);
+    expect(checkCatalogAspects(nearSchema, OPTS).error).toBe(
+        payloadTooLarge("entry 'sales/entities/orders'", nearBytes));
+  });
+
+  const sizedEntityModel = (tailInstructions: string) => models([{
+    name: 'sales.yaml',
+    text: OSSIE.replace('- name: o_orderkey\n', Array.from({length: 18}, (_, i) =>
+        `- { name: f${i}, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: f${i}}]}, ` +
+        `ai_context: {instructions: ${JSON.stringify('x'.repeat(110_000))}} }\n      `).join('') +
+        `- { name: f18, expression: {nonportable_dialects: [{dialect: ANSI_SQL, expression: f18}]}, ` +
+        `ai_context: {instructions: ${JSON.stringify(tailInstructions)}} }\n      ` +
+        '- name: o_orderkey\n'),
+  }]);
+
+  test('entry payload limit counts UTF-8 bytes at the exact 2 MiB boundary', async () => {
+    const baseLen = utf8JsonBytes(generateCatalogResources(sizedEntityModel('x')[0].model, OPTS).entries[1]) - 1;
+    const rem = MAX_ENTRY_PAYLOAD_BYTES - baseLen;
+    const pad = 'é'.repeat(Math.floor(rem / 2)) + (rem % 2 ? 'x' : '');
+    const exact = sizedEntityModel(pad);
+    const over = sizedEntityModel(`${pad}x`);
+    expect(utf8JsonBytes(generateCatalogResources(exact[0].model, OPTS).entries[1])).toBe(MAX_ENTRY_PAYLOAD_BYTES);
+    expect(utf8JsonBytes(generateCatalogResources(over[0].model, OPTS).entries[1])).toBe(MAX_ENTRY_PAYLOAD_BYTES + 1);
+    stubClient();
+    expect(checkCatalogAspects(exact, OPTS).error).toBeUndefined();
+    expect(await deployKnowledgeCatalog(exact, CTX, {...OPTS, validateOnly: true}))
+        .toMatchObject({success: true});
+    expect(await deployKnowledgeCatalog(over, CTX, {...OPTS, validateOnly: true})).toMatchObject({
+      success: false, details: payloadTooLarge("entry 'sales/entities/orders'", MAX_ENTRY_PAYLOAD_BYTES + 1),
+    });
+  });
+
+  test('merged updateBody over 2 MiB fails before writes or --force-remove deletes', async () => {
+    const baseLen = utf8JsonBytes(generateCatalogResources(sizedEntityModel('x')[0].model, OPTS).entries[1]) - 1;
+    const nearModel = sizedEntityModel('x'.repeat(MAX_ENTRY_PAYLOAD_BYTES - baseLen - 50));
+    const emitted = generateCatalogResources(nearModel[0].model, OPTS);
+    const [anchor, orders] = emitted.entries;
+    expect(utf8JsonBytes(orders)).toBe(MAX_ENTRY_PAYLOAD_BYTES - 50);
+    const storedSource = {
+      resource: 'projects/dest/locations/us/datasets/d/tables/orders', system: 'BIGQUERY',
+      platform: 'GCP', createTime: '2026-01-01T00:00:00Z', updateTime: '2026-01-02T00:00:00Z',
+    };
+    const mergedBytes = utf8JsonBytes({...orders, entrySource: {...storedSource, ...orders.entrySource}});
+    expect(mergedBytes).toBeGreaterThan(MAX_ENTRY_PAYLOAD_BYTES);
+    for (const validateOnly of [true, false]) {
+      mock.restore();
+      const {create, update, del} = stubClient({
+        existing: [
+          {id: 'sales', type: anchor.entryType, labels: FINISHED},
+          {id: 'sales/entities/orders', type: orders.entryType, source: storedSource},
+          {id: 'old_model', type: anchor.entryType},
+        ],
+        lookup: id => id === 'sales' ?
+            ok({...anchor, entrySource: {...anchor.entrySource, labels: FINISHED}}) :
+            id === 'sales/entities/orders' ? ok({...orders, entrySource: storedSource, aspects: {}}) :
+            err(404, 'not found'),
+      });
+      const res = await deployKnowledgeCatalog(nearModel, CTX, {...OPTS, validateOnly, forceRemove: true});
+      expect(res.success, `v=${validateOnly}`).toBe(false);
+      expect(res.details).toBe(payloadTooLarge("entry 'sales/entities/orders'", mergedBytes));
+      if (!validateOnly) expect(res.mutatedCatalog).toBe(false);
+      expect([create.mock.calls.length, update.mock.calls.length, del.mock.calls.length]).toEqual([0, 0, 0]);
+    }
+  });
 });
 
 describe('deployKnowledgeCatalog: 0.3.0 entity metrics, reconciliation, cardinality and extended metadata', () => {
@@ -5711,5 +5807,62 @@ datasets:
       expect(res.mutatedCatalog).toBe(true);
       expect(res.anchorUpdateTime).toBeUndefined();
     }
+  });
+
+  test('redacted aspects fail closed in storedVersionError, storedUnsupportedMetadataError, and writePlans', async () => {
+    const modelDocs = doc(`entities:\n  - {name: orders, source: ${TBL('orders')}, primary_key: [id], fields: [{name: id, expression: {sql: o_id}}], metrics: [{name: em, expression: {sql: "COUNT(id)"}}]}\n  ${CUST}\nrelationships:\n  - {name: r_ord, from: orders, to: customers, from_columns: [id], to_columns: [customer_id]}\n`);
+    const emitted = generateCatalogResources(modelDocs[0].model, OPTS);
+    const byId = new Map(emitted.entries.map(e => [entryIdOf(e.name), e]));
+    const existing = emitted.entries.map(e => ({
+      id: entryIdOf(e.name), type: e.entryType,
+      ...(e.parentEntry ? {parentEntry: e.parentEntry} : {}),
+      ...(entryIdOf(e.name) === 'retail' ? {labels: FINISHED} : {}),
+    }));
+    const redactedMsg = (type: string, id: string) =>
+        `Knowledge Catalog redacted aspect type '${type}' on entry '${byId.get(id)!.name}'. ` +
+        'Grant dataplex.entries.getData on the entry group and try again.';
+
+    // 1. storedVersionError and 2. storedUnsupportedMetadataError (flag off).
+    await withOssie03KcMetadata('0', async () => {
+      for (const [targetId, prefix, aspectKey, bare] of [
+        ['retail', "push could not read the stored model entry of 'retail' in entry group 'eg', so it cannot check the model's version and wrote nothing for it: ",
+         'dataplex-types.global.semantic-model', 'semantic-model'],
+        ['retail/relationships/r_ord', "push could not read the stored relationship entry 'retail/relationships/r_ord' of 'retail' in entry group 'eg', so it cannot check stored cardinality and wrote nothing for it: ",
+         'dataplex-types.global.semantic-relationship', 'semantic-relationship'],
+        ['retail/entities/orders', "push could not read the stored entity entry 'retail/entities/orders' of 'retail' in entry group 'eg', so it cannot check stored extended metadata and wrote nothing for it: ",
+         'dataplex-types.global.semantic-extended-metadata@Schema.id', 'semantic-extended-metadata'],
+        ['retail/entities/orders/metrics/em', "push could not read the stored metric entry 'retail/entities/orders/metrics/em' of 'retail' in entry group 'eg', so it cannot check stored extended metadata and wrote nothing for it: ",
+         'dataplex-types.global.semantic-extended-metadata', 'semantic-extended-metadata'],
+      ] as const) {
+        for (const validateOnly of [true, false]) {
+          mock.restore();
+          const {create, update, del} = stubClient({
+            existing,
+            lookup: id => id === targetId ?
+                {...ok({...byId.get(id)!, aspects: {}}), redactedAspects: [aspectKey]} : ok(byId.get(id)),
+          });
+          const res = await deployKnowledgeCatalog(modelDocs, CTX, {...OPTS, validateOnly});
+          expect(res.success, `${targetId} v=${validateOnly}`).toBe(false);
+          expect(res.details).toBe(`${prefix}${redactedMsg(bare, targetId)}`);
+          expect([create.mock.calls.length, update.mock.calls.length, del.mock.calls.length]).toEqual([0, 0, 0]);
+        }
+      }
+    });
+
+    // 3. writePlans (readStored) fails closed before any writes or --force-remove deletes.
+    await withOssie03KcMetadata('1', async () => {
+      mock.restore();
+      const {create, update, del} = stubClient({
+        existing: [...existing, {id: 'old_model', type: emitted.entries[0].entryType}],
+        lookup: id => id === 'retail/entities/orders' ?
+            {...ok({...byId.get(id)!, aspects: {}}), redactedAspects: ['dataplex-types.global.sql-expressions']} :
+            ok(byId.get(id)),
+      });
+      const res = await deployKnowledgeCatalog(modelDocs, CTX, {...OPTS, forceRemove: true});
+      expect(res.success).toBe(false);
+      expect(res.mutatedCatalog).toBe(false);
+      expect(res.details).toBe(`Model 'retail': ${redactedMsg('sql-expressions', 'retail/entities/orders')}`);
+      expect([create.mock.calls.length, update.mock.calls.length, del.mock.calls.length]).toEqual([0, 0, 0]);
+    });
   });
 });

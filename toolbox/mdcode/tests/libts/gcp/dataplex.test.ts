@@ -245,7 +245,7 @@ describe('_fixEntry removed aspects', () => {
            },
          };
 
-         await _fixEntry(entry, CTX);
+         expect(await _fixEntry(entry, CTX)).toEqual([]);
 
          expect(entry.aspects).toEqual({
            'dataplex-types.global.schema': {
@@ -258,6 +258,98 @@ describe('_fixEntry removed aspects', () => {
          expect(lookup).not.toHaveBeenCalled();
          lookup.mockRestore();
        });
+
+  test('recordRedacted normalizes empty aspects, caches unreadable projects, and falls back cleanly',
+       async () => {
+         const lookup = spyOn(ResourceManagerClient.prototype, 'getProject')
+             .mockImplementation(async (proj: string) => {
+               if (proj === '222') throw new Error('network down');
+               return {status: 403} as any;
+             });
+         const entry: Entry = {
+           name: ENTRY,
+           entryType: 'projects/655216118709/locations/global/entryTypes/generic',
+           aspects: {
+             '655216118709.global.sql-expressions': {},
+             '655216118709.global.sql-expressions@Schema.amount': {},
+             '111.global.custom-aspect@Schema.a': {},
+             '111.global.custom-aspect@Schema.b': null as any,
+             '222.global.thrown-aspect': {},
+             'not-a-type-ref': {},
+           },
+         };
+         const redacted = await _fixEntry(entry, CTX, {recordRedacted: true});
+         expect(entry.aspects).toEqual({});
+         expect(redacted).toEqual([
+           'dataplex-types.global.sql-expressions',
+           'dataplex-types.global.sql-expressions@Schema.amount',
+           '111.global.custom-aspect@Schema.a',
+           '111.global.custom-aspect@Schema.b',
+           '222.global.thrown-aspect',
+           'not-a-type-ref',
+         ]);
+         expect(lookup.mock.calls.map(c => c[0])).toEqual(['111', '222']);
+         lookup.mockRestore();
+       });
+});
+
+describe('redacted aspects on reads and writes', () => {
+  const rawEntry = (projectNumber: string): Entry => ({
+    name: ENTRY,
+    entryType: 'projects/655216118709/locations/global/entryTypes/generic',
+    aspects: {
+      '655216118709.global.overview': {
+        aspectType: 'projects/655216118709/locations/global/aspectTypes/overview',
+        data: {content: 'ok'},
+      },
+      [`${projectNumber}.global.sql-expressions`]: {},
+    },
+  });
+
+  test.each([
+    ['lookupEntry CUSTOM records redactedAspects', '910000000001', (c: CatalogClient) => c.lookupEntry('proj', 'us', ENTRY, {aspects: [GUIDELINES_TYPE]}), true],
+    ['lookupEntry ALL records redactedAspects', '910000000002', (c: CatalogClient) => c.lookupEntry('proj', 'us', ENTRY, {view: 'ALL'}), true],
+    ['lookupEntry BASIC omits redactedAspects', '910000000003', (c: CatalogClient) => c.lookupEntry('proj', 'us', ENTRY, {view: 'BASIC'}), false],
+    ['lookupEntry FULL omits redactedAspects', '910000000004', (c: CatalogClient) => c.lookupEntry('proj', 'us', ENTRY, {view: 'FULL' as any}), false],
+    ['getEntry CUSTOM records redactedAspects', '910000000005', (c: CatalogClient) => c.getEntry('proj', 'us', 'g', 'e1', [GUIDELINES_TYPE]), true],
+    ['getEntry BASIC omits redactedAspects', '910000000006', (c: CatalogClient) => c.getEntry('proj', 'us', 'g', 'e1'), false],
+  ])('%s', async (_, projectNumber, call, expected) => {
+    const client = new CatalogClient(CTX);
+    spyOn(client as any, '_get').mockImplementation(async () => ({status: 200, result: rawEntry(projectNumber)}));
+    const lookup = spyOn(ResourceManagerClient.prototype, 'getProject')
+        .mockResolvedValue({status: 200, result: {projectId: 'types'}} as any);
+    try {
+      const res = await call(client);
+      expect(Object.keys(res.result!.aspects!)).toEqual(['dataplex-types.global.overview']);
+      expect('redactedAspects' in res.result!).toBe(false);
+      expect(res.redactedAspects).toEqual(expected ? ['types.global.sql-expressions'] : undefined);
+      if (!expected) expect(lookup).not.toHaveBeenCalled();
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  test.each([
+    ['updateEntry', '_patch', '910000000007', (c: CatalogClient) => c.updateEntry(
+        {name: ENTRY, entryType: 't', aspects: {}}, ['aspects'], ['types.global.sql-expressions'], true)],
+    ['modifyEntry', '_post', '910000000008', (c: CatalogClient) => c.modifyEntry(
+        'proj', 'us', {name: ENTRY, entryType: 't', aspects: {}}, ['aspects'])],
+    ['createEntry', '_post', '910000000009', (c: CatalogClient) => c.createEntry(
+        'proj', 'us', 'g', 'e1', {name: ENTRY, entryType: 't', aspects: {}})],
+  ])('%s drops removed {} aspects with no redactedAspects and no CRM call',
+     async (_, method, projectNumber, call) => {
+       const client = new CatalogClient(CTX);
+       spyOn(client as any, method).mockImplementation(async () => ({status: 200, result: rawEntry(projectNumber)}));
+       const lookup = spyOn(ResourceManagerClient.prototype, 'getProject')
+           .mockResolvedValue({status: 403} as any);
+       try {
+         const res = await call(client);
+         expect(res.redactedAspects).toBeUndefined();
+         expect(lookup).not.toHaveBeenCalled();
+       } finally {
+         lookup.mockRestore();
+       }
+     });
 });
 
 
