@@ -2134,20 +2134,24 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
     // run here against modelReported, only to learn that; nothing they give
     // prints.
     let local: MissingTextRecord|undefined;
-    const deferredOf = (name: string, pushed?: MissingTextChecked) => {
-      if (pushed) return pushed.deferred;
+    let localErrors: LocalCheckError[]|undefined;
+    const ensureLocal = () => {
       if (!local) {
         local = {
           inline: new Map([[doc.name, new Set(modelReported)]]),
           profiles: [],
         };
-        namedProfileErrors(
+        localErrors = namedProfileErrors(
             [doc], new Map([[doc.name, ownModel!]]), profileDocs, declaredBy,
             [], load, new Map([[doc.name, ownModel!.deployments ?? []]]),
             undefined, local);
       }
-      return local.profiles.find(c => c.profile === name)?.deferred ?? [];
+      return {local, errors: localErrors!};
     };
+    const deferredOf = (name: string, pushed?: MissingTextChecked) =>
+        pushed?.deferred ??
+        ensureLocal().local.profiles.find(c => c.profile === name)?.deferred ??
+        [];
     for (const declaredProfile of available) {
       const {name} = declaredProfile;
       const res = profileForDocument(doc, available, name, checkedLoad);
@@ -2244,9 +2248,16 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
       }
       if (model && bindingInput) {
         printProfileReport(model, name, bindingInput.spec);
-      } else if (applyError !== undefined && !pushErrors.length) {
-        // Push accepts a profile it does not apply, such as one no deployment
-        // uses. When push gives no error, say why nothing is shown.
+      } else if (
+          ownModel && applyError !== undefined && published?.kind === 'file' &&
+          !errors.length && !profileDeployed(ownModel.deployments, name) &&
+          !pushErrors.some(e => e.error === applyError) &&
+          !(pushed === undefined &&
+            ensureLocal().errors.some(
+                e => e.document === doc.name && e.profile === name))) {
+        // Push accepts a profile no deployment uses without applying its
+        // actions. When push gives no error for this profile, say why nothing
+        // is shown.
         const [first, ...rest] = applyError.split('\n');
         console.log(`    not shown: ${first}`);
         for (const line of rest) console.log(`      ${line}`);

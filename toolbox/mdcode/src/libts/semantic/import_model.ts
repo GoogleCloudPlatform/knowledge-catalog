@@ -9,7 +9,7 @@ import {checkCatalogAspects} from './deploy_knowledge_catalog';
 import {deploymentTargetError, targetProblem} from './deployment_target';
 import {emptyArgFilterMessage} from './expression_checks';
 import {ALLOWED_DIALECTS, isFieldBound, normalizeDataType, OSSIE_0_3_VERSION, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
-import {bareNameParts, bareNameSegments, blockDataError, ConstructPlacement, dialectLookupKey, dottedPartProblem, entityWord, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, joinKeyLoadWarnings, keepsBlockProfiles, listed, loadModels, looksLikeResourceOrEntry, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, parseSource, SemanticModelError, SOURCE_NAMES, systemEntrySourceProblem, TABLE_FORMS, tableSourceProblem, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
+import {bareNameParts, bareNameSegments, blockDataError, ConstructPlacement, dialectLookupKey, dottedPartProblem, entityWord, fillForm, FLAVOR_PLACEMENT, flavorOf, FormatVersion, GOOGLE_VENDOR, googleVersionOf, hasGoogleBlock, hasUnquotedWhitespace, isAcceptedSource, isBareTableSource, isGoogleCloudForm, isGoogleVendor, isImportVersion, isRecord, joinKeyLoadWarnings, keepsBlockProfiles, listed, loadModels, looksLikeResourceOrEntry, metricTableEntities, modelAiContexts, NO_SPACE, noSqlReason, oldSourceForm, parseSource, SemanticModelError, SOURCE_NAMES, systemEntrySourceProblem, TABLE_FORMS, tableSourceProblem, THIRD_PARTY_SOURCE, writtenVersion} from './loader';
 import {isRegularOssieIdentifier, lowerAscii, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem, overlongFileNameError, unquoteOssieIdentifier, upperAscii} from './names';
 import {SerializedFile} from './osi_converter';
 import {sentence} from './parameters';
@@ -282,7 +282,7 @@ function sourceWarning(
         `the file until it is repointed.`;
   }
   const kinds = prefixKinds(prefix);
-  const bare = !/[/:]/.test(source);
+  const bare = isBareTableSource(source);
   const rerun = bare && completes(source, kinds);
   const quoted = kinds.some(k => {
     const parts = prefixSegments(source, k.form);
@@ -865,8 +865,7 @@ function sourceParts(source: string, prefix?: ParsedSourcePrefix):
   // Reject empty strings, already-slashed or colon-prefixed sources, and
   // query-valued sources with unquoted whitespace.
   const trimmed = source.trim();
-  if (!trimmed || trimmed.includes('/') || trimmed.includes(':') ||
-      hasUnquotedWhitespace(trimmed)) {
+  if (!isBareTableSource(trimmed) || hasUnquotedWhitespace(trimmed)) {
     return undefined;
   }
   const segs = prefixParts(trimmed, prefix?.base ?? '');
@@ -2552,6 +2551,20 @@ function validateOssieConversion(
     doc.errors.push(
         `${prefix}: action '${a.name}' is not supported in version ` +
         `'${doc.targetVersion}'.`);
+  }
+  for (const p of model.profiles ?? []) {
+    if (p.actions === undefined) continue;
+    if (!p.actions.length) {
+      doc.errors.push(
+          `${prefix}: profile '${p.name}' sets 'actions', which is not ` +
+          `supported in version '${doc.targetVersion}'.`);
+      continue;
+    }
+    for (const a of p.actions) {
+      doc.errors.push(
+          `${prefix}: profile '${p.name}' action '${a.name}' is not ` +
+          `supported in version '${doc.targetVersion}'.`);
+    }
   }
   for (const c of model.constraints ?? []) {
     doc.errors.push(

@@ -9,22 +9,51 @@ import {numberSourceLosesPrecision} from './block_data';
 import {isGoogleVendor, isRecord} from './loader';
 import {YAML_OPTIONS} from './yaml_options';
 
-// Wraps a precision-losing numeric scalar's raw source while parseForUpdate
-// rewrites a JSON or flow-mapping document into block YAML.
-class RawNumber {
-  constructor(readonly source: string) {}
+// Wraps a preformatted scalar's exact YAML text while parseForUpdate rewrites
+// a JSON or flow-mapping document into block YAML.
+class RawScalar {
+  constructor(readonly text: string) {}
 }
-const RAW_NUMBER_TAG = {
-  identify: (v: unknown) => v instanceof RawNumber,
-  default: true,
-  tag: '!raw-number',
-  resolve: (s: string) => s,
-  stringify: (item: yaml.Scalar) => (item.value as RawNumber).source,
+function rawScalarTag(usedTags: ReadonlySet<string>) {
+  let tag = 'tag:kcmd.internal:raw-scalar';
+  while (usedTags.has(tag)) tag += '_';
+  return {
+    identify: (v: unknown) => v instanceof RawScalar,
+    default: true,
+    tag,
+    resolve: (s: string) => s,
+    stringify: (item: yaml.Scalar) => (item.value as RawScalar).text,
+  };
+}
+
+// DEL, C1 controls, and YAML 1.1 line separators that must be escaped in
+// double-quoted YAML scalars.
+const CONTROL_CHAR_RE = /[\x7f-\x9f\u2028\u2029]/;
+const CONTROL_CHAR_GLOBAL_RE = /[\x7f-\x9f\u2028\u2029]/g;
+const CONTROL_CHAR_NAMES: Record<string, string> = {
+  '\x85': 'N',
+  '\u2028': 'L',
+  '\u2029': 'P',
 };
 
-// Plain JSON/YAML 1.2 decimal number text (excluding leading-zero octals).
-const DECIMAL_NUMBER_SOURCE =
-    /^[-+]?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/;
+function escapeControlChars(s: string): string {
+  return s.replace(
+      CONTROL_CHAR_GLOBAL_RE,
+      c => `\\${CONTROL_CHAR_NAMES[c] ?? `x${c.charCodeAt(0).toString(16)}`}`);
+}
+
+function formatEscapedDoubleQuoted(value: string): string {
+  const node = Object.assign(new yaml.Scalar(value), {type: 'QUOTE_DOUBLE'});
+  const text = yaml.stringify([node], {
+    ...YAML_OPTIONS,
+    compat: 'yaml-1.1',
+    lineWidth: 0,
+    doubleQuotedMinMultiLineLength: Infinity,
+    flowCollectionPadding: false,
+    collectionStyle: 'flow',
+  });
+  return escapeControlChars(text.slice(1, -2));
+}
 
 /**
  * Parses `text` for `updateText`. A JSON file, which is one flow mapping, is
@@ -43,31 +72,40 @@ export function parseForUpdate(text: string):
   // collection's first item is dropped, since it would print as a line of
   // spaces or a `- ` alone on its line. A string a YAML 1.1 reader takes for
   // another type, such as `yes`, is quoted, as in every changed part.
-  // Numbers that IEEE 754 rounds keep their exact raw source text.
-  let hasRawNumber = false;
+  // Numbers that IEEE 754 rounds keep their exact raw source text, and strings
+  // holding DEL, C1 controls, or U+2028/U+2029 are double-quoted with escapes.
+  let hasRawScalar = false;
+  const usedTags = new Set<string>();
   yaml.visit(document, {
     Collection: (_, n) => {
+      if (n.tag) usedTags.add(n.tag);
       n.flow = n.items.length === 0;
       const first = n.items[0];
       const owner = yaml.isPair(first) ? first.key : first;
       if (yaml.isNode(owner)) owner.spaceBefore = false;
     },
     Scalar: (_, n) => {
+      if (n.tag) {
+        usedTags.add(n.tag);
+        return;
+      }
       delete n.type;
       const src = n.source ??
           (n.srcToken as {source?: string}|undefined)?.source;
-      if (typeof n.value === 'number' && typeof src === 'string' && !n.tag &&
-          DECIMAL_NUMBER_SOURCE.test(src) &&
+      if (typeof n.value === 'number' && typeof src === 'string' &&
           numberSourceLosesPrecision(src, n.value)) {
-        n.value = new RawNumber(src);
-        hasRawNumber = true;
+        n.value = new RawScalar(src);
+        hasRawScalar = true;
+      } else if (typeof n.value === 'string' && CONTROL_CHAR_RE.test(n.value)) {
+        n.value = new RawScalar(formatEscapedDoubleQuoted(n.value));
+        hasRawScalar = true;
       }
     },
   });
   document.setSchema('1.2', {
     ...YAML_OPTIONS,
     compat: 'yaml-1.1',
-    ...(hasRawNumber ? {customTags: [RAW_NUMBER_TAG]} : {}),
+    ...(hasRawScalar ? {customTags: [rawScalarTag(usedTags)]} : {}),
   });
   const yamlText = document.toString({lineWidth: 0});
   return {document: parse(yamlText), text: yamlText};
@@ -1104,7 +1142,7 @@ function indentOf(line: string): number {
  */
 function keyText(u: Update, key: unknown): string {
   const forceDouble = typeof key === 'string' &&
-      (/[\r\n\x7f-\x9f\u2028\u2029]/.test(key) || /[:#]$/.test(key));
+      (/[\r\n]/.test(key) || CONTROL_CHAR_RE.test(key) || /[:#]$/.test(key));
   const s = scalarText(
       u, key, 0, true, forceDouble ? 'QUOTE_DOUBLE' : undefined, true);
   if (!forceDouble && typeof key === 'string' &&
@@ -1140,8 +1178,7 @@ function scalarText(
   // YAML 1.1 reads NEL, U+2028 and U+2029 as line breaks where YAML 1.2 does
   // not, so a string that holds one is double-quoted and writes them as
   // escapes.
-  const special =
-      typeof value === 'string' && /[\x7f-\x9f\u2028\u2029]/.test(value);
+  const special = typeof value === 'string' && CONTROL_CHAR_RE.test(value);
   const node = isObject(value) ? value : Object.assign(
       new yaml.Scalar(value),
       {type: lines || special ? 'QUOTE_DOUBLE' : type});
@@ -1174,12 +1211,7 @@ function scalarText(
   const written = flow ? text.slice(1, -2) :
                          text.slice(3, -1).replace(/^([|>])2/, `$1${u.step}`);
   const block = /^[|>]/.test(written);
-  const names: Record<string, string> =
-      {'\x85': 'N', '\u2028': 'L', '\u2029': 'P'};
-  return (special ? written.replace(
-                        /[\x7f-\x9f\u2028\u2029]/g,
-                        c => `\\${names[c] ?? `x${c.charCodeAt(0).toString(16)}`}`) :
-                    written)
+  return (special ? escapeControlChars(written) : written)
       .split('\n')
       // yaml writes an empty line at the start of a block scalar as a line of
       // spaces, which is written empty.

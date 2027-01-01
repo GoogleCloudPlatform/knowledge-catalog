@@ -1084,6 +1084,109 @@ actions:
     const msgs = ok ? res.warnings : res.errors;
     expect(msgs.some(m => m.includes(expected))).toBe(true);
   });
+
+  test('entry-group --source-prefix matches Ossie identifier arrays and quoted host:port names while rejecting unquoted catalog prefixes (b/602075415)', async () => {
+    const group = 'projects/p/locations/us/entryGroups/pg_eg';
+    const entries = [
+      {name: `${group}/entries/orders`, fullyQualifiedName: 'postgresql:`pg-host:5432`.mydb.public.orders'},
+      {name: `${group}/entries/items`, fullyQualifiedName: 'postgresql:`pg-host:5432`.mydb.public.items'},
+      {name: `${group}/entries/lines`, fullyQualifiedName: 'postgresql:`pg-host:5432`.mydb.public.lines'},
+    ];
+    async function* listEntries() {
+      for (const e of entries) yield e;
+    }
+
+    const input = toYaml(doc('ossie', {
+      datasets: [
+        ent('orders', {source: {kind: 'table', identifier: ['pg-host:5432', 'mydb', 'public', 'orders']}, fields: [fld('order_id', {sql: 'o_id'})]}),
+        ent('items', {source: '"pg-host:5432".mydb.public.items', fields: [fld('order_id', {sql: 'i_id'})]}),
+        ent('lines', {source: '`pg-host:5432`.mydb.public.lines', fields: [fld('order_id', {sql: 'l_id'})]}),
+      ],
+    }));
+    const res = await importSemanticModelYaml(input, {flavor: 'google', sourcePrefix: group, listEntries});
+    expect(res.ok).toBe(true);
+    const parsed = yaml.parse(res.files[0].content);
+    expect(parsed.entities.map((e: any) => e.source)).toEqual([
+      `${group}/entries/orders`,
+      `${group}/entries/items`,
+      `${group}/entries/lines`,
+    ]);
+
+    // Unquoted catalog-prefixed names are still rejected as already qualified
+    // without querying the entry group, even when the host segment is quoted.
+    for (const raw of [
+      'postgresql:host.db.public.t',
+      'postgresql:`pg-host:5432`.mydb.public.orders',
+    ]) {
+      let listed = 0;
+      async function* countingList() {
+        listed++;
+        for (const e of entries) yield e;
+      }
+      const prefixed = toYaml(doc('ossie', {
+        datasets: [ent('orders', {source: raw, fields: [fld('order_id', {sql: 'o_id'})]})],
+      }));
+      const bad = await importSemanticModelYaml(
+          prefixed, {flavor: 'google', strict: true, sourcePrefix: group, listEntries: countingList});
+      expect(bad.ok).toBe(false);
+      expect(listed).toBe(0);
+      const err = bad.errors.join('\n');
+      expect(err).toContain(`source '${raw}' is not a valid GCP resource name`);
+      expect(err).not.toContain('left bare source');
+    }
+
+    // sourceWarning also treats quoted-colon bare names as bare (rerun advice
+    // and BigQuery dotted-table diagnostics).
+    const quotedProj = toYaml(doc('ossie', {
+      datasets: [ent('orders', {source: '"example.com:my-proj".d.orders', fields: [fld('order_id', {sql: 'o_id'})]})],
+    }));
+    const noPrefix = await importSemanticModelYaml(quotedProj, {flavor: 'google'});
+    expect(noPrefix.ok).toBe(true);
+    expect(noPrefix.warnings.join('\n')).toContain("runs again with '--source-prefix'");
+
+    const dottedBq = toYaml(doc('ossie', {
+      datasets: [ent('orders', {source: '"example.com:my-proj"."d"."my.orders"', fields: [fld('order_id', {sql: 'o_id'})]})],
+    }));
+    const withBqPrefix = await importSemanticModelYaml(dottedBq, {
+      flavor: 'google',
+      sourcePrefix: 'bigquery.googleapis.com/projects/example.com:my-proj/datasets/d',
+    });
+    expect(withBqPrefix.ok).toBe(true);
+    expect(withBqPrefix.warnings.join('\n')).toContain('a BigQuery table name cannot hold a dot');
+
+    // Whole-string backtick paths holding a colon stay non-bare (matching
+    // bareNameParts unwrapping) so they never emit broken --source-prefix advice.
+    const wholeBacktick = toYaml(doc('ossie', {
+      datasets: [ent('orders', {source: '`example.com:my-proj.d.orders`', fields: [fld('order_id', {sql: 'o_id'})]})],
+    }));
+    const wholeWarn = await importSemanticModelYaml(wholeBacktick, {flavor: 'google'});
+    expect(wholeWarn.ok).toBe(true);
+    expect(wholeWarn.warnings.join('\n')).not.toContain("runs again with '--source-prefix'");
+  });
+
+  test.each<[string, unknown[], string]>([
+    ['empty actions: []', [], "sets 'actions'"],
+    ['non-empty actions', [{name: 'ghost', executor: null}], "action 'ghost'"],
+  ])('first-party --flavor ossie rejects sibling profile with %s (b/602075343)', async (_, actions, detail) => {
+    const model = toYaml(doc('google', {
+      entities: [ent('orders', {fields: [fld('order_id', both('o_id'))]})],
+    }));
+    const profileFiles = [{
+      fileName: 'retail.profile.prod.yaml',
+      content: toYaml({
+        name: 'prod',
+        entities: [{name: 'orders', source: BQ('orders_prod'), fields: [fld('order_id', both('o_id_prod'))]}],
+        actions,
+      }),
+    }];
+    const res = await importSemanticModelYaml(model, {flavor: 'ossie', strict: true, profileFiles});
+    expect(res.ok).toBe(false);
+    expect(res.files).toEqual([]);
+    const err = res.errors.join('\n');
+    expect(err).toContain("profile 'prod'");
+    expect(err).toContain(detail);
+    expect(err).toContain("not supported in version '0.3.0.dev0'");
+  });
 });
 
 describe('0.3.0 CLI smoke tests', () => {

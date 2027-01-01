@@ -776,3 +776,86 @@ test('parseForUpdate preserves precision-losing JSON numbers through updateText 
   expect(updated).toContain('c: 123456789.123456789');
   expect(updated).toContain('name: shop2');
 });
+
+test('parseForUpdate preserves precision-losing hex, octal, and leading-zero decimal numbers in flow mappings (b/602074602)', () => {
+  const flow =
+      '{name: shop, hex_big: 0x20000000000001, oct_big: 0o400000000000000001, ' +
+      'lz_big: 009007199254740993, safe: 42, safe_hex: 0x10, inf_v: .inf, ' +
+      'ninf_v: -.inf, nan_v: .nan}\n';
+  const {document, text} = parseForUpdate(flow);
+  expect(text).toContain('hex_big: 0x20000000000001');
+  expect(text).toContain('oct_big: 0o400000000000000001');
+  expect(text).toContain('lz_big: 009007199254740993');
+  const parsed = yaml.parse(text);
+  expect(parsed.safe).toBe(42);
+  expect(parsed.safe_hex).toBe(16);
+  expect(parsed.inf_v).toBe(Infinity);
+  expect(parsed.ninf_v).toBe(-Infinity);
+  expect(Number.isNaN(parsed.nan_v)).toBe(true);
+
+  const root = document.toJS();
+  const links = linkNodes(root, document.contents);
+  root.name = 'shop2';
+  const updated = updateText(text, document, root, links);
+  expect(updated).toContain('hex_big: 0x20000000000001');
+  expect(updated).toContain('oct_big: 0o400000000000000001');
+  expect(updated).toContain('lz_big: 009007199254740993');
+  expect(updated).toContain('name: shop2');
+});
+
+test('parseForUpdate escapes DEL, C1 controls, and U+2028/U+2029 in values and keys for JSON and flow YAML (b/602074206)', () => {
+  const original = {
+    name: 'shop',
+    del: 'a\x7fb',
+    c1: 'a\x80b\x9fc',
+    seps: 'a\x85b\u2028c\u2029d',
+    tricky: 'q"\\line1\nline2\x7f\u2028',
+    'k\x7fdel': 'v1',
+    'k\u2028ls': 'v2',
+  };
+  const json = JSON.stringify(original) + '\n';
+  const {document: jsonDoc, text: jsonYaml} = parseForUpdate(json);
+  expect(jsonYaml).not.toMatch(/[\x7f-\x9f\u2028\u2029]/);
+  expect(jsonYaml).toContain('del: "a\\x7fb"');
+  expect(jsonYaml).toContain('c1: "a\\x80b\\x9fc"');
+  expect(jsonYaml).toContain('seps: "a\\Nb\\Lc\\Pd"');
+  expect(jsonYaml).toContain('"k\\x7fdel": v1');
+  expect(jsonYaml).toContain('"k\\Lls": v2');
+  expect(yaml.parse(jsonYaml)).toEqual(original);
+
+  const root = jsonDoc.toJS();
+  const links = linkNodes(root, jsonDoc.contents);
+  root.name = 'shop2';
+  const updated = updateText(jsonYaml, jsonDoc, root, links);
+  expect(updated).not.toMatch(/[\x7f-\x9f\u2028\u2029]/);
+  expect(yaml.parse(updated)).toEqual({...original, name: 'shop2'});
+
+  const flowYaml =
+      '{ # keep comment\n' +
+      '  "k\\x7f1": "v\\x7f\\x80\\x9f\\N\\L\\P", # inline note\n' +
+      '  "k\\L2": "quote\\"slash\\\\\\nline\\P"\n' +
+      '}\n';
+  const {text: blockYaml} = parseForUpdate(flowYaml);
+  expect(blockYaml).not.toMatch(/[\x7f-\x9f\u2028\u2029]/);
+  expect(blockYaml).toContain('# keep comment');
+  expect(blockYaml).toContain('# inline note');
+  expect(yaml.parse(blockYaml)).toEqual({
+    'k\x7f1': 'v\x7f\x80\x9f\x85\u2028\u2029',
+    'k\u20282': 'quote"slash\\\nline\u2029',
+  });
+
+  // Existing verbatim tags matching the internal raw-scalar prefix stay intact
+  // while raw numbers and control-char strings allocate a non-colliding tag,
+  // and tagged scalars keep their quoting.
+  const colliding =
+      '{a: !<tag:kcmd.internal:raw-scalar> foo, ' +
+      'b: !<tag:kcmd.internal:raw-scalar_> [1], ' +
+      'c: "x\\x7fy", d: 0x20000000000001, e: !!str "hello"}\n';
+  const {text: collidedOut} = parseForUpdate(colliding);
+  expect(collidedOut).toContain('a: !<tag:kcmd.internal:raw-scalar> foo');
+  expect(collidedOut).toContain('b: !<tag:kcmd.internal:raw-scalar_>');
+  expect(collidedOut).toContain('c: "x\\x7fy"');
+  expect(collidedOut).toContain('d: 0x20000000000001');
+  expect(collidedOut).toContain('e: !!str "hello"');
+  expect(collidedOut).not.toMatch(/[\x7f-\x9f\u2028\u2029]/);
+});

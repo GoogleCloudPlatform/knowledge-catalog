@@ -2133,21 +2133,20 @@ relationships:
         expect(await pushResult()).toEqual(selected);
       });
 
-      // Actions are out of scope for the preview, so push checks a block
-      // profile's actions against the model only when it applies the profile,
-      // as for a profile file. The load still reads their shape.
-      test('leaves the actions of one it does not apply unchecked', async () => {
+      // Vanilla 0.3.0.dev0 GOOGLE-block profiles forbid `actions` at load time
+      // (model_spec.md §5-§6, b/602075343).
+      test('rejects actions in a vanilla GOOGLE block profile', async () => {
         const withAction = (deploy?: string) => vanilla(
             [{...complete('a'), actions: [{name: 'refund', executor: null}]}],
             {deploy});
-        writeScope({'commerce.yaml': withAction()});
-        expect(await pushResult()).toEqual({code: 0, errors: []});
-        writeScope({'commerce.yaml': withAction('a')});
-        expect(await pushResult()).toEqual({
-          code: 1,
-          errors: ["[commerce] deployment 'a': profile 'a': action 'refund' " +
-                   'is not in the logical model'],
-        });
+        for (const deploy of [undefined, 'a']) {
+          writeScope({'commerce.yaml': withAction(deploy)});
+          expect(await pushResult()).toEqual({
+            code: 1,
+            errors: [expect.stringContaining(
+                "profile 'a' sets 'actions', which version '0.3.0.dev0' does not support")],
+          });
+        }
       });
 
       // As for a profile file, the model file's join fields do not stand in
@@ -3188,4 +3187,114 @@ ${opts.profileActions ?? ''}`);
       expect(errs.join('\n')).toContain(expectedError);
     });
   }
+
+  test('prints not shown for an unused profile with an apply error when a sibling profile has a push error (b/602074644)', async () => {
+    passCatalogPreflight();
+    passGraphChecks();
+    passSourceCheck();
+
+    writeActionScope({
+      deployOps: false,
+      modelAction: '  - name: refund\n',
+      profileActions: 'actions:\n  - name: ghost_action\n    executor: null\n',
+    });
+    fs.writeFileSync(
+        path.join(dir, 'catalog', 'EntryGroups', 'commerce_eg', 'commerce.profile.broken.yaml'),
+        'name: broken\nentities: []\n');
+
+    expect(await profiles()).toBe(1);
+    const opsIdx = logs.indexOf("  profile 'ops'");
+    expect(opsIdx).toBeGreaterThan(-1);
+    expect(logs[opsIdx + 1]).toContain(
+        "    not shown: [commerce.profile.ops.yaml] profile 'ops': action 'ghost_action' is not in the logical model");
+    expect(errs.join('\n')).toContain('push rejects:');
+    expect(errs.join('\n')).toContain("profile 'broken'");
+
+    // When the unused profile also has a push error of its own (different from
+    // its applyError), kcmd profiles prints `push rejects:` and omits `not shown:`.
+    logs = [];
+    errs = [];
+    const eg = path.join(dir, 'catalog', 'EntryGroups', 'commerce_eg');
+    fs.rmSync(path.join(eg, 'commerce.profile.broken.yaml'));
+    fs.writeFileSync(path.join(eg, 'commerce.yaml'), `version: "0.3.0.dev0/google"
+name: commerce
+entities:
+  - name: orders
+    primary_key: [order_id]
+    fields:
+      - {name: order_id, datatype: Integer}
+actions:
+  - name: refund
+`);
+    fs.writeFileSync(path.join(eg, 'commerce.profile.ops.yaml'), `name: ops
+entities:
+  - name: orders
+    fields:
+      - {name: order_id, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: order_id}]}}
+actions:
+  - name: ghost_action
+    executor: null
+`);
+    expect(await profiles()).toBe(1);
+    expect(logs.some(l => l.includes('not shown:'))).toBe(false);
+    expect(errs.join('\n')).toContain('push rejects:');
+    expect(errs.join('\n')).toContain("profile 'ops'");
+    expect(errs.join('\n')).toContain('has no source');
+
+    // When the profile is deployed and a sibling profile fails earlier in push,
+    // kcmd profiles omits `not shown:` for the deployed profile.
+    logs = [];
+    errs = [];
+    writeActionScope({
+      deployOps: true,
+      modelAction: '  - name: refund\n',
+      profileActions: 'actions:\n  - name: ghost_action\n    executor: null\n',
+    });
+    fs.writeFileSync(
+        path.join(eg, 'commerce.profile.broken.yaml'),
+        'name: broken\nentities: []\n');
+    expect(await profiles()).toBe(1);
+    expect(logs.some(l => l.includes('not shown:'))).toBe(false);
+    expect(errs.join('\n')).toContain('push rejects:');
+    expect(errs.join('\n')).toContain("profile 'broken'");
+
+    // When an earlier check (such as an invalid deployment target) stops push
+    // before namedProfileErrors runs, kcmd profiles omits `not shown:` for
+    // unused profiles that fail non-action checks or completeness checks, while
+    // still printing `not shown:` when only actions fail.
+    fs.rmSync(path.join(eg, 'commerce.profile.broken.yaml'));
+    const writeEarlyStopModel = (withSource: boolean) => {
+      fs.writeFileSync(path.join(eg, 'commerce.yaml'), `version: "0.3.0.dev0/google"
+name: commerce
+deployments:
+  - {name: qa, target: "bigquery:acme.qa"}
+entities:
+  - name: orders
+${withSource ? `    source: ${BQ('orders')}\n` : ''}    primary_key: [order_id]
+    fields:
+      - {name: order_id, datatype: Integer${withSource ? ', expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: order_id}]}' : ''}}
+actions:
+  - name: refund
+`);
+    };
+
+    for (const [withSource, opsYaml, expectNotShown] of [
+      // Non-action apply error (unknown entity) beside early stop -> omit not shown.
+      [true, `name: ops\nentities:\n  - name: nonexistent\n    source: ${BQ('orders')}\n`, false],
+      // Non-action load error (invalid source) beside early stop -> omit not shown.
+      [true, `name: ops\nentities:\n  - name: orders\n    source: not-a-valid-source\n`, false],
+      // Action apply error + unchecked completeness error (missing source) -> omit not shown.
+      [false, `name: ops\nentities:\n  - name: orders\n    fields:\n      - {name: order_id, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: order_id}]}}\nactions:\n  - name: ghost_action\n    executor: null\n`, false],
+      // Action-only apply error with valid bindings beside early stop -> print not shown.
+      [true, `name: ops\nentities:\n  - name: orders\n    source: ${BQ('orders')}\n    fields:\n      - {name: order_id, expression: {nonportable_dialects: [{dialect: BIGQUERY, expression: order_id}]}}\nactions:\n  - name: ghost_action\n    executor: null\n`, true],
+    ] as const) {
+      logs = [];
+      errs = [];
+      writeEarlyStopModel(withSource);
+      fs.writeFileSync(path.join(eg, 'commerce.profile.ops.yaml'), opsYaml);
+      expect(await profiles()).toBe(1);
+      expect(logs.some(l => l.includes('not shown:'))).toBe(expectNotShown);
+      expect(errs.join('\n')).toContain('push rejects:');
+    }
+  });
 });

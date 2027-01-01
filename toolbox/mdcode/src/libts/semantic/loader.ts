@@ -4716,6 +4716,34 @@ function quotePairs(text: string): Array<[number, number]> {
   return pairs;
 }
 
+// True when `text` is wrapped in a single pair of backticks from start to end,
+// as BigQuery writes a full table path `` `p.d.t` ``.
+function isWholeBacktickPath(
+    text: string, pairs: Array<[number, number]>): boolean {
+  return text[0] === '`' && pairs.length === 1 && pairs[0][0] === 0 &&
+      pairs[0][1] === text.length - 1;
+}
+
+// True when `source` is a bare table name: non-empty, no `/`, and no `:`
+// outside a quoted segment. A single pair of backticks wrapping the whole
+// string is unwrapped before checking for `:`, matching `bareNameParts(...,
+// true)`, so `` `example.com:my-proj.d.orders` `` and
+// `` `postgresql:host.db.public.orders` `` are not misread as bare paths.
+export function isBareTableSource(source: string): boolean {
+  const trimmed = source.trim();
+  if (!trimmed || trimmed.includes('/')) return false;
+  const pairs = quotePairs(trimmed);
+  if (isWholeBacktickPath(trimmed, pairs)) {
+    return !trimmed.slice(1, -1).includes(':');
+  }
+  let from = 0;
+  for (const [open, close] of pairs) {
+    if (trimmed.slice(from, open).includes(':')) return false;
+    from = close + 1;
+  }
+  return !trimmed.slice(from).includes(':');
+}
+
 // True when `source` holds whitespace outside a pair of backticks or double
 // quotes, which marks it as a query. A space in the table's own name does not
 // count (see withoutTableNameSpaces).
@@ -5126,8 +5154,7 @@ export function parseSource(
 
   // Bare table name: no `/`, which every resource URI and resource name has,
   // and no `:` scheme or prefix.
-  const isBareTableName = trimmed.length > 0 && !trimmed.includes('/') &&
-      !trimmed.includes(':');
+  const isBareTableName = isBareTableSource(trimmed);
   let dotted: string|undefined;
   if (isBareTableName) {
     // With `importVersion`, the example also names the command that completes
@@ -5199,8 +5226,7 @@ export function bareNameSegments(name: string, bigQuery: boolean): string[] {
 export function bareNameParts(name: string, bigQuery: boolean):
     Array<{text: string; quoted: boolean}> {
   const pairs = quotePairs(name);
-  if (bigQuery && name[0] === '`' && pairs.length === 1 && pairs[0][0] === 0 &&
-      pairs[0][1] === name.length - 1) {
+  if (bigQuery && isWholeBacktickPath(name, pairs)) {
     return bareNameParts(name.slice(1, -1), false);
   }
   const closeOf = new Map(pairs);

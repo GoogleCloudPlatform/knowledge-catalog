@@ -625,11 +625,14 @@ function renderFieldPropertyCore(field: Field, engine: GraphEngine): string {
   const sql = fieldSql(field, engine);
   const alias = quoteIfReserved(field.name);
   if (!('sql' in sql)) return alias;
-  // A field bound to the column of its name, such as `order` bound to `order`
-  // or `` `order` ``, is that column. One named `null` and bound to NULL holds
-  // the value.
+  // Omit `AS` only when `sql.sql` parses as a lone column matching `alias`.
+  // Value keywords (TRUE, FALSE, NULL) and bare niladic datetime calls
+  // (CURRENT_DATE, CURRENT_TIME, CURRENT_DATETIME, CURRENT_TIMESTAMP) always
+  // emit `AS <alias>`.
   const local = quoteColumnIfReserved(sql.sql);
-  return local === alias ? alias : `${local} AS ${alias}`;
+  return parseLoneColumn(sql.sql) !== undefined && local === alias ?
+      alias :
+      `${local} AS ${alias}`;
 }
 
 // A field property as GraphElement lists it. A field with no SQL reads the
