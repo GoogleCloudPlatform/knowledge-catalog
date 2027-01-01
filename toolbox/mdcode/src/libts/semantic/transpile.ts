@@ -707,7 +707,8 @@ function transpileWith(
       const oddName = quotedNames(tree).some(n => /[`\\]/.test(n)) &&
           'a name that holds a backtick or a backslash';
       const unknown = misreadToken(engine, source, read) ?? (oddName ||
-          (tree ? named() : 'a text it cannot read as one expression'));
+          (tree ? (named() || (hasDisallowedUnaryPlus(engine, text, r.dialect, read, tree) ? 'unary +' : undefined)) :
+                  'a text it cannot read as one expression'));
       if (unknown) return {id: r.id, error: `kcmd does not translate ${unknown}`};
       if (spanner) repaired = spannerForBigQuery(engine, tree);
     }
@@ -781,11 +782,12 @@ function engineTranslation(
   // them last. The engine reads a text that starts with a statement word alone
   // as that statement, such as PostgreSQL's `call = 'inbound'` with a column
   // named call. When the engine cannot read the text alone, the translation
-  // after SELECT is taken whenever the engine gives one, with no check that it
-  // is a BigQuery expression. When the text alone gives SQL that is not one
-  // BigQuery expression, or reads as a statement, the translation after SELECT
-  // is taken only when it is a BigQuery expression, and otherwise the text is
-  // not translated.
+  // after SELECT is taken whenever the engine gives one, and `repairForBigQuery`
+  // refuses it for `write === 'bigquery'` if it does not parse as one BigQuery
+  // expression. When the text alone gives SQL that is not one BigQuery
+  // expression, or reads as a statement, the translation after SELECT is taken
+  // only when it is a BigQuery expression, and otherwise the text is not
+  // translated.
   let res = engine.transpile(sql, read, write);
   const isExpression = (r: typeof res) =>
       r.sql?.length === 1 && sqlExpressionTree(r.sql[0], 'BIGQUERY') !== undefined;
@@ -927,8 +929,8 @@ const KINDS: Record<string, string[]> = Object.fromEntries([
   ...['annotated', 'column', 'literal', 'boolean', 'null', 'paren', 'neg', 'add', 'sub',
       'mul', 'eq', 'neq', 'lt', 'lte', 'gt', 'gte', 'and', 'or', 'not', 'between',
       'in', 'is_null', 'case', 'coalesce', 'sum', 'count', 'min', 'max', 'trim',
-      'upper', 'lower', 'like', 'abs', 'floor', 'ceil', 'cast',
-      'try_cast'].map(kind => [kind, DIALECTS]),
+      'upper', 'lower', 'like', 'abs', 'floor', 'ceil', 'cast'].map(kind => [kind, DIALECTS]),
+  ['try_cast', except('spanner')],
   ['pi', except('generic', 'spanner')], ['random', ['postgresql', 'databricks']],
   ['div', ['snowflake', 'databricks', 'spanner']], ['avg', except('mysql', 'tsql', 'generic')],
   ['length', except('mysql', 'tsql')],
@@ -2352,7 +2354,66 @@ function unknownConstruct(engine: PolyglotEngine, node: any, read: string):
     const unknown = unknownConstruct(engine, child, read);
     if (unknown) return unknown;
   }
+  // T-SQL has no BOOLEAN type; @polyglot-sql/sdk injects `<> 0` on non-predicate
+  // conditions (`CASE WHEN 1` -> `CASE WHEN 1 <> 0`), hiding invalid conditions
+  // before BigQuery AST validation.
+  if (read === 'tsql' && isNode(node)) {
+    const kind = kindOf(node)!;
+    const value = node[kind];
+    const conds = kind === 'and' || kind === 'or' ? [value.left, value.right] :
+        kind === 'not' ? [value.this] :
+        kind === 'case' && !value.operand ? value.whens.map((w: any[]) => w[0]) : [];
+    if (conds.some((c: any) => !TSQL_PREDICATES.has(kindOf(bare(c))!))) {
+      return {
+        name: kind === 'case' ? 'CASE with a non-boolean condition' :
+            `${kind.toUpperCase()} of a non-boolean condition`,
+        node,
+      };
+    }
+  }
   return undefined;
+}
+
+const TSQL_PREDICATES = new Set([
+  'eq', 'neq', 'lt', 'lte', 'gt', 'gte', 'and', 'or', 'not',
+  'in', 'between', 'like', 'is_null',
+]);
+
+// Whether `text` contains a unary `+` stripped by @polyglot-sql/sdk other than
+// directly before a number literal (including across comments such as `+/* c */ 1`).
+function hasDisallowedUnaryPlus(
+    engine: PolyglotEngine, text: string, dialect: string, read: string,
+    tree: any): boolean {
+  const tokens = engine.tokenize(text, read).tokens ?? [];
+  const plusIdx = tokens.flatMap((t, i) => t.token_type === 'PLUS' ? [i] : []);
+  let adds = 0;
+  const countAdds = (n: any): void => {
+    if (!n || typeof n !== 'object') return;
+    if (Array.isArray(n)) {
+      n.forEach(countAdds);
+      return;
+    }
+    if (n.add !== undefined) adds++;
+    Object.values(n).forEach(countAdds);
+  };
+  countAdds(tree);
+  let extra = plusIdx.length - adds;
+  if (extra <= 0) return false;
+  const base = JSON.stringify(treeWithoutComments(tree));
+  const chars = [...text];
+  for (const i of plusIdx) {
+    if (tokens[i + 1]?.token_type !== 'NUMBER') continue;
+    const {start, end} = tokens[i].span;
+    const nextChars = [...chars];
+    for (let j = start; j < end; j++) nextChars[j] = ' ';
+    const stripped = sqlComments(engine, nextChars.join(''), read).text;
+    const reparsed = sourceTree(stripped, dialect, read);
+    if (reparsed && JSON.stringify(treeWithoutComments(reparsed)) === base) {
+      for (let j = start; j < end; j++) chars[j] = ' ';
+      if (--extra === 0) return false;
+    }
+  }
+  return true;
 }
 
 // `found.name`, which names `found.node`, a construct of `text`, an
@@ -3111,6 +3172,12 @@ function nullifForm(args: any[], read: string): any {
   }
   const forms = valueForms([a, b], read, 'compared');
   if (typeof forms === 'string') return `NULLIF on ${forms}`;
+  // PostgreSQL resolves NULLIF(<string literal>, <temporal>) as the temporal
+  // type, whereas IF(a = b, NULL, a) in BigQuery returns STRING.
+  if (read === 'postgresql' && bare(a)?.literal?.literal_type === 'string') {
+    const t = givenValues(b).map(v => timeType(v, read)).find(Boolean);
+    if (t) return `NULLIF on a ${t} and a string`;
+  }
   const types = [...new Set(args.flatMap(givenValues).map(v => timeType(v, read)))];
   const time = types.find(t => t);
   if (time && !NULLIF_FIRST.has(read)) {
@@ -3530,27 +3597,39 @@ const SNOWFLAKE_TYPES: Record<string, unknown> = {
 };
 
 // `sql`, the engine's BigQuery output from the engine's dialect `read`, with
-// the forms above rewritten, or an error when the engine cannot write the
-// result. A text the engine cannot read back is returned as it is;
-// transpileModel's qualifier check reports it.
+// structural repairs, GoogleSQL type validation, and output encoding applied.
+// Fails closed if the output cannot be parsed as a single BigQuery expression.
 function repairForBigQuery(engine: PolyglotEngine, sql: string, read: string):
     {sql: string}|{error: string} {
   const tree = sqlExpressionTree(sql, 'BIGQUERY');
-  if (!tree) return {sql};
+  if (!tree) return {error: 'kcmd does not translate a text it cannot read as one BigQuery expression'};
   let changed = false;
-  const result = mapTree(tree, visited => {
+  // Pass 1: structural repairs that normalize vendor forms into BigQuery AST
+  // nodes before type checking.
+  const structural = mapTree(tree, visited => {
     const named = withQuotedNames(visited);
     const node: any = named ?? visited;
+    const repaired = structuralRepairNode(node, read) ?? named;
+    if (repaired !== undefined) changed = true;
+    return repaired;
+  });
+  // Pass 2: validate GoogleSQL type safety before type-erasing encodings
+  // (`asNumeric`, `withPlainDates`, decimal-to-`NUMERIC` `{var}`).
+  const problem = validateGoogleSqlTypes(structural, googleSqlCaps(read));
+  if (problem) return {error: `kcmd does not translate ${problem}`};
+  // Pass 3: output encoding repairs (`asNumeric`, `withPlainDates`, decimal
+  // literals, and `timestamp.timezone = true`).
+  const encoded = mapTree(structural, node => {
     // The engine reads BigQuery's TIMESTAMP as a timestamp without time zone,
     // which it writes as DATETIME.
     if (node.data_type === 'timestamp') node.timezone = true;
     const dated = withPlainDates(node);
-    const repaired = repairNode(dated ?? node, read) ?? dated ?? named;
-    if (repaired !== undefined) changed = true;
-    return repaired;
+    const enc = encodeRepairNode(dated ?? node, read) ?? dated;
+    if (enc !== undefined) changed = true;
+    return enc;
   });
   if (!changed) return {sql};
-  const written = engine.generate([commentsOnce(result)], 'bigquery');
+  const written = engine.generate([commentsOnce(encoded)], 'bigquery');
   if (!written.success || written.sql?.length !== 1) {
     return {error: written.error ?? 'the repaired SQL could not be written'};
   }
@@ -3581,9 +3660,8 @@ function withQuotedNames(node: any): unknown {
   return undefined;
 }
 
-// The node to put in place of `node`, an engine node of BigQuery SQL from the
-// engine's dialect `read`, or undefined to keep it.
-function repairNode(node: any, read: string): unknown {
+// Pass 1 structural repair of `node`, a BigQuery AST node from dialect `read`.
+function structuralRepairNode(node: any, read: string): unknown {
   const fn = node.function;
   const args: any[] = fn?.args ?? [];
   const name = String(fn?.name).toUpperCase();
@@ -3592,15 +3670,6 @@ function repairNode(node: any, read: string): unknown {
   }
   if (name === DATE_CALL) return dateSql(args);
   if (name === FORM_CALL) return formSql(args);
-  // Snowflake divides and averages a NUMBER, and PostgreSQL averages an
-  // integer or a NUMERIC, as an exact decimal, and BigQuery as a FLOAT64 unless
-  // a value is a NUMERIC. A Snowflake FLOAT or PostgreSQL double precision
-  // column then gets BigQuery's exact value where the source's is a double.
-  if ((read === 'snowflake' && node.div) ||
-      (['snowflake', 'postgresql'].includes(read) && node.avg)) {
-    return node.div ? {div: {...node.div, left: asNumeric(node.div.left)}} :
-                      {avg: {...node.avg, this: asNumeric(node.avg.this)}};
-  }
   // BigQuery needs parentheses around an operand of a comparison that
   // compares too.
   const compares = kindOf(node);
@@ -3642,6 +3711,20 @@ function repairNode(node: any, read: string): unknown {
     const characters = {literal: {literal_type: 'string', value: ' '}};
     return {trim: {...node.trim, characters, sql_standard_syntax: false}};
   }
+  return undefined;
+}
+
+// Pass 3 output encoding repair of `node` after GoogleSQL type validation.
+function encodeRepairNode(node: any, read: string): unknown {
+  // Snowflake divides and averages a NUMBER, and PostgreSQL averages an
+  // integer or a NUMERIC, as an exact decimal, and BigQuery as a FLOAT64 unless
+  // a value is a NUMERIC. A Snowflake FLOAT or PostgreSQL double precision
+  // column then gets BigQuery's exact value where the source's is a double.
+  if ((read === 'snowflake' && node.div) ||
+      (['snowflake', 'postgresql'].includes(read) && node.avg)) {
+    return node.div ? {div: {...node.div, left: asNumeric(node.div.left)}} :
+                      {avg: {...node.avg, this: asNumeric(node.avg.this)}};
+  }
   // A decimal number is exact in the sources, and a FLOAT64 in BigQuery, so it
   // becomes a NUMERIC, or a BIGNUMERIC when a NUMERIC cannot hold it. The engine
   // writes a `var` node's text as it is.
@@ -3652,6 +3735,651 @@ function repairNode(node: any, read: string): unknown {
     return {var: {this: `${big ? 'BIGNUMERIC' : 'NUMERIC'} '${node.literal.value}'`}};
   }
   return undefined;
+}
+
+// --- GoogleSQL AST type validation -------------------------------------------
+//
+// Validates BigQuery/GoogleSQL type safety on the in-memory AST after
+// structural repairs and before output encoding (`asNumeric`, `withPlainDates`,
+// decimal literals). Enforces GoogleSQL literal NULL bans, BOOL conditions,
+// operator and merger compatibility, CAST compatibility, and BigQuery function
+// operand types in a single bottom-up pass.
+
+interface GoogleSqlCaps {
+  civilTime: boolean;  // false for Cloud Spanner (disables FEATURE_CIVIL_TIME and extended datetime signatures)
+  dateDays: boolean;   // DATE +/- INT64 (disabled for Spanner, SQL Server, ANSI_SQL)
+  coerceResultStrings: boolean;  // string-literal temporal widening in COALESCE/IF/CASE results
+  numericAvg: boolean;  // Pass 3 `encodeRepairNode` wraps AVG(...) in CAST(... AS NUMERIC)
+  numericDiv: boolean;  // Pass 3 `encodeRepairNode` wraps `/` dividend in CAST(... AS NUMERIC)
+}
+
+function googleSqlCaps(read: string): GoogleSqlCaps {
+  return {
+    civilTime: read !== 'spanner',
+    dateDays: ['postgresql', 'snowflake', 'databricks', 'mysql'].includes(read),
+    coerceResultStrings: !['databricks', 'mysql', 'generic'].includes(read),
+    numericAvg: read === 'postgresql' || read === 'snowflake',
+    numericDiv: read === 'snowflake',
+  };
+}
+
+const BT = {
+  INT: 1 << 0, NON_INT: 1 << 1, BOOL: 1 << 2, STR: 1 << 3,
+  LIT_STR: 1 << 4, LIT_DATE: 1 << 5, LIT_DT: 1 << 6, LIT_TS: 1 << 7, LIT_TIME: 1 << 8,
+  DATE: 1 << 9, DATETIME: 1 << 10, TIMESTAMP: 1 << 11, TIME: 1 << 12, IV: 1 << 13,
+} as const;
+const BT_NUM = BT.INT | BT.NON_INT;
+const BT_LIT = BT.LIT_STR | BT.LIT_DATE | BT.LIT_DT | BT.LIT_TS | BT.LIT_TIME;
+const BT_LIT_DT = BT.LIT_DATE | BT.LIT_DT;
+const BT_LIT_TS = BT_LIT_DT | BT.LIT_TS;
+const BT_STR = BT.STR | BT_LIT;
+const BT_TIME = BT.DATE | BT.DATETIME | BT.TIMESTAMP;
+
+// Allowed source type masks for BigQuery CAST/SAFE_CAST (storage/googlesql/public/cast.cc).
+const BQ_CAST_FROM: Record<number, number> = {
+  [BT.BOOL]: BT.BOOL | BT.INT | BT_STR,
+  [BT.INT]: BT.BOOL | BT_NUM | BT_STR,
+  [BT.NON_INT]: BT_NUM | BT_STR,
+  [BT.STR]: BT.BOOL | BT_NUM | BT_STR | BT_TIME | BT.TIME | BT.IV,
+  [BT.DATE]: BT_TIME | BT_STR,
+  [BT.DATETIME]: BT_TIME | BT_STR,
+  [BT.TIMESTAMP]: BT_TIME | BT_STR,
+};
+
+const BQ_NILADIC_TIME: Record<string, number> = {
+  CURRENT_DATE: BT.DATE, CURRENT_DATETIME: BT.DATETIME,
+  CURRENT_TIME: BT.TIME, CURRENT_TIMESTAMP: BT.TIMESTAMP,
+};
+
+const BQ_LABEL_ORDER = ['DATE', 'DATETIME', 'TIMESTAMP', 'TIME', 'INTERVAL', 'date', 'number', 'string', 'BOOL'];
+
+const bqAnyMask = (c: GoogleSqlCaps) =>
+    BT_NUM | BT.BOOL | BT.STR | BT.DATE | BT.TIMESTAMP | BT.IV | (c.civilTime ? BT.DATETIME | BT.TIME : 0);
+
+const bqWidenLit = (m: number) => (m & ~BT_LIT) | ((m & BT_LIT) ? BT.STR : 0);
+
+const bqNumResult = (lm: number, rm: number) =>
+    !(lm & BT.INT) || !(rm & BT.INT) ? BT.NON_INT : ((lm | rm) & BT.NON_INT) ? BT_NUM : BT.INT;
+
+const BQ_SUB_DAY = new Set(['HOUR', 'MINUTE', 'SECOND', 'MILLISECOND', 'MICROSECOND']);
+const BQ_ADD_CALENDAR = new Set(['YEAR', 'QUARTER', 'MONTH', 'WEEK']);
+// BigQuery compile-time IntervalValue::ParseFromString bounds per unit
+// (storage/googlesql/public/interval_value.h).
+const BQ_INTERVAL_MAX = new Map<string, bigint>([
+  ['YEAR', 10000n], ['QUARTER', 40000n], ['MONTH', 120000n], ['WEEK', 522857n], ['DAY', 3660000n],
+  ['HOUR', 87840000n], ['MINUTE', 5270400000n], ['SECOND', 316224000000n],
+  ['MILLISECOND', 316224000000000n], ['MICROSECOND', 316224000000000000n],
+]);
+const BQ_CALENDAR = new Set(['YEAR', 'ISOYEAR', 'QUARTER', 'MONTH', 'WEEK', 'ISOWEEK']);
+const BQ_WEEK_DAY = /^WEEK\((SUNDAY|MONDAY|TUESDAY|WEDNESDAY|THURSDAY|FRIDAY|SATURDAY)\)$/;
+const isCalendarPart = (p: string) => BQ_CALENDAR.has(p) || BQ_WEEK_DAY.test(p);
+const isDiffTruncPart = (p: string) => p === 'DAY' || isCalendarPart(p) || BQ_SUB_DAY.has(p);
+
+function isValidYmd(y: number, m: number, d: number): boolean {
+  if (y < 1 || y > 9999 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(0);
+  dt.setUTCFullYear(y, m - 1, d);
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+const isValidHms = (h: number, mi: number, sec: number) =>
+    h >= 0 && h <= 23 && mi >= 0 && mi <= 59 && sec >= 0 && sec <= 60;
+
+function isValidTzOffset(s: string): boolean {
+  const m = /^[+-](\d{1,2})(?::?(\d{1,2}))?$/.exec(s);
+  if (!m) return false;
+  const h = Number(m[1]), mi = Number(m[2] ?? 0);
+  return h <= 14 && mi <= 59 && h * 60 + mi <= 14 * 60;
+}
+
+// Classify a string literal by which GoogleSQL temporal types it can coerce to
+// at BigQuery's microsecond scale (storage/googlesql/public/functions/date_time_util.cc).
+// Named time zone suffixes are checked syntactically without a full tzdb lookup.
+function bqStringLiteralMask(s: string): number {
+  const tm = /^(\d{1,2}):(\d{1,2}):(\d{1,2})(?:\.\d{1,6})?$/.exec(s);
+  if (tm) return isValidHms(+tm[1], +tm[2], +tm[3]) ? BT.LIT_TIME : BT.LIT_STR;
+  const dm = /^(\d{4})-(\d{1,2})-(\d{1,2})(.*)$/.exec(s);
+  if (!dm || !isValidYmd(+dm[1], +dm[2], +dm[3])) return BT.LIT_STR;
+  const rest = dm[4];
+  if (!rest) return BT.LIT_DATE;
+  if (!/^[ Tt]/.test(rest) || rest.length < 3) return BT.LIT_STR;
+  const after = rest.slice(1);
+  if (after[0] === '+' || after[0] === '-') return isValidTzOffset(after) ? BT.LIT_TS : BT.LIT_STR;
+  const hms = /^(\d{1,2}):(\d{1,2}):(\d{1,2})(?:\.\d{1,6})?(.*)$/.exec(after);
+  if (!hms || !isValidHms(+hms[1], +hms[2], +hms[3])) return BT.LIT_STR;
+  const tz = hms[4];
+  if (!tz) return BT.LIT_DT;
+  if (tz === 'Z' || tz === 'z' || tz === ' UTC') return BT.LIT_TS;
+  if (tz.startsWith(' UTC')) return isValidTzOffset(tz.slice(4)) ? BT.LIT_TS : BT.LIT_STR;
+  if (tz[0] === '+' || tz[0] === '-') return isValidTzOffset(tz) ? BT.LIT_TS : BT.LIT_STR;
+  return /^ [A-Za-z][A-Za-z0-9_/+.-]*$/.test(tz) ? BT.LIT_TS : BT.LIT_STR;
+}
+
+const bqTemporalLitMask = (m: number) =>
+    ((m & BT.DATE) ? BT.LIT_DATE : 0) | ((m & BT.DATETIME) ? BT_LIT_DT : 0) |
+    ((m & BT.TIMESTAMP) ? BT_LIT_TS : 0) | ((m & BT.TIME) ? BT.LIT_TIME : 0);
+
+const bqCoercedTemp = (m: number) =>
+    m === BT.LIT_DATE ? (BT.DATE | BT.DATETIME | BT.TIMESTAMP) :
+    m === BT.LIT_DT ? (BT.DATETIME | BT.TIMESTAMP) :
+    m === BT.LIT_TS ? BT.TIMESTAMP : m === BT.LIT_TIME ? BT.TIME : m;
+
+function noComment(n: any): any {
+  while (n?.annotated) n = n.annotated.this;
+  return n;
+}
+
+function extractZoneNode(node: any): any {
+  for (let b = noComment(node); b; b = noComment((b.add ?? b.sub)?.right)) {
+    if (b.at_time_zone) return b;
+  }
+  return undefined;
+}
+
+function plainDateCastLiteral(n: any): any {
+  const cast = bare(n)?.cast;
+  const text = castType(cast?.to) === 'date' ? cast.this?.literal : undefined;
+  return text?.literal_type === 'string' && bqStringLiteralMask(text.value) === BT.LIT_DATE ? text : undefined;
+}
+
+function plainDateOrLiteral(n: any): boolean {
+  const b = bare(n);
+  return Boolean(plainDateCastLiteral(b) || b?.literal || b?.null !== undefined || b?.boolean !== undefined);
+}
+
+function bqCastTargetMask(to: any): number {
+  const dt = String(to?.data_type ?? '').toLowerCase();
+  if (dt === 'boolean') return BT.BOOL;
+  if (dt === 'date') return BT.DATE;
+  if (dt === 'timestamp') return BT.TIMESTAMP;
+  if (dt === 'string') return BT.STR;
+  if (dt === 'decimal') return BT.NON_INT;
+  if (dt !== 'custom') return 0;
+  const n = String(to?.name ?? '').toUpperCase();
+  return n === 'INT64' ? BT.INT : (n === 'FLOAT64' || n === 'BIGNUMERIC') ? BT.NON_INT :
+      n === 'DATETIME' ? BT.DATETIME : 0;
+}
+
+function bqArithMask(kind: string, lm: number, rm: number, caps: GoogleSqlCaps): number {
+  let out = 0;
+  if (kind === 'mul') {
+    if ((lm & BT_NUM) && (rm & BT_NUM)) out |= bqNumResult(lm, rm);
+    if (((lm & BT.IV) && (rm & BT.INT)) || ((rm & BT.IV) && (lm & BT.INT))) out |= BT.IV;
+    return out;
+  }
+  if (kind === 'div') {
+    if ((lm & BT_NUM) && (rm & BT_NUM)) out |= BT.NON_INT;
+    if (!caps.numericDiv && (lm & BT.IV) && (rm & BT.INT)) out |= BT.IV;
+    return out;
+  }
+  if ((lm & BT_NUM) && (rm & BT_NUM)) out |= bqNumResult(lm, rm);
+  if ((lm & BT.IV) && (rm & BT.IV)) out |= BT.IV;
+  if (caps.dateDays) {
+    if ((lm & BT.DATE) && (rm & BT.INT)) out |= BT.DATE;
+    if (kind === 'add' && (rm & BT.DATE) && (lm & BT.INT)) out |= BT.DATE;
+  }
+  const timeIv = (t: number) => ((caps.civilTime && (t & (BT.DATE | BT.DATETIME))) ? BT.DATETIME : 0) | (t & BT.TIMESTAMP);
+  if ((lm & BT_TIME) && (rm & BT.IV)) out |= timeIv(lm);
+  if (kind === 'add' && (rm & BT_TIME) && (lm & BT.IV)) out |= timeIv(rm);
+  if (kind === 'sub') {
+    const dDt = (m: number) => (m & (BT.DATE | (caps.civilTime ? BT.DATETIME : 0))) !== 0;
+    if ((dDt(lm) && dDt(rm)) || ((lm & BT.TIMESTAMP) && (rm & BT.TIMESTAMP)) ||
+        (caps.civilTime && (lm & BT.TIME) && (rm & BT.TIME))) {
+      out |= BT.IV;
+    }
+  }
+  return out;
+}
+
+function bqMergeMasks(masks: number[], use: 'compared'|'results', caps: GoogleSqlCaps): number {
+  if (!masks.length) return BT.INT;
+  let out = 0;
+  if (masks.every(m => m & BT_NUM)) {
+    out |= masks.some(m => !(m & BT.INT)) ? BT.NON_INT : masks.some(m => m & BT.NON_INT) ? BT_NUM : BT.INT;
+  }
+  if (masks.every(m => m & BT.BOOL)) out |= BT.BOOL;
+  if (masks.every(m => m & BT_STR)) out |= BT.STR;
+  if (masks.every(m => m & BT.IV)) out |= BT.IV;
+  const allowLit = use === 'compared' || caps.coerceResultStrings;
+  const canDate = (m: number) => (m & BT.DATE) !== 0 || (allowLit && m === BT.LIT_DATE);
+  const canDt = (m: number) => (m & (BT.DATE | BT.DATETIME)) !== 0 || (allowLit && (m & BT_LIT_DT) !== 0);
+  const canTs = (m: number) => (m & BT.TIMESTAMP) !== 0 || (allowLit && (m & BT_LIT_TS) !== 0);
+  const canTime = (m: number) => (m & BT.TIME) !== 0 || (allowLit && m === BT.LIT_TIME);
+  if (masks.some(m => m & BT.DATE) && masks.every(canDate)) out |= BT.DATE;
+  if (caps.civilTime && masks.some(m => m & BT.DATETIME) && masks.every(canDt)) out |= BT.DATETIME;
+  if (masks.some(m => m & BT.TIMESTAMP) && masks.every(canTs)) out |= BT.TIMESTAMP;
+  if (caps.civilTime && masks.some(m => m & BT.TIME) && masks.every(canTime)) out |= BT.TIME;
+  return out;
+}
+
+function bqMaskLabel(m: number): string {
+  if ((m & ~BT_NUM) === 0) return 'number';
+  if (m === BT.BOOL) return 'BOOL';
+  if ((m & ~BT_STR) === 0) return 'string';
+  if (m === BT.DATE) return 'DATE';
+  if (m === BT.DATETIME) return 'DATETIME';
+  if (m === BT.TIMESTAMP) return 'TIMESTAMP';
+  if (m === BT.TIME) return 'TIME';
+  if (m === BT.IV) return 'INTERVAL';
+  if ((m & ~BT_TIME) === 0) return 'date';
+  return 'value that may be another type';
+}
+
+function bqPairLabels(masks: number[]): string {
+  const rank = (l: string) => { const i = BQ_LABEL_ORDER.indexOf(l); return i < 0 ? 99 : i; };
+  const labels = [...new Set(masks.map(bqMaskLabel))]
+      .sort((a, b) => rank(a) - rank(b));
+  const [a, b] = labels.length >= 2 ? labels : [labels[0] ?? 'value', 'value that may be another type'];
+  return `${article(a)} ${a} and ${article(b)} ${b}`;
+}
+
+function sameAst(a: any, b: any): boolean {
+  const [ba, bb] = [bare(a), bare(b)];
+  if (ba === bb) return true;
+  if (!ba || !bb || typeof ba !== 'object' || typeof bb !== 'object') return false;
+  return JSON.stringify(treeWithoutComments(ba)) === JSON.stringify(treeWithoutComments(bb));
+}
+
+function validateGoogleSqlTypes(root: any, caps: GoogleSqlCaps): string|undefined {
+  const anyMask = bqAnyMask(caps);
+  const temporalMask = BT.DATE | (caps.civilTime ? BT.DATETIME : 0) | BT.TIMESTAMP;
+  const dateFnMask = caps.civilTime ? temporalMask : BT.DATE;
+  const nodeMasks = new WeakMap<object, number>();
+  const allowedZones = new WeakSet<object>();
+  const aLabel = (m: number) => { const l = bqMaskLabel(m); return `${article(l)} ${l}`; };
+  // Mirror Pass 3 `withPlainDates`: when a plain-date `CAST('YYYY-MM-DD' AS DATE)`
+  // will be unwrapped to a date string against a non-literal in a comparison,
+  // allow it to compare with TIMESTAMP too (while still refusing STRING).
+  const comparedMasks = (nodes: any[], masks: number[]): number[] => {
+    if (!caps.civilTime || !nodes.some(plainDateCastLiteral) || nodes.every(plainDateOrLiteral)) {
+      return masks;
+    }
+    return masks.map((m, i) => plainDateCastLiteral(nodes[i]) ? (m | BT.TIMESTAMP) : m);
+  };
+  type Res = {mask: number}|{error: string};
+
+  const check = (node: any): Res => {
+    const b = bare(node);
+    if (!b || typeof b !== 'object' || b.null !== undefined) return {mask: 0};
+    const res = checkBare(b);
+    if ('mask' in res) nodeMasks.set(b, res.mask);
+    return res;
+  };
+
+  const checkAll = (nodes: any[]): {masks: number[]}|{error: string} => {
+    const masks: number[] = [];
+    for (const n of nodes) {
+      const r = check(n);
+      if ('error' in r) return r;
+      masks.push(r.mask);
+    }
+    return {masks};
+  };
+
+  const checkLike = (v: any, op: string): Res => {
+    const rs = checkAll([v.left, v.right, ...(v.escape ? [v.escape] : [])]);
+    if ('error' in rs) return rs;
+    if (rs.masks.includes(0)) return {error: `${op} on NULL`};
+    const bad = rs.masks.find(m => !(m & BT_STR));
+    return bad !== undefined ? {error: `${op} on ${aLabel(bad)}`} : {mask: BT.BOOL};
+  };
+
+  const checkUnary = (node: any, allowed: number, label: string, ret: (m: number) => number,
+                      nullRet: number, nullErr?: string): Res => {
+    const r = check(node);
+    if ('error' in r) return r;
+    if (r.mask === 0) return nullErr ? {error: nullErr} : {mask: nullRet};
+    if (!(r.mask & allowed)) return {error: `${label} of ${aLabel(r.mask)}`};
+    return {mask: ret(r.mask)};
+  };
+
+  // Validate a BigQuery INTERVAL node's unit (the 10 microsecond-scale fields;
+  // NANOSECOND is rejected by standard BigQuery) and integer amount.
+  const checkInterval = (iv: any, allowSpace: boolean, label = 'INTERVAL'): {unit: string}|{error: string} => {
+    const unit = iv.unit?.type === 'simple' ? String(partName(iv.unit.unit) ?? '').toUpperCase() : '';
+    const unitMax = BQ_INTERVAL_MAX.get(unit);
+    if (unitMax === undefined) return {error: `${label} with part '${unit || '?'}'`};
+    const inner = bare(iv.this);
+    const text = inner?.literal?.literal_type === 'string' ? (literalText(inner.literal) ?? '') : undefined;
+    const pat = allowSpace ? /^\s*[+-]?\d+\s*$/ : /^[+-]?\d+$/;
+    if (text !== undefined && pat.test(text)) {
+      const n = BigInt(text.trim());
+      const min = allowSpace ? -(1n << 63n) : -unitMax;
+      const max = allowSpace ? (1n << 63n) - 1n : unitMax;
+      if (n < min || n > max) return {error: `INTERVAL of '${text}'`};
+      return {unit};
+    }
+    const r = check(iv.this);
+    if ('error' in r) return r;
+    if (r.mask !== 0 && !(r.mask & BT.INT)) return {error: `INTERVAL of ${aLabel(r.mask)}`};
+    return {unit};
+  };
+
+  const checkBare = (b: any): Res => {
+    const kind = kindOf(b) ?? '';
+    const v = b[kind];
+    if (kind === 'column' || kind === 'dot' || kind === 'var') return {mask: anyMask};
+    if (kind === 'boolean') return {mask: BT.BOOL};
+    if (kind === 'literal') {
+      if (v.literal_type === 'string') return {mask: bqStringLiteralMask(literalText(v) ?? '')};
+      if (v.literal_type === 'number') return {mask: /^[+-]?\d+$/.test(v.value) ? BT.INT : BT.NON_INT};
+      return {mask: v.literal_type === 'date' ? BT.DATE : v.literal_type === 'datetime' ? BT.DATETIME :
+          v.literal_type === 'timestamp' ? BT.TIMESTAMP : v.literal_type === 'time' ? BT.TIME : anyMask};
+    }
+    if (kind === 'at_time_zone') {
+      if (!allowedZones.has(b)) return {error: 'AT TIME ZONE'};
+      if (v.zone) {
+        const zr = check(v.zone);
+        if ('error' in zr) return zr;
+        if (zr.mask !== 0 && !(zr.mask & BT_STR)) return {error: `AT TIME ZONE with ${aLabel(zr.mask)}`};
+      }
+      return check(v.this);
+    }
+    if (kind === 'interval') {
+      const r = checkInterval(v, false);
+      return 'error' in r ? r : {mask: BT.IV};
+    }
+    if (kind === 'is_null') { const r = check(v.this); return 'error' in r ? r : {mask: BT.BOOL}; }
+    if (kind === 'not') {
+      const inner = noComment(v.this);
+      if (kindOf(inner) === 'like') return checkLike(inner.like, 'NOT LIKE');
+      return checkUnary(v.this, BT.BOOL, 'NOT', () => BT.BOOL, BT.BOOL, 'NOT of NULL');
+    }
+    if (kind === 'and' || kind === 'or') {
+      const rs = checkAll([v.left, v.right]);
+      if ('error' in rs) return rs;
+      const bad = rs.masks.find(m => m !== 0 && !(m & BT.BOOL));
+      return bad !== undefined ? {error: `${kind.toUpperCase()} of ${aLabel(bad)}`} : {mask: BT.BOOL};
+    }
+    if (kind === 'neg') return checkUnary(v.this, BT_NUM | BT.IV, '-', m => m & (BT_NUM | BT.IV), 0, '- on NULL');
+    if (kind === 'add' || kind === 'sub' || kind === 'mul' || kind === 'div') {
+      const rs = checkAll([v.left, v.right]);
+      if ('error' in rs) return rs;
+      const [lm, rm] = rs.masks;
+      const op = kind === 'div' ? '/' : OPERATORS[kind];
+      if (lm === 0 || rm === 0) return {error: `${op} on NULL`};
+      const out = bqArithMask(kind, lm, rm, caps);
+      return out ? {mask: out} : {error: `${op} of ${aLabel(lm)} and ${aLabel(rm)}`};
+    }
+    if (COMPARISONS.has(kind)) {
+      const nodes = [v.left, v.right];
+      const rs = checkAll(nodes);
+      if ('error' in rs) return rs;
+      if (rs.masks.includes(0)) return {error: `${OPERATORS[kind]} on NULL`};
+      return bqMergeMasks(comparedMasks(nodes, rs.masks), 'compared', caps) ? {mask: BT.BOOL} :
+          {error: `${OPERATORS[kind]} on ${bqPairLabels(rs.masks)}`};
+    }
+    if (kind === 'like') return checkLike(v, 'LIKE');
+    if (kind === 'concat') {
+      const rs = checkAll([v.left, v.right]);
+      if ('error' in rs) return rs;
+      if (rs.masks.includes(0)) return {error: '|| on NULL'};
+      return rs.masks.some(m => !(m & BT_STR)) ? {error: 'concatenation of a value that is not text'} : {mask: BT.STR};
+    }
+    if (kind === 'between' || kind === 'in') {
+      const nodes = kind === 'between' ? [v.this, v.low, v.high] : [v.this, ...(v.expressions ?? [])];
+      const rs = checkAll(nodes);
+      if ('error' in rs) return rs;
+      const nn = comparedMasks(nodes, rs.masks).filter(Boolean);
+      const op = `${v.not ? 'NOT ' : ''}${kind.toUpperCase()}`;
+      return nn.length > 1 && !bqMergeMasks(nn, 'compared', caps) ?
+          {error: `${op} on ${bqPairLabels(rs.masks.filter(Boolean))}`} : {mask: BT.BOOL};
+    }
+    if (kind === 'coalesce') {
+      const rs = checkAll(v.expressions ?? []);
+      if ('error' in rs) return rs;
+      const nn = rs.masks.filter(Boolean);
+      const merged = bqMergeMasks(nn, 'results', caps);
+      return merged ? {mask: merged} : {error: `incompatible types (${bqPairLabels(nn)})`};
+    }
+    if (kind === 'if_func') {
+      const rs = checkAll([v.condition, v.true_value, v.false_value]);
+      if ('error' in rs) return rs;
+      const [cm, tm, fm] = rs.masks;
+      if (cm !== 0 && !(cm & BT.BOOL)) return {error: `a condition of type ${bqMaskLabel(cm)}`};
+      // Narrow `IF(a = b, NULL, a)` emitted by `nullifForm`.
+      if (tm === 0 && fm !== 0) {
+        const eq = bare(v.condition)?.eq;
+        if (eq) {
+          const [eqL, eqR] = [bare(eq.left), bare(eq.right)];
+          const other = sameAst(eqL, v.false_value) ? eqR :
+              sameAst(eqR, v.false_value) ? eqL : undefined;
+          if (other) {
+            if ((fm & ~BT_LIT) === 0) return {mask: BT.STR};
+            const merged = bqMergeMasks(
+                comparedMasks([v.false_value, other], [fm, nodeMasks.get(other) ?? anyMask]), 'compared', caps);
+            const narrowed = (fm & merged) |
+                ((fm & BT.DATE) && (merged & BT.DATETIME) ? BT.DATE : 0) |
+                ((fm & BT.INT) && (merged & BT.NON_INT) ? BT.INT : 0);
+            return {mask: bqWidenLit(narrowed || fm)};
+          }
+        }
+      }
+      const nn = [tm, fm].filter(Boolean);
+      const merged = bqMergeMasks(nn, 'results', caps);
+      return merged ? {mask: merged} : {error: `incompatible types (${bqPairLabels(nn)})`};
+    }
+    if (kind === 'case') {
+      if (v.operand) {
+        const nodes = [v.operand, ...v.whens.map((w: any[]) => w[0])];
+        const rs = checkAll(nodes);
+        if ('error' in rs) return rs;
+        const nn = comparedMasks(nodes, rs.masks).filter(Boolean);
+        if (nn.length > 1 && !bqMergeMasks(nn, 'compared', caps)) {
+          return {error: `CASE on ${bqPairLabels(rs.masks.filter(Boolean))}`};
+        }
+      } else {
+        const rs = checkAll(v.whens.map((w: any[]) => w[0]));
+        if ('error' in rs) return rs;
+        const bad = rs.masks.find(m => m !== 0 && !(m & BT.BOOL));
+        if (bad !== undefined) return {error: `CASE with ${aLabel(bad)} condition`};
+      }
+      const rr = checkAll([...v.whens.map((w: any[]) => w[1]), ...(v.else_ ? [v.else_] : [])]);
+      if ('error' in rr) return rr;
+      const nn = rr.masks.filter(Boolean);
+      const merged = bqMergeMasks(nn, 'results', caps);
+      return merged ? {mask: merged} : {error: `CASE with incompatible result types (${bqPairLabels(nn)})`};
+    }
+    if (kind === 'cast' || kind === 'safe_cast') {
+      const r = check(v.this);
+      if ('error' in r) return r;
+      const to = bqCastTargetMask(v.to);
+      if (to && r.mask !== 0 && !(BQ_CAST_FROM[to] & r.mask)) {
+        return {error: `CAST from ${aLabel(r.mask)} to ${bqMaskLabel(to)}`};
+      }
+      return {mask: to || anyMask};
+    }
+    if (kind === 'extract') {
+      const part = String(partName(v.field) ?? '').toUpperCase();
+      const zoneNode = extractZoneNode(v.this);
+      if (zoneNode) allowedZones.add(zoneNode);
+      const partAllowed = part === 'DATE' ? (BT.TIMESTAMP | (caps.civilTime ? BT.DATETIME : 0)) :
+          part === 'TIME' ? (caps.civilTime ? BT.TIMESTAMP | BT.DATETIME : 0) :
+          part === 'DATETIME' ? (caps.civilTime ? BT.TIMESTAMP : 0) :
+          (BQ_SUB_DAY.has(part) || part === 'NANOSECOND') ?
+              (BT.TIMESTAMP | (caps.civilTime ? BT.DATETIME | BT.TIME : 0) | BT.IV) :
+          (part === 'DAY' || isCalendarPart(part) || part === 'DAYOFWEEK' || part === 'DAYOFYEAR') ?
+              (temporalMask | (['YEAR', 'MONTH', 'DAY'].includes(part) ? BT.IV : 0)) : 0;
+      const allowed = zoneNode ? (partAllowed & BT.TIMESTAMP) : partAllowed;
+      if (!allowed) return {error: `EXTRACT with part '${part}'`};
+      const ret = part === 'DATE' ? BT.DATE : part === 'TIME' ? BT.TIME : part === 'DATETIME' ? BT.DATETIME : BT.INT;
+      return checkUnary(v.this, allowed, 'EXTRACT', () => ret, ret);
+    }
+    if (kind === 'timestamp') {
+      const allowed = v.zone ? ((temporalMask & ~BT.TIMESTAMP) | BT_STR) : (temporalMask | BT_STR);
+      const r = checkUnary(v.this, allowed, 'TIMESTAMP', () => BT.TIMESTAMP, BT.TIMESTAMP);
+      if ('error' in r || !v.zone) return r;
+      const zr = check(v.zone);
+      if ('error' in zr) return zr;
+      return zr.mask !== 0 && !(zr.mask & BT_STR) ? {error: `TIMESTAMP with ${aLabel(zr.mask)} time zone`} : r;
+    }
+    if (kind === 'count') { const r = v.this ? check(v.this) : {mask: BT.INT}; return 'error' in r ? r : {mask: BT.INT}; }
+    if (kind === 'min' || kind === 'max') { const r = check(v.this); return 'error' in r ? r : {mask: r.mask ? bqWidenLit(r.mask) : BT.INT}; }
+    if (kind === 'sum') return checkUnary(v.this, BT_NUM | BT.IV, 'SUM', m => m & (BT_NUM | BT.IV), BT_NUM);
+    if (kind === 'avg') {
+      return checkUnary(v.this, caps.numericAvg ? BT_NUM : (BT_NUM | BT.IV), 'AVG',
+          m => ((m & BT_NUM) ? BT.NON_INT : 0) | (caps.numericAvg ? 0 : (m & BT.IV)), BT.NON_INT);
+    }
+    if (kind === 'abs') return checkUnary(v.this, BT_NUM, 'ABS', m => m & BT_NUM, BT_NUM);
+    if (kind === 'floor' || kind === 'ceil' || kind === 'acos') return checkUnary(v.this, BT_NUM, kind.toUpperCase(), () => BT.NON_INT, BT.NON_INT);
+    if (kind === 'round') {
+      const r = checkUnary(v.this, BT_NUM, 'ROUND', () => BT.NON_INT, BT.NON_INT);
+      if ('error' in r || !v.decimals) return r;
+      const dr = check(v.decimals);
+      if ('error' in dr) return dr;
+      return dr.mask !== 0 && !(dr.mask & BT.INT) ? {error: `ROUND with ${aLabel(dr.mask)} precision`} : r;
+    }
+    if (kind === 'rand') return {mask: BT.NON_INT};
+    if (kind === 'upper' || kind === 'lower' || kind === 'length') {
+      const ret = kind === 'length' ? BT.INT : BT.STR;
+      return checkUnary(v.this, BT_STR, kind.toUpperCase(), () => ret, ret);
+    }
+    if (kind === 'trim') return checkUnary(v.this, BT_STR, 'TRIM', () => BT.STR, BT.STR);
+    if (kind === 'function') return checkFunction(v);
+    const kids = v && typeof v === 'object' ? Object.values(v).flat(Infinity).filter(isNode) : [];
+    const rs = checkAll(kids);
+    return 'error' in rs ? rs : {mask: anyMask};
+  };
+
+  const checkFunction = (fn: any): Res => {
+    const name = String(fn.name ?? '').toUpperCase();
+    const args: any[] = fn.args ?? [];
+    if (fn.no_parens) return {mask: BQ_NILADIC_TIME[name] ?? anyMask};
+    if (BQ_NILADIC_TIME[name] && !args.length) return {mask: BQ_NILADIC_TIME[name]};
+    if ((name === 'DATE_ADD' || name === 'DATE_SUB' || name === 'TIMESTAMP_ADD' || name === 'TIMESTAMP_SUB') &&
+        args.length === 2) {
+      const iv = bare(args[1])?.interval;
+      if (!iv) return {error: `${name} without an INTERVAL`};
+      const ivr = checkInterval(iv, true, name);
+      if ('error' in ivr) return ivr;
+      const {unit} = ivr;
+      const r0 = check(args[0]);
+      if ('error' in r0) return r0;
+      if (name === 'TIMESTAMP_ADD' || name === 'TIMESTAMP_SUB') {
+        if (unit !== 'DAY' && !BQ_SUB_DAY.has(unit)) return {error: `${name} with part '${unit || '?'}'`};
+        if (r0.mask !== 0 && !(r0.mask & (BT.TIMESTAMP | BT_LIT_TS))) return {error: `${name} of ${aLabel(r0.mask)}`};
+        return {mask: BT.TIMESTAMP};
+      }
+      const allowed = unit === 'DAY' ? dateFnMask :
+          BQ_ADD_CALENDAR.has(unit) ? (dateFnMask & ~BT.TIMESTAMP) :
+          BQ_SUB_DAY.has(unit) ? (dateFnMask & ~BT.DATE) : 0;
+      if (!allowed) return {error: `${name} with part '${unit || '?'}'`};
+      if (r0.mask !== 0 && !(r0.mask & (allowed | bqTemporalLitMask(allowed)))) {
+        return {error: `${name} of ${aLabel(r0.mask)}`};
+      }
+      return {mask: r0.mask ? (bqCoercedTemp(r0.mask) & allowed) : allowed};
+    }
+    const rs = checkAll(args);
+    if ('error' in rs) return rs;
+    const ms = rs.masks;
+    const req = (i: number, allowed: number): string|undefined =>
+        ms[i] !== undefined && ms[i] !== 0 && !(ms[i] & allowed) ? `${name} of ${aLabel(ms[i])}` : undefined;
+    if (BQ_NILADIC_TIME[name]) {
+      const err = args.length === 1 ? req(0, BT_STR) : undefined;
+      return err ? {error: err} : {mask: BQ_NILADIC_TIME[name]};
+    }
+    if (name === 'CONCAT') {
+      return ms.some(m => m !== 0 && !(m & BT_STR)) ? {error: 'concatenation of a value that is not text'} : {mask: BT.STR};
+    }
+    if (name === 'NULLIF' && args.length === 2) {
+      const nn = ms.filter(Boolean);
+      const merged = bqMergeMasks(nn, 'compared', caps);
+      return merged ? {mask: merged} : {error: `NULLIF on ${bqPairLabels(nn)}`};
+    }
+    if (name === 'DIV' && args.length === 2) {
+      const err = req(0, BT_NUM) ?? req(1, BT_NUM);
+      return err ? {error: err} : {mask: ms[0] && ms[1] ? bqNumResult(ms[0], ms[1]) : BT.INT};
+    }
+    if (name === 'JUSTIFY_HOURS' && args.length === 1) {
+      const err = req(0, BT.IV);
+      return err ? {error: err} : {mask: BT.IV};
+    }
+    if (name === 'DATE') {
+      const err = args.length === 1 ? req(0, temporalMask | BT.STR | BT_LIT_TS) :
+          args.length === 2 ? (req(0, BT.TIMESTAMP | BT_LIT_TS) ?? req(1, BT_STR)) :
+          args.length === 3 ? (req(0, BT.INT) ?? req(1, BT.INT) ?? req(2, BT.INT)) : undefined;
+      return err ? {error: err} : {mask: BT.DATE};
+    }
+    if (name === 'DATETIME') {
+      if (args.length === 1) { const err = req(0, temporalMask | BT_STR); return err ? {error: err} : {mask: BT.DATETIME}; }
+      if (args.length === 2) {
+        const okTs = (!ms[0] || (ms[0] & (BT.TIMESTAMP | BT_LIT_TS))) && (!ms[1] || (ms[1] & BT_STR));
+        const okDt = (!ms[0] || (ms[0] & (BT.DATE | BT.LIT_DATE))) && (!ms[1] || (ms[1] & (BT.TIME | BT.LIT_TIME)));
+        if (!okTs && !okDt) return {error: req(0, BT.TIMESTAMP | BT.DATE | BT_LIT_TS) ?? `DATETIME of ${aLabel(ms[1])}`};
+      }
+      return {mask: BT.DATETIME};
+    }
+    if (name === 'TIME') {
+      const err = args.length === 1 ? req(0, BT.TIME | BT.DATETIME | BT.TIMESTAMP | BT_LIT_TS) :
+          args.length === 2 ? (req(0, BT.TIMESTAMP | BT_LIT_TS) ?? req(1, BT_STR)) :
+          args.length === 3 ? (req(0, BT.INT) ?? req(1, BT.INT) ?? req(2, BT.INT)) : undefined;
+      return err ? {error: err} : {mask: BT.TIME};
+    }
+    if (name === 'DATE_DIFF' && args.length === 3) {
+      const part = String(partName(args[2]) ?? '').toUpperCase();
+      const allowed = part === 'DAY' ? dateFnMask :
+          isCalendarPart(part) ? (dateFnMask & ~BT.TIMESTAMP) :
+          BQ_SUB_DAY.has(part) ? (dateFnMask & ~BT.DATE) : 0;
+      if (!allowed) return {error: `DATE_DIFF with part '${part}'`};
+      const argAllowed = allowed | bqTemporalLitMask(allowed);
+      const err = req(0, argAllowed) ?? req(1, argAllowed);
+      if (err) return {error: err};
+      const pair = [ms[0], ms[1]].filter(Boolean);
+      if (pair.length === 2 && !(bqMergeMasks(pair.map(bqCoercedTemp), 'compared', caps) & allowed)) {
+        return {error: `DATE_DIFF on ${bqPairLabels(pair)}`};
+      }
+      return {mask: BT.INT};
+    }
+    if (name === 'TIMESTAMP_DIFF' && args.length === 3) {
+      const part = String(partName(args[2]) ?? '').toUpperCase();
+      if (part !== 'DAY' && !BQ_SUB_DAY.has(part)) return {error: `TIMESTAMP_DIFF with part '${part}'`};
+      const err = req(0, BT.TIMESTAMP | BT_LIT_TS) ?? req(1, BT.TIMESTAMP | BT_LIT_TS);
+      return err ? {error: err} : {mask: BT.INT};
+    }
+    if (name === 'DATE_TRUNC' && args.length >= 2) {
+      const part = String(partName(args[1]) ?? '').toUpperCase();
+      let allowed = (part === 'DAY' || isCalendarPart(part)) ? dateFnMask :
+          BQ_SUB_DAY.has(part) ? (dateFnMask & ~BT.DATE) : 0;
+      if (args.length >= 3) allowed &= BT.TIMESTAMP;
+      if (!allowed) return {error: `DATE_TRUNC with part '${part}'`};
+      const err = req(0, allowed | bqTemporalLitMask(allowed)) ??
+          (args.length >= 3 ? req(2, BT_STR) : undefined);
+      return err ? {error: err} : {mask: ms[0] ? (bqCoercedTemp(ms[0]) & allowed) : allowed};
+    }
+    if (name === 'DATETIME_TRUNC' && args.length === 2) {
+      const part = String(partName(args[1]) ?? '').toUpperCase();
+      if (!isDiffTruncPart(part)) return {error: `DATETIME_TRUNC with part '${part}'`};
+      const err = req(0, BT.DATETIME | BT_LIT_DT);
+      return err ? {error: err} : {mask: BT.DATETIME};
+    }
+    if (name === 'TIMESTAMP_TRUNC' && args.length >= 2) {
+      const part = String(partName(args[1]) ?? '').toUpperCase();
+      if (!isDiffTruncPart(part)) return {error: `TIMESTAMP_TRUNC with part '${part}'`};
+      const err = req(0, BT.TIMESTAMP | BT_LIT_TS) ?? (args.length >= 3 ? req(2, BT_STR) : undefined);
+      return err ? {error: err} : {mask: BT.TIMESTAMP};
+    }
+    if (name === 'FORMAT_TIMESTAMP' && args.length >= 2) {
+      const err = req(0, BT_STR) ?? req(1, BT.TIMESTAMP | BT_LIT_TS) ?? (args.length >= 3 ? req(2, BT_STR) : undefined);
+      return err ? {error: err} : {mask: BT.STR};
+    }
+    if (name === 'PARSE_DATE' && args.length === 2) {
+      const err = req(0, BT_STR) ?? req(1, BT_STR);
+      return err ? {error: err} : {mask: BT.DATE};
+    }
+    if (name === 'PARSE_TIMESTAMP' && args.length >= 2) {
+      const err = req(0, BT_STR) ?? req(1, BT_STR) ?? (args.length >= 3 ? req(2, BT_STR) : undefined);
+      return err ? {error: err} : {mask: BT.TIMESTAMP};
+    }
+    if (name === 'STRING') {
+      const err = args.length === 1 ? req(0, BT.TIMESTAMP) :
+          args.length === 2 ? (req(0, BT.TIMESTAMP | BT_LIT_TS) ?? req(1, BT_STR)) : undefined;
+      return err ? {error: err} : {mask: BT.STR};
+    }
+    return {mask: anyMask};
+  };
+
+  const r = check(root);
+  return 'error' in r ? r.error : undefined;
 }
 
 // BigQuery's SQL for a DATE_CALL whose arguments are `args`, engine nodes of
@@ -3720,12 +4448,10 @@ function withPlainDates(node: any): unknown {
   const value = node[kind];
   const compared = comparedValues(kind, value) ?? [];
   const date = (n: any) => {
-    const cast = bare(n)?.cast;
-    const text = castType(cast?.to) === 'date' ? cast.this?.literal : undefined;
-    return text?.literal_type === 'string' && PLAIN_DATE.test(text.value) ?
-        {literal: text} : undefined;
+    const text = plainDateCastLiteral(n);
+    return text ? {literal: text} : undefined;
   };
-  if (!compared.some(date) || compared.every(n => date(n) || bare(n)?.literal)) {
+  if (!compared.some(date) || compared.every(plainDateOrLiteral)) {
     return undefined;
   }
   const plain = (n: any) => date(n) ?? n;
@@ -3864,10 +4590,7 @@ function dateString(literal: any): boolean {
 // engine reads `t - INTERVAL 1 HOUR AT TIME ZONE 'UTC'` with the time zone on
 // the INTERVAL, and Spanner and BigQuery read it as EXTRACT's.
 function zoned(node: any): boolean {
-  for (let b = bare(node); b; b = bare((b.add ?? b.sub)?.right)) {
-    if (b.at_time_zone) return true;
-  }
-  return false;
+  return Boolean(extractZoneNode(node));
 }
 
 // What `node`, a SPANNER value, visibly is: the engine's literal type,
@@ -4074,6 +4797,8 @@ function spannerForBigQuery(engine: PolyglotEngine, tree: any): {sql: string}|{e
     if (part === 'DAYOFWEEK' || part === 'DAYOFYEAR') node.extract.field = {Custom: part};
     return String(node.function?.name).toUpperCase() === FORM_CALL ? formSql(node.function.args) : undefined;
   });
+  const problem = validateGoogleSqlTypes(result, googleSqlCaps('spanner'));
+  if (problem) return {error: `kcmd does not translate ${problem}`};
   const written = engine.generate([result], 'bigquery');
   if (!written.success || written.sql?.length !== 1) {
     return {error: written.error ?? 'the translated SQL could not be written'};
