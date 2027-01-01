@@ -775,4 +775,16 @@ test('parseForUpdate preserves precision-losing JSON numbers through updateText 
   expect(updated).toContain('b: -9223372036854775808');
   expect(updated).toContain('c: 123456789.123456789');
   expect(updated).toContain('name: shop2');
+
+  // Unrelated custom tags (including !raw-number and internal-prefix tags) on
+  // scalars or collections do not collide with RawNumber serialization.
+  for (const [tagged, expectedB] of [
+    ['{a: 9007199254740993, b: !raw-number foo}\n', 'b: !raw-number foo'],
+    ['{a: 9007199254740993, b: !raw-number {x: 1}}\n', 'b: !raw-number\n  x: 1'],
+    ['{a: 9007199254740993, b: !<tag:kcmd.internal:raw-number> [1, 2]}\n', 'b: !<tag:kcmd.internal:raw-number>\n  - 1\n  - 2'],
+  ] as const) {
+    const res = parseForUpdate(tagged);
+    expect(res.text).toContain('a: 9007199254740993');
+    expect(res.text).toContain(expectedB);
+  }
 });

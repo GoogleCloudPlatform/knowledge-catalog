@@ -1014,3 +1014,74 @@ describe('mysqlForEngine', () => {
     expect(mysqlForEngine('a $$# x\n b # c')).toBe('a $$# x\n b # c');
   });
 });
+
+describe('polyglotTranspiler (quoted niladics, MySQL executable comments, MySQL escapes)', () => {
+  test.each([
+    // b/601806238: quoted niladic SQL keywords stay columns instead of calls or strings.
+    ['SNOWFLAKE', '"current_date" IS NULL', {sql: '`current_date` IS NULL'}],
+    ['ANSI_SQL', '"current_date" IS NULL', {sql: '`current_date` IS NULL'}],
+    ['POSTGRES', '"current_date" IS NULL', {sql: '`current_date` IS NULL'}],
+    ['SQLSERVER', '"current_date" IS NULL', {sql: '`current_date` IS NULL'}],
+    ['SQLSERVER', '[current_date] IS NULL', {sql: '`current_date` IS NULL'}],
+    ['MYSQL', '`current_date` IS NULL', {sql: '`current_date` IS NULL'}],
+    ['DATABRICKS', '`current_date` IS NULL', {sql: '`current_date` IS NULL'}],
+    ['SPANNER', '`current_date` IS NULL', {sql: '`current_date` IS NULL'}],
+    ['MYSQL', '"current_date" IS NULL', {sql: "'current_date' IS NULL"}],
+    ['DATABRICKS', '"current_date" IS NULL', {sql: "'current_date' IS NULL"}],
+    ['POSTGRES', '"current_time" IS NULL AND "current_timestamp" IS NULL', {sql: '`current_time` IS NULL AND `current_timestamp` IS NULL'}],
+    ['POSTGRES', '"current_user" IS NULL AND "localtime" IS NULL AND "localtimestamp" IS NULL', {sql: '`current_user` IS NULL AND `localtime` IS NULL AND `localtimestamp` IS NULL'}],
+    ['POSTGRES', '"current_date" + 1', {sql: '`current_date` + 1'}],
+    ['POSTGRES', '@"current_date" IS NULL', {sql: 'ABS(`current_date`) IS NULL'}],
+    ['POSTGRES', '@"current_date" + 1', {sql: 'ABS(`current_date` + 1)'}],
+    ['POSTGRES', '"pi" + 1', {sql: '`pi` + 1'}],
+    ['POSTGRES', "DATE_TRUNC('month', \"current_date\")", {sql: 'DATE_TRUNC(`current_date`, MONTH)'}],
+    ['SNOWFLAKE', 'CURRENT_DATE IS NULL', {sql: "CURRENT_DATE('America/Los_Angeles') IS NULL"}],
+    ['SNOWFLAKE', '"orders"."current_date" IS NULL', {sql: '`orders`.`current_date` IS NULL'}],
+    ['POSTGRES', '"orders"."current_date" IS NULL', {sql: '`orders`.`current_date` IS NULL'}],
+    ['SNOWFLAKE', '"current_date"()', {sql: "CURRENT_DATE('America/Los_Angeles')"}],
+    ['POSTGRES', 'EXTRACT(WEEK("current_date") FROM d)', {error: 'kcmd does not translate EXTRACT with part \'WEEK("current_date")\''}],
+    ['SPANNER', 'DATE_TRUNC(d, (`current_date`))', {error: "kcmd does not translate DATE_TRUNC with part 'current_date'"}],
+    ['POSTGRES', 'NOT "current_date" LIKE \'a%\'', {error: 'kcmd does not translate NOT current_date LIKE \'a%\''}],
+    ['SPANNER', 'DATE_TRUNC(d, `current_date`)', {error: "kcmd does not translate DATE_TRUNC with part 'current_date'"}],
+    ['SPANNER', 'DATE_DIFF(a, b, `current_date`)', {error: "kcmd does not translate DATE_DIFF with part 'current_date'"}],
+    ['SPANNER', 'TIMESTAMP_TRUNC(ts, `current_date`)', {error: "kcmd does not translate TIMESTAMP_TRUNC with part 'current_date'"}],
+    ['SPANNER', 'TIMESTAMP_DIFF(a, b, `current_date`)', {error: "kcmd does not translate TIMESTAMP_DIFF with part 'current_date'"}],
+    ['POSTGRES', 'x::"current_date"', {error: 'kcmd does not translate CAST to "CURRENTDATE"'}],
+    ['SNOWFLAKE', 'x::"current_date"', {error: 'kcmd does not translate CAST to "CURRENTDATE"'}],
+    // b/601807035: --transpile still refuses MySQL executable comments,
+    // including standalone, versioned, and '*/'-in-string forms.
+    ['MYSQL', '1 /*! + 2 */', {error: 'kcmd does not translate a MySQL executable comment'}],
+    ['MYSQL', '/*! YEAR(d) */', {error: 'kcmd does not translate a MySQL executable comment'}],
+    ['MYSQL', '/*!99999 YEAR(d) */', {error: 'kcmd does not translate a MySQL executable comment'}],
+    ['MYSQL', '/*! PI() */', {error: 'kcmd does not translate a MySQL executable comment'}],
+    ['MYSQL', '/*! DATE_ADD(d, INTERVAL 1 DAY) */', {error: 'kcmd does not translate a MySQL executable comment'}],
+    ['MYSQL', '/* c */ /*! YEAR(d) */', {error: 'kcmd does not translate a MySQL executable comment'}],
+    ['MYSQL', "1 /*! + (CASE WHEN '*/' = 'a' THEN YEAR(d) ELSE 2 END) */", {error: 'kcmd does not translate a MySQL executable comment'}],
+    ['MYSQL', "1 /*! + (CASE WHEN '*/' = 'a' THEN 1 ELSE 2 END) */", {error: 'kcmd does not translate a MySQL executable comment'}],
+    ['MYSQL', "1 /* regular */ + 2", {sql: '1 /* regular */ + 2'}],
+    ['MYSQL', "'/*! YEAR(d) */'", {sql: "'/*! YEAR(d) */'"}],
+    // b/601806413: MySQL incompatible backslash escapes refused; common escapes kept.
+    ['MYSQL', "x = 'x\\0y'", {error: 'kcmd does not translate a string with \\0'}],
+    ['MYSQL', "x = 'x\\000y'", {error: 'kcmd does not translate a string with \\0'}],
+    ['MYSQL', "x = 'x\\Zy'", {error: 'kcmd does not translate a string with \\Z'}],
+    ['MYSQL', 'x = "x\\0y"', {error: 'kcmd does not translate a string with \\0'}],
+    ['MYSQL', "x = 'x\\\\\\0y'", {error: 'kcmd does not translate a string with \\0'}],
+    ['MYSQL', "x = 'x\\xy'", {error: 'kcmd does not translate a string with \\x'}],
+    ['MYSQL', "x = 'x\\uy'", {error: 'kcmd does not translate a string with \\u'}],
+    ['MYSQL', "x = 'x\\Uy'", {error: 'kcmd does not translate a string with \\U'}],
+    ['MYSQL', "x = 'a\\\nb'", {error: 'kcmd does not translate a string with a backslash before a line break'}],
+    ['MYSQL', "x = 'x\\ay'", {error: 'kcmd does not translate a string with \\a'}],
+    ['MYSQL', "x = 'x\\fy'", {error: 'kcmd does not translate a string with \\f'}],
+    ['MYSQL', "x = 'x\\vy'", {error: 'kcmd does not translate a string with \\v'}],
+    ['MYSQL', "x = 'x\\?y'", {error: 'kcmd does not translate a string with \\?'}],
+    ['MYSQL', "x = 'x\\qy'", {error: 'kcmd does not translate a string with \\q'}],
+    ['MYSQL', "x = 'x\\😀y'", {error: 'kcmd does not translate a string with \\😀'}],
+    ['MYSQL', "x = 'x\\%y'", {error: 'kcmd does not translate a string with \\%'}],
+    ['MYSQL', "x = 'x\\\\%y\\_z'", {error: 'kcmd does not translate a string with \\_'}],
+    ['MYSQL', "x = 'x\\\\0y'", {sql: "x = 'x\\\\0y'"}],
+    ['MYSQL', "x = 'a\\'b\\\"c\\bd\\ne\\rf\\tg\\\\h'", {sql: "x = 'a\\'b\"c\\bd\\ne\\rf\\tg\\\\h'"}],
+  ] as const)('%s %s', async (dialect, expression, want) => {
+    expect(await polyglotTranspiler([{id: '0', dialect, expression}], 'BIGQUERY'))
+        .toEqual([{id: '0', ...want}]);
+  });
+});

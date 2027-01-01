@@ -15,7 +15,8 @@
 
 import {Field, fieldBinding, isOssie03Version, OSSIE_SQL} from './ir';
 import {DeclaredNames, declaredName, QuotedMatch, upperAscii} from './names';
-import {SqlColumn, sqlColumns, SqlColumnsOptions, sqlExpressionTree, SqlToken, sqlTokens, withoutComments} from './sql_parser';
+import {sqlCode} from './sql_identifiers';
+import {mysqlForEngine, SqlColumn, sqlColumns, SqlColumnsOptions, sqlExpressionTree, SqlToken, sqlTokens, withoutComments} from './sql_parser';
 
 /**
  * How a quoted identifier matches a declared name in an expression entry of
@@ -868,6 +869,47 @@ function unwrapped(node: any): any {
   return node;
 }
 
+// Whether `tokens` holds a CTE header (`WITH [RECURSIVE] name [(cols)] AS
+// [NOT] [MATERIALIZED] (`) at expression start or right after `(`.
+function hasCteTokens(tokens: readonly SqlToken[]): boolean {
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i].token_type !== 'WITH') continue;
+    if (i > 0 && tokens[i - 1].token_type !== 'L_PAREN') continue;
+    let j = i + 1;
+    if (tokens[j]?.token_type !== 'QUOTED_IDENTIFIER' &&
+        (tokens[j]?.token_type === 'RECURSIVE' ||
+         tokens[j]?.text.toUpperCase() === 'RECURSIVE') &&
+        tokens[j + 1]?.token_type !== 'AS' &&
+        tokens[j + 1]?.token_type !== 'L_PAREN') {
+      j++;
+    }
+    const name = tokens[j];
+    if (!name || ['L_PAREN', 'R_PAREN', 'COMMA', 'SEMICOLON'].includes(name.token_type)) {
+      continue;
+    }
+    j++;
+    if (tokens[j]?.token_type === 'L_PAREN') {
+      const close = closingParen(tokens as SqlToken[], j);
+      if (close < 0) continue;
+      j = close + 1;
+    }
+    if (tokens[j]?.token_type !== 'AS') continue;
+    j++;
+    if (tokens[j]?.token_type === 'NOT') j++;
+    if (tokens[j]?.token_type !== 'QUOTED_IDENTIFIER' &&
+        tokens[j]?.text.toUpperCase() === 'MATERIALIZED') j++;
+    if (tokens[j]?.token_type === 'L_PAREN') return true;
+  }
+  return false;
+}
+
+// Conservative lexical fallback when neither the AST parser nor tokenizer could
+// read an expression, scanning comment- and string-stripped SQL code.
+function hasLexicalSubquery(code: string): boolean {
+  return /(?:^|\()\s*SELECT\b/i.test(code) ||
+      /(?:^|\()\s*WITH\s+(?:RECURSIVE\s+)?(?:[A-Za-z_\x80-\uffff][\w$\x80-\uffff]*\s*)?(?:\([^()]*\)\s*)?\bAS\b\s*(?:(?:NOT\s+)?MATERIALIZED\b\s*)?\(/i.test(code);
+}
+
 // Whether `expression`, read in `dialect`, holds a subquery at any depth, such
 // as `(SELECT ...)`, `EXISTS (SELECT ...)` or `x IN (SELECT ...)`, or is a
 // query, such as `WITH ... SELECT ...`, which the parser reads in parentheses.
@@ -879,7 +921,9 @@ function unwrapped(node: any): any {
 // `impliedDialect` when that is set, as columnsForSource reads it. When that
 // is null, which no lookup read, the text holds a subquery only when it holds
 // one in each of `possible`, the dialects its tables may have. It holds none
-// when `possible` is empty. False when the SQL parser cannot read the text.
+// when `possible` is empty. Also checks tokens for CTEs whose `WITH` clause the
+// parser drops (such as PostgreSQL `WITH ... TABLE x`), and falls back to
+// lexical detection when the parser cannot read a text.
 export function holdsSubquery(
     expression: string, dialect: string, impliedDialect?: string|null,
     possible: readonly string[] = []): boolean {
@@ -888,6 +932,7 @@ export function holdsSubquery(
         possible.every(d => holdsSubquery(expression, d));
   }
   const read = dialect === 'ANSI_SQL' && impliedDialect ? impliedDialect : dialect;
+  if (read.toUpperCase() === OSSIE_SQL) return false;
   const isQuery = (node: any): boolean => {
     const kind = Object.keys(node ?? {})[0];
     return kind === 'select' || kind === 'values' || kind === 'with' ||
@@ -904,8 +949,22 @@ export function holdsSubquery(
             ((kind === 'any' || kind === 'all') && isQuery(value?.subquery)) ||
             (kind === 'in' && isQuery(value?.query)) || holds(value));
   };
-  return holds(sqlExpressionTree(expression, read) ??
-               sqlExpressionTree(`(\n${expression}\n)`, read));
+  const tree = sqlExpressionTree(expression, read) ??
+      sqlExpressionTree(`(\n${expression}\n)`, read);
+  if (holds(tree)) return true;
+  const tokens = sqlTokens(expression, read);
+  if (tokens) {
+    if (hasCteTokens(tokens)) return true;
+    return tree === undefined && tokens.some(
+        (t, i) => t.token_type === 'SELECT' &&
+            (i === 0 || tokens[i - 1].token_type === 'L_PAREN'));
+  }
+  if (tree !== undefined) return false;
+  const upperRead = read.toUpperCase();
+  const text = upperRead === 'MYSQL' ?
+      mysqlForEngine(expression, {unwrapExecutable: true}) :
+      expression;
+  return hasLexicalSubquery(sqlCode(text, upperRead));
 }
 
 // Whether the parser's tree `node` holds an aggregate, a window or a subquery

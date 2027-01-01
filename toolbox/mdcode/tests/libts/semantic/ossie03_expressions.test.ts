@@ -778,4 +778,32 @@ describe('0.3.0 entryQuotedMatch, expressionDialectFor, and ANSI_SQL exact match
       expect(tp.warnings.some(w => w.includes('removed unanchored metric') && w.includes('home dataset')), src).toBe(true);
     }
   });
+
+  test('expressionProblems rejects BigQuery raw-byte entity refs, trailing-comma subqueries, Postgres WITH..TABLE, and MySQL executable-comment subqueries', () => {
+    const model = loadModels(JSON.stringify({
+      version: '0.3.0.dev0/google',
+      name: 'retail',
+      entities: [{
+        name: 'Orders',
+        source: BQ_TABLE,
+        primary_key: ['id'],
+        fields: [
+          {name: 'id', expression: dual('o_id')},
+          {name: 'raw_ref', expression: {nonportable_dialects: [{dialect: 'BIGQUERY', expression: "Orders.id + LENGTH(rb'x')"}]}},
+          {name: 'bq_sub', expression: {nonportable_dialects: [{dialect: 'BIGQUERY', expression: '(SELECT 1, )'}]}},
+          {name: 'pg_cte', expression: {nonportable_dialects: [{dialect: 'POSTGRES', expression: '(WITH x(a) AS (VALUES (1)) TABLE x)'}]}},
+          {name: 'my_exec', expression: {nonportable_dialects: [{dialect: 'MYSQL', expression: '1 /*!50000 + (SELECT 1) */'}]}},
+          {name: 'my_comment', expression: {nonportable_dialects: [{dialect: 'MYSQL', expression: '1 /* + (SELECT 1) */'}]}},
+          {name: 'pg_tz', expression: {nonportable_dialects: [{dialect: 'POSTGRES', expression: 'CAST(ts AS TIMESTAMP WITH TIME ZONE)'}]}},
+        ],
+      }],
+    })).models[0];
+    const probs = expressionProblems(model, 'retail.yaml').map(p => p.problem);
+    expect(probs.some(p => p.includes("field 'Orders.raw_ref'") && p.includes("references 'Orders.id'"))).toBe(true);
+    expect(probs.some(p => p.includes("field 'Orders.bq_sub'") && p.includes('holds a query'))).toBe(true);
+    expect(probs.some(p => p.includes("field 'Orders.pg_cte'") && p.includes('holds a query'))).toBe(true);
+    expect(probs.some(p => p.includes("field 'Orders.my_exec'") && p.includes('holds a query'))).toBe(true);
+    expect(probs.some(p => p.includes("field 'Orders.my_comment'"))).toBe(false);
+    expect(probs.some(p => p.includes("field 'Orders.pg_tz'"))).toBe(false);
+  });
 });

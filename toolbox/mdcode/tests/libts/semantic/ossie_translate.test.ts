@@ -965,7 +965,19 @@ describe('exact literals, LIKE, SUBSTRING, casts, reminders, and DATEDIFF', () =
     ['000000000000000000000000000001.5', "NUMERIC '000000000000000000000000000001.5'"],
     [d29_9, `NUMERIC '${d29_9}'`],
     ['1e-10 + 1e3 + 1.5E-3', 'CAST(1e-10 AS FLOAT64) + CAST(1e3 AS FLOAT64) + CAST(1.5E-3 AS FLOAT64)'],
-    ['123456789012345678901234567890', '123456789012345678901234567890'],
+    ['9223372036854775807', '9223372036854775807'],
+    ['00009223372036854775807', '00009223372036854775807'],
+    ['-9223372036854775808', '-9223372036854775808'],
+    ['(-9223372036854775808)', '(-9223372036854775808)'],
+    ['-(9223372036854775808)', "-(NUMERIC '9223372036854775808')"],
+    ['9223372036854775808', "NUMERIC '9223372036854775808'"],
+    ['-9223372036854775809', "-NUMERIC '9223372036854775809'"],
+    ['9'.repeat(29), `NUMERIC '${'9'.repeat(29)}'`],
+    ['NULL = -9223372036854775808', 'CAST(NULL AS INT64) = -9223372036854775808'],
+    ['NULL = 9223372036854775808', "CAST(NULL AS NUMERIC) = NUMERIC '9223372036854775808'"],
+    ['NULL = -(9223372036854775808)', "CAST(NULL AS NUMERIC) = -(NUMERIC '9223372036854775808')"],
+    ['CAST(-9223372036854775808 AS VARCHAR)', 'CAST(-9223372036854775808 AS STRING)'],
+    ['CAST(9223372036854775808 AS VARCHAR)', "CAST(NUMERIC '9223372036854775808' AS STRING)", 'CAST_DECIMAL_TO_STRING'],
     // LIKE / ILIKE backslash escaping (operand untouched).
     [String.raw`'a\b' LIKE 'a\%'`, String.raw`'a\\b' LIKE 'a\\\\%'`],
     [String.raw`s LIKE 'a\_b'`, String.raw`s LIKE 'a\\\\_b'`],
@@ -990,8 +1002,6 @@ describe('exact literals, LIKE, SUBSTRING, casts, reminders, and DATEDIFF', () =
     ['SUBSTRING(s, -9223372036854775808, k)',
      'SUBSTRING(s, GREATEST(-9223372036854775808, 1), IF(k > 0, GREATEST(k - 1 + LEAST(-9223372036854775808, 1), 0), k))'],
     ['SUBSTRING(s, -9223372036854775806, k)', 'SUBSTRING(s, 1, IF(k > 0, GREATEST(k - 9223372036854775807, 0), k))'],
-    ['SUBSTRING(s, 99999999999999999999, 5)',
-     'SUBSTRING(s, GREATEST(99999999999999999999, 1), GREATEST(5 - 1 + LEAST(99999999999999999999, 1), 0))'],
     ['SUBSTRING(s, n, 0)', 'SUBSTRING(s, GREATEST(n, 1), 0)'],
     ['SUBSTRING(s, n, 3)', 'SUBSTRING(s, GREATEST(n, 1), GREATEST(3 - 1 + LEAST(n, 1), 0))'],
     ['SUBSTRING(s, n, 9223372036854775807)',
@@ -1004,13 +1014,6 @@ describe('exact literals, LIKE, SUBSTRING, casts, reminders, and DATEDIFF', () =
     ['SUBSTRING(s, - -2, 3)', 'SUBSTRING(s, - -2, 3)'],
     ['SUBSTRING(s, -9223372036854775807, k)',
      'SUBSTRING(s, GREATEST(-9223372036854775807, 1), IF(k > 0, GREATEST(k - 1 + LEAST(-9223372036854775807, 1), 0), k))'],
-    ['SUBSTRING(s, 0.0, 3.0)',
-     "SUBSTRING(s, GREATEST(NUMERIC '0.0', 1), IF(NUMERIC '3.0' > 0, GREATEST(NUMERIC '3.0' - 1 + LEAST(NUMERIC '0.0', 1), 0), NUMERIC '3.0'))"],
-    ['SUBSTRING(s, 1e-400, 3)',
-     'SUBSTRING(s, GREATEST(CAST(1e-400 AS FLOAT64), 1), GREATEST(3 - 1 + LEAST(CAST(1e-400 AS FLOAT64), 1), 0))'],
-    ['SUBSTRING(s, 1e1 % 2 - 2, 5)',
-     'SUBSTRING(s, GREATEST(MOD(CAST(1e1 AS FLOAT64), 2) - 2, 1), GREATEST(5 - 1 + LEAST(MOD(CAST(1e1 AS FLOAT64), 2) - 2, 1), 0))',
-     'MOD_FLOAT'],
     // Unparameterized DECIMAL/NUMERIC cast rounding and string-to-number reminders.
     ['CAST(1.5 AS DECIMAL)', "ROUND(CAST(NUMERIC '1.5' AS NUMERIC))"],
     ['CAST(-1.5 AS DECIMAL)', "ROUND(CAST(-NUMERIC '1.5' AS NUMERIC))"],
@@ -1085,7 +1088,23 @@ describe('exact literals, LIKE, SUBSTRING, casts, reminders, and DATEDIFF', () =
     expect(ossieToSpanner(text)).toEqual({sql: expected, reminders: []});
   });
 
+  // Direct translator coverage only: computed RANGE offsets are rejected by validateOssieSql.
+  test.each<[string, string]>([
+    ['SUM(x) OVER (ORDER BY amount NULLS FIRST RANGE BETWEEN POWER(2, 63) PRECEDING AND CURRENT ROW)',
+     'SUM(x) OVER (ORDER BY amount NULLS FIRST RANGE BETWEEN 9223372036854780000.0 PRECEDING AND CURRENT ROW)'],
+    ['SUM(x) OVER (ORDER BY amount NULLS FIRST RANGE BETWEEN 1e19 + 0 PRECEDING AND CURRENT ROW)',
+     'SUM(x) OVER (ORDER BY amount NULLS FIRST RANGE BETWEEN 10000000000000000000.0 PRECEDING AND CURRENT ROW)'],
+    ['SUM(x) OVER (ORDER BY amount NULLS FIRST RANGE BETWEEN 1.5e20 + 0 PRECEDING AND CURRENT ROW)',
+     'SUM(x) OVER (ORDER BY amount NULLS FIRST RANGE BETWEEN 150000000000000000000.0 PRECEDING AND CURRENT ROW)'],
+  ])('direct translator computed approx RANGE > INT64_MAX: %s', (text, expected) => {
+    expect(ossieToBigQuery(text)).toEqual({sql: expected, reminders: []});
+  });
+
   const bqOnly: Row[] = [
+    ['123456789012345678901234567890', "BIGNUMERIC '123456789012345678901234567890'"],
+    ['9'.repeat(38), `BIGNUMERIC '${'9'.repeat(38)}'`],
+    [`NULL = 1${'0'.repeat(29)}`, `CAST(NULL AS BIGNUMERIC) = BIGNUMERIC '1${'0'.repeat(29)}'`],
+    [`1${'0'.repeat(38)}`, `kcmd does not translate integer literal 1${'0'.repeat(38)}, which exceeds 38 integer digits for BigQuery BIGNUMERIC`],
     [d30_0, `BIGNUMERIC '${d30_0}'`],
     ['0.1234567890', "BIGNUMERIC '0.1234567890'"],
     ['0.0000000000', "BIGNUMERIC '0.0000000000'"],
@@ -1409,6 +1428,8 @@ describe('exact literals, LIKE, SUBSTRING, casts, reminders, and DATEDIFF', () =
   });
 
   const spOnly: Array<[string, string, ...string[]]> = [
+    ['123456789012345678901234567890', "kcmd does not translate integer literal 123456789012345678901234567890, which exceeds Spanner's NUMERIC range or scale"],
+    [`1${'0'.repeat(38)}`, `kcmd does not translate integer literal 1${'0'.repeat(38)}, which exceeds Spanner's NUMERIC range or scale`],
     [d30_0, `kcmd does not translate decimal literal ${d30_0}, which exceeds Spanner's NUMERIC range or scale`],
     ['0.1234567890', "kcmd does not translate decimal literal 0.1234567890, which exceeds Spanner's NUMERIC range or scale"],
     ['0.0000000000', "kcmd does not translate decimal literal 0.0000000000, which exceeds Spanner's NUMERIC range or scale"],
@@ -1533,5 +1554,146 @@ describe('exact literals, LIKE, SUBSTRING, casts, reminders, and DATEDIFF', () =
       expect(cols).toBeDefined();
       expect([...new Set(cols!.map(c => c.name))]).toEqual(expectedNames);
     }
+  });
+
+  test('refuses visibly non-INT64 expressions in all eight INT64-only function positions on BigQuery and Spanner', () => {
+    const slots: Array<[string, string, (e: string) => string]> = [
+      ['SUBSTRING', 'start', e => `SUBSTRING(s, ${e}, 5)`],
+      ['SUBSTRING', 'length', e => `SUBSTRING(s, 1, ${e})`],
+      ['LEFT', 'length', e => `LEFT(s, ${e})`],
+      ['RIGHT', 'length', e => `RIGHT(s, ${e})`],
+      ['SPLIT_PART', 'part', e => `SPLIT_PART(s, ',', ${e})`],
+      ['DATEADD', 'amount', e => `DATEADD(day, ${e}, d)`],
+      ['ROUND', 'scale', e => `ROUND(x, ${e})`],
+      ['TRUNC', 'scale', e => `TRUNC(x, ${e})`],
+      ['TRUNCATE', 'scale', e => `TRUNCATE(x, ${e})`],
+    ];
+    const coreBad: Array<[string, string]> = [
+      ['9223372036854775808', 'NUMERIC'],
+      ['-9223372036854775809', 'NUMERIC'],
+      ['-(9223372036854775808)', 'NUMERIC'],
+      ['CAST(1 AS NUMERIC)', 'NUMERIC'],
+      ['1.5', 'NUMERIC'],
+      ['1 + 9223372036854775808', 'NUMERIC'],
+    ];
+    for (const [fn, label, mk] of slots) {
+      for (const [arg, type] of coreBad) {
+        const sql = mk(arg);
+        expect('error' in validateOssieSql(sql)).toBe(false);
+        expect(ossieToBigQuery(sql)).toEqual({
+          error: `kcmd does not translate ${fn} with ${type} ${label} ${arg}, since BigQuery requires INT64 there`,
+        });
+        expect(ossieToSpanner(sql)).toEqual({
+          error: `kcmd does not translate ${fn} with ${type} ${label} ${arg}, since Spanner requires INT64 there`,
+        });
+      }
+      for (const ok of ['9223372036854775807', '-9223372036854775808', 'NULL', 'n', 'CAST(x AS INT)']) {
+        const sql = mk(ok);
+        expect('error' in validateOssieSql(sql)).toBe(false);
+        expect('sql' in ossieToBigQuery(sql)).toBe(true);
+        expect('sql' in ossieToSpanner(sql)).toBe(true);
+      }
+    }
+    // Promotion, function return types, early-return paths, and SUBSTRING MIN_INT64 nesting.
+    const extraBad: Array<[string, string, string, string]> = [
+      ['SUBSTRING(s, NULL, 9223372036854775808)', 'SUBSTRING', 'NUMERIC', 'length 9223372036854775808'],
+      ['SUBSTRING(s, 0, 9223372036854775808)', 'SUBSTRING', 'NUMERIC', 'length 9223372036854775808'],
+      ['SUBSTRING(s, 0, -(9223372036854775808))', 'SUBSTRING', 'NUMERIC', 'length -(9223372036854775808)'],
+      ['SUBSTRING(s, 0 + -(9223372036854775808), 5)', 'SUBSTRING', 'NUMERIC', 'start 0 + -(9223372036854775808)'],
+      ['SUBSTRING(s, -+9223372036854775808, 5)', 'SUBSTRING', 'NUMERIC', 'start -+9223372036854775808'],
+      ['SUBSTRING(s, 99999999999999999999, 5)', 'SUBSTRING', 'NUMERIC', 'start 99999999999999999999'],
+      ['SUBSTRING(s, 0.0, 3.0)', 'SUBSTRING', 'NUMERIC', 'start 0.0'],
+      ['SUBSTRING(s, 1e-400, 3)', 'SUBSTRING', 'FLOAT64', 'start 1e-400'],
+      ['SUBSTRING(s, 1e1 % 2 - 2, 5)', 'SUBSTRING', 'FLOAT64', 'start 1e1 % 2 - 2'],
+      ['DATEADD(hour, 9223372036854775808, ts)', 'DATEADD', 'NUMERIC', 'amount 9223372036854775808'],
+      ['LEFT(s, 1e2)', 'LEFT', 'FLOAT64', 'length 1e2'],
+      ['LEFT(s, CAST(1 AS DOUBLE))', 'LEFT', 'FLOAT64', 'length CAST(1 AS DOUBLE)'],
+      ['LEFT(s, CAST(x AS VARCHAR))', 'LEFT', 'STRING', 'length CAST(x AS VARCHAR)'],
+      ['LEFT(s, TRUE)', 'LEFT', 'BOOL', 'length TRUE'],
+      ["LEFT(s, DATE '2024-01-01')", 'LEFT', 'DATE', "length DATE '2024-01-01'"],
+      ['LEFT(s, 1 + 1.5)', 'LEFT', 'NUMERIC', 'length 1 + 1.5'],
+      ['LEFT(s, x + 9223372036854775808)', 'LEFT', 'non-INT64', 'length x + 9223372036854775808'],
+      ['LEFT(s, 1 / 2)', 'LEFT', 'FLOAT64', 'length 1 / 2'],
+      ['LEFT(s, x / 2)', 'LEFT', 'non-INT64', 'length x / 2'],
+      ['LEFT(s, ABS(9223372036854775808))', 'LEFT', 'NUMERIC', 'length ABS(9223372036854775808)'],
+      ['LEFT(s, COALESCE(9223372036854775808, 1))', 'LEFT', 'NUMERIC', 'length COALESCE(9223372036854775808, 1)'],
+      ['LEFT(s, CASE WHEN TRUE THEN 9223372036854775808 ELSE 1 END)', 'LEFT', 'NUMERIC', 'length CASE WHEN TRUE THEN 9223372036854775808 ELSE 1 END'],
+      ['LEFT(s, IF(TRUE, 9223372036854775808, 1))', 'LEFT', 'NUMERIC', 'length IF(TRUE, 9223372036854775808, 1)'],
+      ['LEFT(s, GREATEST(9223372036854775808, 1))', 'LEFT', 'NUMERIC', 'length GREATEST(9223372036854775808, 1)'],
+      ['LEFT(s, LEAST(9223372036854775808, 1))', 'LEFT', 'NUMERIC', 'length LEAST(9223372036854775808, 1)'],
+      ['LEFT(s, NULLIF(9223372036854775808, 0))', 'LEFT', 'NUMERIC', 'length NULLIF(9223372036854775808, 0)'],
+      ['LEFT(s, NULLIF(0, 9223372036854775808))', 'LEFT', 'NUMERIC', 'length NULLIF(0, 9223372036854775808)'],
+      ['LEFT(s, FLOOR(1.5))', 'LEFT', 'NUMERIC', 'length FLOOR(1.5)'],
+      ['LEFT(s, CEIL(1.5))', 'LEFT', 'NUMERIC', 'length CEIL(1.5)'],
+      ['LEFT(s, ROUND(1.5, 0))', 'LEFT', 'NUMERIC', 'length ROUND(1.5, 0)'],
+      ['LEFT(s, TRUNC(1.5, 0))', 'LEFT', 'NUMERIC', 'length TRUNC(1.5, 0)'],
+      ['LEFT(s, FLOOR(x))', 'LEFT', 'non-INT64', 'length FLOOR(x)'],
+    ];
+    for (const [sql, fn, type, tail] of extraBad) {
+      expect('error' in validateOssieSql(sql)).toBe(false);
+      expect(ossieToBigQuery(sql)).toEqual({
+        error: `kcmd does not translate ${fn} with ${type} ${tail}, since BigQuery requires INT64 there`,
+      });
+      expect(ossieToSpanner(sql)).toEqual({
+        error: `kcmd does not translate ${fn} with ${type} ${tail}, since Spanner requires INT64 there`,
+      });
+    }
+    // Target-specific types, DATE_TRUNC/DATEADD non-temporal operands, nested MIN_INT64, and unchanged reminders.
+    // The 2-arg SUBSTRING and 1-arg ROUND/TRUNC/TRUNCATE cases below are direct translator coverage only
+    // (rejected by validateOssieSql).
+    for (const [sql, bqType, spType, tail] of [
+      ["LEFT(s, DATE_TRUNC('day', 1))", 'non-INT64', 'DATE', "length DATE_TRUNC('day', 1)"],
+      ['LEFT(s, DATEADD(day, 1, 5))', 'non-INT64', 'DATE', 'length DATEADD(day, 1, 5)'],
+      ["LEFT(s, DATE_TRUNC('day', '2024-01-01'))", 'non-INT64', 'DATE', "length DATE_TRUNC('day', '2024-01-01')"],
+    ] as const) {
+      expect('error' in validateOssieSql(sql)).toBe(false);
+      expect(ossieToBigQuery(sql)).toEqual({
+        error: `kcmd does not translate LEFT with ${bqType} ${tail}, since BigQuery requires INT64 there`,
+      });
+      expect(ossieToSpanner(sql)).toEqual({
+        error: `kcmd does not translate LEFT with ${spType} ${tail}, since Spanner requires INT64 there`,
+      });
+    }
+    expect(ossieToBigQuery('LEFT(s, CAST(1 AS DECIMAL(5, 0)))')).toEqual({
+      error: 'kcmd does not translate LEFT with NUMERIC length CAST(1 AS DECIMAL(5, 0)), since BigQuery requires INT64 there',
+    });
+    expect(ossieToBigQuery('LEFT(s, 123456789012345678901234567890)')).toEqual({
+      error: 'kcmd does not translate LEFT with BIGNUMERIC length 123456789012345678901234567890, since BigQuery requires INT64 there',
+    });
+    expect(ossieToBigQuery('SUBSTRING(s, 9223372036854775808)')).toEqual({
+      error: 'kcmd does not translate SUBSTRING with NUMERIC start 9223372036854775808, since BigQuery requires INT64 there',
+    });
+    expect(ossieToSpanner('SUBSTRING(s, 9223372036854775808)')).toEqual({
+      error: 'kcmd does not translate SUBSTRING with NUMERIC start 9223372036854775808, since Spanner requires INT64 there',
+    });
+    expect(ossieToBigQuery('LEFT(s, ROUND(1.5))')).toEqual({
+      error: 'kcmd does not translate LEFT with NUMERIC length ROUND(1.5), since BigQuery requires INT64 there',
+    });
+    expect(ossieToSpanner('LEFT(s, TRUNC(1.5))')).toEqual({
+      error: 'kcmd does not translate LEFT with NUMERIC length TRUNC(1.5), since Spanner requires INT64 there',
+    });
+    expect('sql' in ossieToBigQuery('ROUND(9223372036854775808) + TRUNC(1.5) + TRUNCATE(1.5)')).toBe(true);
+    for (const ok of [
+      'SUBSTRING(s, 0 + (-9223372036854775808), 5)',
+      'SUBSTRING(s, COALESCE(n, -9223372036854775808), 5)',
+      'SUBSTRING(s, 0, -9223372036854775808)',
+      'LEFT(s, CAST(FLOOR(x) AS INT))',
+      'ROUND(9223372036854775808, 0) + TRUNC(1.5, 0) + TRUNCATE(1.5, 0)',
+    ]) {
+      expect('error' in validateOssieSql(ok)).toBe(false);
+      expect('sql' in ossieToBigQuery(ok)).toBe(true);
+      expect('sql' in ossieToSpanner(ok)).toBe(true);
+    }
+    expect(ossieToBigQuery('(x + 1.5) % 2')).toEqual({
+      sql: "MOD((x + NUMERIC '1.5'), 2)", reminders: [REMINDER.MOD_FLOAT],
+    });
+    expect(ossieToBigQuery('CAST(x / 2 AS VARCHAR)')).toEqual({
+      sql: 'CAST(x / 2 AS STRING)', reminders: [REMINDER.CAST_BOOL_TO_STRING, REMINDER.CAST_DECIMAL_TO_STRING],
+    });
+    expect(ossieToBigQuery('ROUND(orders.amount, AGG(orders.avg_n))', {
+      expandAgg: () => ({entity: 'orders', metric: 'avg_n', sql: 'AVG(amount)', fields: ['amount']}),
+    })).toEqual({
+      error: 'kcmd does not translate ROUND with non-INT64 scale AGG(orders.avg_n), since BigQuery requires INT64 there',
+    });
   });
 });

@@ -253,6 +253,19 @@ function endOfTripleQuoted(text: string, from: number): number {
   return text.length;
 }
 
+function endOfBracketed(text: string, from: number): number {
+  for (let i = from + 1; i < text.length; i++) {
+    if (text[i] === ']') {
+      if (text[i + 1] === ']') {
+        i++;
+        continue;
+      }
+      return i + 1;
+    }
+  }
+  return text.length;
+}
+
 // One dialect for each way a statement's comments and parameters are read:
 // SPANNER for GoogleSQL, MYSQL for a dialect in which `#` starts a comment
 // and a parameter's name follows the `@`, SQLSERVER for one in which `#`
@@ -260,8 +273,7 @@ function endOfTripleQuoted(text: string, from: number): number {
 export const SQL_CODE_DIALECTS =
     ['SPANNER', 'MYSQL', 'SQLSERVER', 'POSTGRES'] as const;
 
-// Whether a statement in `dialect` is read as PostgreSQL. Any other is read as
-// GoogleSQL.
+// Whether a statement in `dialect` is read as PostgreSQL.
 function readsPostgres(dialect?: string|null): boolean {
   return dialect === 'POSTGRES' || dialect === 'ALLOYDB';
 }
@@ -288,15 +300,24 @@ function readsGoogleSqlParameters(dialect?: string|null): boolean {
 }
 
 // `text` with each comment and each quoted string or identifier replaced by a
-// space, read as GoogleSQL by default or as PostgreSQL when `dialect` is
-// `POSTGRES` or `ALLOYDB`. `#` starts a comment where hashStartsComment says
-// so. With `quotedNames`, a GoogleSQL identifier quoted in backticks is kept,
-// and each quoted string is replaced by `''`, so an `@` before a string reads
-// no name after it.
-function sqlCode(
+// space, following the quoting and comment rules of `dialect` (GoogleSQL when
+// omitted). `#` starts a comment where hashStartsComment says so. With
+// `quotedNames`, a GoogleSQL identifier quoted in backticks is kept, and each
+// quoted string is replaced by `''`, so an `@` before a string reads no name
+// after it.
+export function sqlCode(
     text: string, dialect?: string|null, quotedNames = false): string {
-  const postgres = readsPostgres(dialect);
-  const hashComments = hashStartsComment(dialect);
+  const upper = dialect?.toUpperCase();
+  const postgres = readsPostgres(upper);
+  const googleSql = !upper || upper === 'BIGQUERY' || upper === 'SPANNER';
+  const hashComments = hashStartsComment(upper);
+  const backslashSingle = googleSql || upper === 'MYSQL' ||
+      upper === 'SNOWFLAKE' || upper === 'DATABRICKS';
+  const backslashDouble =
+      googleSql || upper === 'MYSQL' || upper === 'DATABRICKS';
+  const doubled = !googleSql;
+  const backticks = googleSql || upper === 'MYSQL' || upper === 'DATABRICKS';
+  const brackets = upper === 'SQLSERVER';
   const identCont =
       postgres ? /[A-Za-z0-9_$\x80-\uffff]/ : /[A-Za-z0-9_\x80-\uffff]/;
   let out = '';
@@ -316,14 +337,21 @@ function sqlCode(
     } else if (c === '/' && text[i + 1] === '*') {
       i = skip(i, endOfBlockComment(text, i, postgres));
     } else if (
-        !postgres && (c === '\'' || c === '"') && text[i + 1] === c &&
+        googleSql && (c === '\'' || c === '"') && text[i + 1] === c &&
         text[i + 2] === c) {
       i = skip(i, endOfTripleQuoted(text, i), string);
-    } else if (c === '\'' || c === '"') {
-      i = skip(i, endOfQuoted(text, i, !postgres, postgres), string);
-    } else if (!postgres && c === '`') {
-      const end = endOfQuoted(text, i, true, false);
+    } else if (c === '\'') {
+      i = skip(i, endOfQuoted(text, i, backslashSingle, doubled), string);
+    } else if (c === '"') {
+      i = skip(i, endOfQuoted(text, i, backslashDouble, doubled), string);
+    } else if (backticks && c === '`') {
+      const end = endOfQuoted(text, i, googleSql, !googleSql);
       i = quotedNames ? end - 1 : skip(i, end);
+    } else if (brackets && c === '[') {
+      i = skip(i, endOfBracketed(text, i));
+    } else if (upper === 'SNOWFLAKE' && c === '$' && text[i + 1] === '$') {
+      const end = text.indexOf('$$', i + 2);
+      i = skip(i, end < 0 ? text.length : end + 2, string);
     } else if (postgres && c === '$') {
       DOLLAR_QUOTE_TAG.lastIndex = i;
       const m = DOLLAR_QUOTE_TAG.exec(text);
@@ -342,6 +370,10 @@ function sqlCode(
           end = endOfQuoted(text, end + m[0].length - 1, true, true);
         }
         i = skip(i, end);
+      } else if (
+          upper === 'DATABRICKS' && j === i + 1 && (c === 'r' || c === 'R') &&
+          (text[j] === '\'' || text[j] === '"')) {
+        i = skip(i, endOfQuoted(text, j, false, false), string);
       } else {
         i = j - 1;
       }

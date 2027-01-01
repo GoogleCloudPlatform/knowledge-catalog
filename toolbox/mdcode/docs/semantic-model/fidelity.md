@@ -624,6 +624,12 @@ with kcmd's parser of Apache Ossie's expression grammar. In a model file, it
 adds both `BIGQUERY` and `SPANNER` entries (`BIGQUERY` first) under
 `nonportable_dialects` for every field and metric with top-level `sql`, skipping
 any node that already has that target dialect or an unquoted `ANSI_SQL` entry.
+When a node with top-level `sql` already has a `BIGQUERY` or `SPANNER` entry
+that differs from what `sql` translates to, import keeps the existing entry and
+prints a warning showing the translated SQL. When no unquoted `ANSI_SQL` entry
+is present, delete the existing entry and re-run with `--transpile` to update
+it; when an unquoted `ANSI_SQL` entry is also present, update or delete the
+existing entry if stale, or keep it if the difference is intentional.
 In a sibling profile file or vanilla `GOOGLE` block profile, it adds `BIGQUERY`
 when all bound tables are in BigQuery or BigLake, and `SPANNER` when all bound
 tables are in Spanner GoogleSQL. On entity-scoped metrics, `source.<column>`
@@ -815,18 +821,22 @@ Behavior differences between `OSSIE_SQL_2026` and translated GoogleSQL:
   gives `'12.5'`, whereas ANSI SQL:2003 gives `'12.50'`. Spanner GoogleSQL
   refuses parameterized `DECIMAL` and `NUMERIC` casts, and BigQuery refuses
   `TRY_CAST` to parameterized `DECIMAL` and `NUMERIC`.
-- Exact decimal literals in value expressions (with `.` and no exponent) become
+- Exact decimal literals in value expressions (with `.` and no exponent) and
+  integer literals above `INT64_MAX` (`9223372036854775807`) become
   `NUMERIC '<text>'` up to 29 integer digits (excluding leading zeros) and 9
   fractional digits, and `BIGNUMERIC '<text>'` up to 38 integer and 38
-  fractional digits on BigQuery. BigQuery accepts a partial 39th integer digit
-  in `BIGNUMERIC`, while kcmd keeps a 38-digit cap matching `DECIMAL(p, s)`
-  casts. Trailing fractional zeros count toward the 9- or 38-digit scale limit.
-  Literals past those range or scale limits (including those past `NUMERIC`
-  range or scale on Spanner) are refused. Approximate numeric literals (with `e`
-  or `E`) become `CAST(<text> AS FLOAT64)` so GoogleSQL keeps them
-  floating-point beside `NUMERIC` values. Literal-only positions (`LAG`, `LEAD`,
-  `NTILE`, `NTH_VALUE`, percentile fractions, and window frame offsets) stay
-  plain literals.
+  fractional digits on BigQuery. Unparenthesized `-9223372036854775808` stays
+  `INT64`. BigQuery accepts a partial 39th integer digit in `BIGNUMERIC`, while
+  kcmd keeps a 38-digit cap matching `DECIMAL(p, s)` casts. Trailing fractional
+  zeros count toward the 9- or 38-digit scale limit. Literals past those range
+  or scale limits (including those past `NUMERIC` range or scale on Spanner) are
+  refused. Approximate numeric literals (with `e` or `E`) become
+  `CAST(<text> AS FLOAT64)` so GoogleSQL keeps them floating-point beside
+  `NUMERIC` values. Literal-only positions (`LAG`, `LEAD`, `NTILE`, `NTH_VALUE`,
+  percentile fractions, and window frame offsets) stay plain literals. Integer
+  literals above `INT64_MAX` and other visibly non-`INT64` expressions are
+  refused in `INT64`-only function arguments (`SUBSTRING`, `LEFT`, `RIGHT`,
+  `SPLIT_PART`, `DATEADD`, `ROUND`, `TRUNC`, and `TRUNCATE`).
 - `NULLIF` of a `DATE` and a `TIMESTAMP` gives a `TIMESTAMP` on both BigQuery
   and Spanner, and on BigQuery `NULLIF` of a `DATE` and a `DATETIME` gives a
   `DATETIME`. ANSI SQL:2003 keeps the type of the first value. Numeric `NULLIF`
