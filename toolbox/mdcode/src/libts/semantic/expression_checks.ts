@@ -1,12 +1,13 @@
 // Push's checks of the SQL of each field and metric.
 
-import {allMetrics, Entity, expressionDialectFor, expressionForDialect, Field, Metric, OSSIE_SQL, SemanticModel} from './ir';
+import {allMetrics, Entity, expressionDialectFor, expressionForDialect, Field, Metric, OSSIE_SQL, ProfileSpec, SemanticModel} from './ir';
 import {article, entitiesWord, entityWord, flavorOf, googleVersionOf, messageVersion, noSqlProblemOf, noSqlReason, plural, skipBigQueryAggWarning, writtenSource} from './loader';
 import {declaredName, fieldCaseErrors, NameLookup, ossieIdentifier, qualifierCaseError, QuotedMatch, referenceAsWritten, upperAscii, upperQuotedSpellings} from './names';
 import {declaredFieldNames, EntityFieldNames, resolveInheritance, survivingEntities} from './resolve_inheritance';
 import {boundDeclaration, DialectLoad, excludedMetricReason, expressionSources, fieldsOnTables, firstEntityPerDatabase, noTextFor, possibleDialects, sourcesDialect} from './resolve_profiles';
 import {columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsReadOn, holdsSubquery, measureEntities} from './sql_expr_utils';
 import {EntityMetricsIndex, entityMetricsIndex, holdsOssieSqlError, isOssieAggSourceRef, OssieAggCall, ossieAggCalls, OssieAggregateFilter, ossieColumns, ossieMetricSql, ossieSourceQualifierMatches, SqlColumn} from './sql_parser';
+import {unboundAggSourceAdvice} from './transpile';
 
 // A field of an entity, or a metric.
 export type ExpressionItem = {entity: string; field: string}|{metric: string};
@@ -1098,7 +1099,9 @@ export function inlineDialectProblems(
 export function placementProblems(
     model: SemanticModel, document: string,
     alreadyFlagged: ReadonlySet<string>,
-    hint: (metric: Metric, owner?: Entity) => string = () => ''): ExpressionProblem[] {
+    hint: (metric: Metric, owner?: Entity) => string = () => '',
+    profiles?: readonly ProfileSpec[],
+    sourceDialects?: ReadonlyMap<string, string>): ExpressionProblem[] {
   const problems: ExpressionProblem[] = [];
   const entityNames = new NameLookup((model.entities ?? []).map(e => e.name));
   const entityMetrics = entityMetricsIndex(model.entities);
@@ -1120,6 +1123,18 @@ export function placementProblems(
         const kind = metric.importedExpression !== undefined ?
             (metric.importedDialect ?? 'vendor') :
             'sql';
+        const aggAdvice = owner === undefined ?
+            unboundAggSourceAdvice(
+                metric, model, 'BIGQUERY',
+                `exclude '${qualifiedName}' in a profile's 'metrics_exclude'`,
+                {metricName: metric.name, profiles, sourceDialects, entityMetrics}) :
+            undefined;
+        if (aggAdvice) {
+          problems.push({item, problem:
+              `${prefix} targets a BigQuery graph with only a '${kind}' ` +
+              `expression; ${aggAdvice}.`});
+          continue;
+        }
         problems.push({item, problem:
             `${prefix} targets a BigQuery graph with only a '${kind}' ` +
             `expression; supply a 'BIGQUERY' or 'ANSI_SQL' expression${

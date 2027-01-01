@@ -3,7 +3,7 @@
 // workspace resolves to the SemanticModel layout and reads the Ossie model
 // document (while ignoring sidecar files).
 
-import {afterEach, describe, expect, test} from 'bun:test';
+import {afterEach, describe, expect, mock, spyOn, test} from 'bun:test';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -11,14 +11,17 @@ import * as path from 'node:path';
 import {ApiContext} from '../../../src/libts/gcp/context';
 import {Layouts} from '../../../src/libts/layout';
 import {SemanticModelLayout} from '../../../src/libts/layouts/semantic-model';
-import {CatalogManifest} from '../../../src/libts/manifest';
+import {CatalogManifest, serviceScopeType} from '../../../src/libts/manifest';
 import {CatalogSnapshot} from '../../../src/libts/snapshot';
+import {createSource, Sources} from '../../../src/libts/source';
 import {SemanticModelSource} from '../../../src/libts/sources/semantic-model';
 
 const CTX = new ApiContext('test-project', 'us', 'test-token');
 
 
 describe('SemanticModelSource', () => {
+  afterEach(() => mock.restore());
+
   test('parses a well-formed scope name', () => {
     const s = new SemanticModelSource('semantic-model', 'proj.us.eg');
     expect(s.type).toBe('semantic-model');
@@ -29,9 +32,43 @@ describe('SemanticModelSource', () => {
     expect(s.ingestedEntries).toBe(false);
   });
 
-  test('rejects a malformed scope name', () => {
-    expect(() => new SemanticModelSource('semantic-model', 'proj.us'))
-        .toThrow();
+  test.each([
+    'proj.us', 'proj.us.eg.extra', 'a.b.c.d.e', 'proj.us.eg.', 'proj..eg', '.us.eg',
+  ])('rejects malformed semantic-model scope %s', (bad) => {
+    expect(() => new SemanticModelSource('semantic-model', bad))
+        .toThrow('Semantic model scope must be in format <projectId>.<locationId>.<entryGroupId>');
+  });
+
+  test.each<[Sources, string, string]>([
+    [Sources.ENTRYGROUP, 'proj.us.eg.extra', 'EntryGroup must be in format <projectId>.<locationId>.<entryGroupId>'],
+    [Sources.KB, 'proj.us.eg.extra', 'EntryGroup must be in format <projectId>.<locationId>.<entryGroupId>'],
+    [Sources.BIGQUERY_DATASET, 'proj.ds.extra', 'BigQuery dataset must be in format <projectId>.<datasetId>: proj.ds.extra'],
+    [Sources.BIGQUERY_DATASET, 'proj.ds.', 'BigQuery dataset must be in format <projectId>.<datasetId>: proj.ds.'],
+    [Sources.BIGQUERY_DATASET, 'proj.ds1,proj.ds2.extra', 'BigQuery dataset must be in format <projectId>.<datasetId>: proj.ds2.extra'],
+  ])('createSource(%s, %s) rejects extra or empty dot segments before API calls', async (type, bad, msg) => {
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async () => {
+      throw new Error('unexpected network call');
+    }) as any);
+    await expect(createSource(type, bad, CTX)).rejects.toThrow(msg);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  test('serviceScopeType rejects scopes with extra dot segments', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kcmd-scope-'));
+    try {
+      for (const [scope, want] of [
+        ['entryGroup.p.us.eg', Sources.ENTRYGROUP],
+        ['entryGroup.p.us.eg.extra', undefined],
+        ['bq-dataset.p.ds', Sources.BIGQUERY_DATASET],
+        ['bq-dataset.p.ds.extra', undefined],
+      ] as const) {
+        const file = path.join(tmp, 'catalog.yaml');
+        fs.writeFileSync(file, `scope: ${scope}\n`);
+        expect(serviceScopeType(file)).toBe(want);
+      }
+    } finally {
+      fs.rmSync(tmp, {recursive: true, force: true});
+    }
   });
 });
 

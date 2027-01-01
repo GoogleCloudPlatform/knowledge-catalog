@@ -20,7 +20,7 @@ import {DeclaredConcept, declaredConceptFields, declaredFieldNames, survivingEnt
 import {DEFAULT_PROFILE, excludedMetricReason, fieldsOnTables, importCommand, importHint, noTextFor, possibleDialects, profileSpecOf, sourcesDialect, TableDialects, tableDialects, targetKeysFor, transpileAdvice, TranspileOutcomes} from './resolve_profiles';
 import {columnsForSource, entitiesReached, entryQuotedMatch, withoutQualifier} from './sql_expr_utils';
 import {aggSourceCalls, EntityMetricsIndex, entityMetricsIndex, holdsNoSql, holdsOssieSqlError, ossieAggMetricRefs, ossieInferenceColumns, validateOssieSql, withoutComments} from './sql_parser';
-import {doubleQuotedNames, hasDoubleQuotedColumn} from './transpile';
+import {doubleQuotedNames, hasDoubleQuotedColumn, unboundAggSourceAdvice} from './transpile';
 import {documentValue, parseLeniently, YAML_OPTIONS, yamlErrorMessage} from './yaml_options';
 
 export interface LoadOptions {
@@ -2441,6 +2441,7 @@ interface Subject {
       SemanticModel,
       'entities'|'version'|'messageFlavor'|'thirdPartyImport'|'importFlags'|
       'profiles'>;
+  appliedModel?: Pick<SemanticModel, 'entities'|'version'|'messageFlavor'|'profiles'>;
   entityMetrics?: EntityMetricsIndex;
   document: string;
   outcomes?: TranspileOutcomes;
@@ -2481,6 +2482,22 @@ export function skipBigQueryAggWarning(
       });
 }
 
+function aggSourceWarningSuffix(
+    item: Pick<Field, 'sql'>, subject: Subject,
+    dialects: string|readonly string[], assumed = false): string|undefined {
+  if (!subject.metric || subject.entityMetric) return undefined;
+  const advice = unboundAggSourceAdvice(
+      item, subject.model, dialects,
+      `exclude '${subject.metricName}' in a profile's 'metrics_exclude'`, {
+        metricName: subject.metricName,
+        appliedModel: subject.appliedModel,
+        assumed,
+        sourceDialects: verifiedSourceDialects(subject.dialects),
+        entityMetrics: subject.entityMetrics,
+      });
+  return advice ? `; ${advice}` : undefined;
+}
+
 function expressionWarning(
     item: Pick<
         Field,
@@ -2505,11 +2522,12 @@ function expressionWarning(
     if (item.sql === undefined || dialect !== preferred.toUpperCase()) {
       return undefined;
     }
-    return `${ctx}: no '${preferred}' or '${FALLBACK_DIALECT}' dialect, so a ${
-               preferred} table cannot run its 'sql' expression${
+    const suffix = aggSourceWarningSuffix(item, subject, dialect, assumed) ??
         importHint(
             item, hintDialect, subject.model, subject.document,
-            subject.outcomes, adviceCtx)}`;
+            subject.outcomes, adviceCtx);
+    return `${ctx}: no '${preferred}' or '${FALLBACK_DIALECT}' dialect, so a ${
+               preferred} table cannot run its 'sql' expression${suffix}`;
   }
   if (dialects.some(d => d.dialect === dialect)) return undefined;
   const ansi = dialects.find(d => d.dialect === FALLBACK_DIALECT);
@@ -2543,11 +2561,12 @@ function expressionWarning(
   }
   if (fallsBackToAnsi(dialects, preferred)) return undefined;
   const vendor = dialects.find(d => d.dialect !== FALLBACK_DIALECT);
-  return `${ctx}: no '${preferred}' or '${FALLBACK_DIALECT}' dialect, so a ${
-             preferred} table cannot run its '${vendor?.dialect}' expression${
+  const suffix = aggSourceWarningSuffix(item, subject, dialect, assumed) ??
       importHint(
           item, hintDialect, subject.model, subject.document,
-          subject.outcomes, adviceCtx)}`;
+          subject.outcomes, adviceCtx);
+  return `${ctx}: no '${preferred}' or '${FALLBACK_DIALECT}' dialect, so a ${
+             preferred} table cannot run its '${vendor?.dialect}' expression${suffix}`;
 }
 
 // Whether `entity`'s table runs SQL in `dialect`. An abstract entity runs
@@ -2587,14 +2606,15 @@ function tableWarning(
     metricName: subject.metricName,
     sourceDialects: verifiedSourceDialects(subject.dialects),
   } : undefined;
-  const advice = !assumed &&
+  const aggSuffix = aggSourceWarningSuffix(item, subject, table.dialects, assumed);
+  const advice = !aggSuffix && !assumed &&
           table.dialects.length === 1 && table.dialects[0] === 'SPANNER' ?
       transpileAdvice(subject.model, subject.document, item, subject.outcomes, adviceCtx, 'SPANNER') :
       undefined;
   return `${subject.ctx}: no ${own} or '${FALLBACK_DIALECT}' dialect, so the ${
              table.name} table of ${
              entityWord(subject.model)} '${entity}' cannot run it${
-             advice ? `; give it one, or ${advice}` : ''}`;
+             aggSuffix ?? (advice ? `; give it one, or ${advice}` : '')}`;
 }
 
 // The warning each field's expression gives on each entity whose table
@@ -2645,7 +2665,11 @@ function metricWarning(
     {entities: Entity[]} = model,
     adviceOwner: Entity|undefined = owner,
     dialects?: AdviceDialects,
-    entityMetrics?: EntityMetricsIndex): string|undefined {
+    entityMetrics?: EntityMetricsIndex,
+    appliedModel: Pick<
+        SemanticModel,
+        'version'|'messageFlavor'|'profiles'>&{entities: Entity[]} = model):
+    string|undefined {
   const entities = model.entities;
   const subject: Subject = {
     ctx: owner ? `metric '${owner.name}.${metric.name}'` :
@@ -2655,6 +2679,7 @@ function metricWarning(
     owner: adviceOwner,
     metricName: metric.name,
     model: adviceModel,
+    appliedModel,
     entityMetrics,
     document,
     outcomes,
@@ -2796,6 +2821,9 @@ export function entityAndMetricWarnings(
       [...(adviceModel.profiles ?? []), ...extraProfiles] :
       adviceModel.profiles;
   const metricModel = {...model, entities: activeEntities};
+  const appliedModel = excludedEntities.size ?
+      {...model, entities: survivingEntities(entities, excludedEntities)} :
+      model;
   const metricAdviceModel = {...adviceModel, entities: adviceEntities, profiles};
   const out = modelUniqueKeyWarnings(model, profileStatedUniqueKeys);
   out.push(...fieldWarnings(
@@ -2833,7 +2861,8 @@ export function entityAndMetricWarnings(
         m, entityNames, preferred, impliedDialect, messageVersion(model));
     const w = metricWarning(
         m, metricModel, preferred, impliedDialect, document, outcomes,
-        undefined, metricAdviceModel, undefined, dialects, adviceEntityMetrics);
+        undefined, metricAdviceModel, undefined, dialects, adviceEntityMetrics,
+        appliedModel);
     if (w) out.push(w);
     if (mw) out.push(mw);
   }

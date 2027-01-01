@@ -643,7 +643,39 @@ describe('0.3.0 deployments and Knowledge Catalog key/join checks', () => {
     expect(fieldErr).toContain("'orders.note'");
     expect(fieldErr).toContain("'customers.email'");
     expect(fieldErr).not.toContain("'customers.id'"); // reported by unboundKeyAndJoinFields
-    expect(fieldErr).toContain("lists 'orders.note' and 'customers.email' in 'fields_exclude'; a profile cannot exclude a key or join field");
+    expect(fieldErr).toContain(
+        "lists 'note' on entity 'orders' and 'email' on entity 'customers' in 'fields_exclude'; a profile cannot exclude a key or join field");
+
+    // Single entity with multiple excludable fields plus unbound key.
+    const singleEnt = loadModels(JSON.stringify(googleDoc({
+      deployments: [{name: 'd', target: BQ_GRAPH}],
+      entities: [{name: 'orders', primary_key: ['id'], fields: [{name: 'id'}, {name: 'amount'}, {name: 'qty'}]}],
+      relationships: [],
+    })), {bindingOptional: true}).models[0];
+    const singleErr = validateDeployments(singleEnt, 'retail.yaml', {})
+        .find(e => e.includes('without an expression'))!;
+    expect(singleErr).toContain(
+        "concrete leaf entity bound. Give each field an expression, or use a named profile that lists 'amount' and 'qty' in 'fields_exclude' on entity 'orders'; a profile cannot exclude a key or join field.");
+
+    // Follow-the-advice: excluding the exact advised bare field names loads and validates cleanly.
+    const advisedMatch = /lists '([^']+)' and '([^']+)' in 'fields_exclude' on entity '([^']+)'/.exec(singleErr)!;
+    expect(advisedMatch?.slice(1)).toEqual(['amount', 'qty', 'orders']);
+    const advisedProfile = loadProfileFile(JSON.stringify({
+      name: 'prod',
+      entities: [{
+        name: advisedMatch[3], source: BQ_ORDERS,
+        fields: [{name: 'id', expression: bqExpr('o_id')}],
+        fields_exclude: [advisedMatch[1], advisedMatch[2]],
+      }],
+    }), 'prod');
+    const applied = applyProfile(singleEnt, advisedProfile);
+    expect(validateProfileCompleteness(singleEnt, advisedProfile, [], {document: 'retail.yaml'})).toEqual([]);
+    expect(validateDeployments({
+      ...singleEnt,
+      deployments: [{name: 'd', target: BQ_GRAPH, profile: 'prod'}],
+      profiles: [advisedProfile],
+    }, 'retail.yaml', {})).toEqual([]);
+    expect(applied.entities[0].excludedFields).toEqual(['amount', 'qty']);
 
     // When every unbound field on concrete leaf entities is a sourceless key field, omit fields_exclude advice completely.
     const allKeyUnbound = loadModels(JSON.stringify(googleDoc({

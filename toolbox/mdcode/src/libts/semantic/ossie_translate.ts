@@ -1067,6 +1067,17 @@ function foldedPart(part: OssieIdentifier, declared: DeclaredNames): {name: stri
       part;
 }
 
+/** Target descriptor returned by `OssieTranslateOptions.expandAgg`. */
+export interface OssieAggTarget {
+  entity: string;
+  metric: string;
+  sql: string;
+  fields: DeclaredNames;
+  hasSourceField?: boolean;
+  word?: 'entity'|'dataset';
+  resolveSourceColumn?: (column: string) => string|undefined;
+}
+
 /** Options controlling metric scoping in `ossieToBigQuery` and `ossieToSpanner`. */
 export interface OssieTranslateOptions {
   sourceScope?: {
@@ -1079,7 +1090,7 @@ export interface OssieTranslateOptions {
     fieldsOf: (entity: string) => DeclaredNames|undefined;
   };
   expandAgg?: (entityPart: OssieIdentifier, metricPart: OssieIdentifier) =>
-      {entity: string; metric: string; sql: string; fields: DeclaredNames}|undefined;
+      OssieAggTarget|undefined;
 }
 
 function ossieToSql(
@@ -1140,7 +1151,7 @@ class Translator {
   constructor(
       private readonly text: string,
       private readonly opts: OssieTranslateOptions = {},
-      private readonly qualifyBare?: {entity: string; fields: DeclaredNames},
+      private readonly qualifyBare?: Omit<OssieAggTarget, 'metric'|'sql'>,
       private readonly target: OssieTarget = 'BIGQUERY') {}
 
   private typeOf(node: OssieNode): string|undefined {
@@ -1448,15 +1459,28 @@ class Translator {
 
   private reference(node: Extract<OssieNode, {kind: 'reference'}>): Out {
     if (this.qualifyBare) {
-      const resolved = node.parts.length === 1 ?
-          declaredName(node.parts[0].name, node.parts[0].quoted, this.qualifyBare.fields, 'upper') :
-          undefined;
+      if (node.parts.length === 1) {
+        const resolved = declaredName(
+            node.parts[0].name, node.parts[0].quoted, this.qualifyBare.fields, 'upper');
+        if (resolved === undefined) refuse(`'${this.written(node)}'`);
+        this.qualifiedFields++;
+        const fieldPart = foldedPart(node.parts[0], [resolved]);
+        return atom(`${formatPart({name: this.qualifyBare.entity})}.${formatPart(fieldPart)}`);
+      }
+      const written = `'${this.written(node)}'`;
+      if (node.parts.length !== 2 || !ossieSourceQualifierMatches(node.parts[0])) {
+        refuse(written);
+      }
+      if (this.qualifyBare.hasSourceField) {
+        refuse(`${written}, because field 'source' takes precedence over the source qualifier`);
+      }
+      const resolved = this.qualifyBare.resolveSourceColumn?.(node.parts[1].name);
       if (resolved === undefined) {
-        refuse(`'${this.written(node)}'`);
+        const word = this.qualifyBare.word ?? 'entity';
+        refuse(`${written}, because ${word} '${this.qualifyBare.entity}' has no field bound directly to column '${node.parts[1].name}'`);
       }
       this.qualifiedFields++;
-      const fieldPart = foldedPart(node.parts[0], [resolved]);
-      return atom(`${formatPart({name: this.qualifyBare.entity})}.${formatPart(fieldPart)}`);
+      return atom(`${formatPart({name: this.qualifyBare.entity})}.${formatPart({name: resolved})}`);
     }
     if (this.opts.sourceScope) {
       if (node.parts.length === 1) {
@@ -1500,8 +1524,7 @@ class Translator {
     if (!target) refuse(`${written}, because it does not name an entity-scoped metric with 'sql'`);
     const parsed = parseOssie(target.sql);
     if ('error' in parsed) refuse(`${written} (${parsed.error.message})`);
-    const inner = new Translator(
-        target.sql, {}, {entity: target.entity, fields: target.fields}, this.target);
+    const inner = new Translator(target.sql, {}, target, this.target);
     let sql: string;
     try {
       sql = inner.out(parsed.tree).sql;

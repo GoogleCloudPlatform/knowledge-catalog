@@ -48,8 +48,9 @@ export interface CatalogSource {
 
 
 async function getEntryGroup(name: string, ctx: gcp.ApiContext): Promise<dataplex.EntryGroup> {
-  const [project, location, entryGroup] = name.split('.')
-  if (!project || !location || !entryGroup) {
+  const parts = name.split('.');
+  const [project, location, entryGroup] = parts;
+  if (!project || !location || !entryGroup || parts.length !== 3) {
     throw new Error('EntryGroup must be in format <projectId>.<locationId>.<entryGroupId>');
   }
 
@@ -65,15 +66,17 @@ async function getEntryGroup(name: string, ctx: gcp.ApiContext): Promise<dataple
 
 async function getBigQueryDatasets(name: string, ctx: gcp.ApiContext): Promise<Map<string, bq.Dataset>> {
   const datasets = new Map<string, bq.Dataset>();
-  const names = name.split(',');
-
-  const bigQuery = new bq.BigQueryClient(ctx);
-  for (const n of names) {
-    const [project, dataset] = n.split('.');
-    if (!project || !dataset) {
+  const parsed = name.split(',').map(n => {
+    const parts = n.split('.');
+    const [project, dataset] = parts;
+    if (!project || !dataset || parts.length !== 2) {
       throw new Error(`BigQuery dataset must be in format <projectId>.<datasetId>: ${n}`);
     }
+    return {n, project, dataset};
+  });
 
+  const bigQuery = new bq.BigQueryClient(ctx);
+  for (const {n, project, dataset} of parsed) {
     const res = await bigQuery.getDataset(project, dataset);
     if (!res.result) {
       throw new Error(`Failed to locate BigQuery dataset '${n}'.`);

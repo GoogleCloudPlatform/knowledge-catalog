@@ -790,7 +790,7 @@ scenarios('how push deploys each deployment in order, and what it prints', [
         "file's own bindings, which leave field 'Customer.ltv' without an " +
         'expression; a graph deployment needs every field of a concrete leaf ' +
         'entity bound. Give the field an expression, or use a named profile ' +
-        "that lists it in 'fields_exclude'.")],
+        "that lists 'ltv' in 'fields_exclude' on entity 'Customer'.")],
     warnings: [],
     nothingWritten: true,
     then: [{

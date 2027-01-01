@@ -942,9 +942,11 @@ export async function push(options: PushOptions): Promise<number> {
         typeof rawScope === 'string'
           ? rawScope.replace(/^(entryGroup|kb)\./, '')
           : '';
-      const [project, location, groupId] = scopeStr.split('.');
+      const scopeParts = scopeStr.split('.');
+      const [project, location, groupId] = scopeParts;
       if (
         !msg.includes('Failed to locate EntryGroup') ||
+        scopeParts.length !== 3 ||
         !project ||
         !location ||
         !groupId
@@ -2055,7 +2057,13 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
   printRejects('', pushErrorsOf());
 
   for (const doc of docs) {
-    console.log(`Model '${doc.name}' (${source.entryGroup}):`);
+    // Load the model file on its own first so the header prints the model's
+    // declared name when it loads, falling back to the file stem on error.
+    const checkedLoad = {...load, joinKeysChecked: true};
+    const alone = loadAlone(doc, checkedLoad);
+    const ownModel =
+        alone.error === undefined ? alone.models[0].model : undefined;
+    console.log(`Model '${ownModel?.name ?? doc.name}' (${source.entryGroup}):`);
     const modelProfiles = declaredBy(doc);
     // The errors printed above this model's profiles: those of the model and,
     // in a report narrowed to one profile, those of the other profiles, since
@@ -2064,18 +2072,14 @@ export async function profiles(options: ProfilesOptions = {}): Promise<number> {
         e => e.document === doc.name &&
             (e.profile === undefined ||
              (only !== undefined && e.profile !== only))));
-    // The model file loaded on its own. A model file that does not load may
-    // declare profiles kcmd cannot read. So for such a file the report prints
-    // no line that describes its own bindings or says it lacks a profile. It
-    // prints the load error here instead, unless push's errors above give it.
-    const checkedLoad = {...load, joinKeysChecked: true};
-    const alone = loadAlone(doc, checkedLoad);
+    // A model file that does not load may declare profiles kcmd cannot read.
+    // So for such a file the report prints no line that describes its own
+    // bindings or says it lacks a profile. It prints the load error here
+    // instead, unless push's errors above give it.
     if (alone.error !== undefined &&
         !pushErrors.some(e => e.error === alone.error)) {
       printRejects('  ', [alone.error]);
     }
-    const ownModel =
-        alone.error === undefined ? alone.models[0].model : undefined;
     // Push deploys no profile under that name, so it is neither merged nor
     // listed.
     const declared =

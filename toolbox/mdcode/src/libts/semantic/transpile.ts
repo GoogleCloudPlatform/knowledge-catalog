@@ -30,14 +30,14 @@
 
 import {loneColumn} from './graph_ddl';
 import {allMetrics, Entity, Field, isFieldBound, OSSIE_0_3_VERSION, OSSIE_SQL, ProfileSpec, SemanticModel, SqlDialect} from './ir';
-import {article, dialectLookupKey, entityWord, spannerDatabaseOf, writtenSource} from './loader';
+import {article, dialectLookupKey, entityWord, listed, spannerDatabaseOf, writtenSource} from './loader';
 import {declaredName, lowerAscii, NameLookup, qualifierCaseMiss, QuotedMatch} from './names';
 import {OssieTarget, ossieToBigQuery, ossieToSpanner, OssieTranslateOptions} from './ossie_translate';
 import {ancestorsOf, declaredFieldNames} from './resolve_inheritance';
 import {excludedEntitiesOf, fieldsByEntity, profileFieldsByEntity, profileTranspileTargets, sourcesDialect} from './resolve_profiles';
 import {columnReferences, entryQuotedMatch, sqlWithoutComments} from './sql_expr_utils';
 import {isReservedKeyword, isSimpleIdentifier} from './sql_identifiers';
-import {loadedSqlEngine, loadSqlEngine, mysqlForEngine, PolyglotEngine, SqlToken, sqlExpressionTree} from './sql_parser';
+import {EntityMetricsIndex, entityMetricsIndex, loadedSqlEngine, loadSqlEngine, mysqlForEngine, ossieAggMetricRefs, ossieColumns, ossieSourceQualifierMatches, PolyglotEngine, soleColumn, SqlToken, sqlExpressionTree} from './sql_parser';
 
 // The target dialect this pass rewrites into. The whole point of the pass is to
 // reach GoogleSQL/BigQuery, so it is fixed rather than a knob; the polyglot
@@ -245,19 +245,38 @@ export function sourceToTranspileSpanner(node: TranspileNode):
   return {dialect: OSSIE_SQL, expression: node.sql};
 }
 
-type Ossie03Model = Pick<SemanticModel, 'entities'|'version'|'profiles'>;
+type Ossie03Model = Pick<SemanticModel, 'entities'|'version'|'profiles'|'messageFlavor'>;
 
 // Whether `field`'s effective `target` binding reads table column `col` alone.
 function fieldMatchesColumn(
     field: TranspileNode, col: string, entityNames: string[],
-    target: OssieTarget = DEFAULT_TARGET): boolean {
+    target: string = DEFAULT_TARGET): boolean {
+  const google = target === 'BIGQUERY' || target === 'SPANNER';
   const own = field.dialects?.find(d => d.dialect === target)?.expression;
   const ansi = field.dialects?.find(d => d.dialect === 'ANSI_SQL')?.expression;
-  const sql = own ?? (ansi !== undefined && !hasDoubleQuotedColumn(ansi) ? ansi : undefined) ??
-      (target === 'SPANNER' ?
-          spannerTranslation(field, entityNames) :
-          bigQueryTranslation(field, entityNames));
-  const lone = sql !== undefined ? loneColumn(sqlWithoutComments(sql)) : undefined;
+  const direct = own ?? (ansi !== undefined && (!google || !hasDoubleQuotedColumn(ansi)) ? ansi : undefined);
+  let lone: string|undefined;
+  if (direct !== undefined) {
+    if (google) {
+      lone = loneColumn(sqlWithoutComments(direct));
+    } else if (loadedSqlEngine()) {
+      const c = soleColumn(direct, target);
+      if (c?.qualifier === undefined) lone = c?.name;
+    } else {
+      lone = loneColumn(sqlWithoutComments(direct, target));
+    }
+  } else if (field.sql !== undefined) {
+    if (google) {
+      const res = target === 'SPANNER' ? ossieToSpanner(field.sql) : ossieToBigQuery(field.sql);
+      if ('sql' in res) lone = loneColumn(sqlWithoutComments(res.sql));
+    } else {
+      const c = soleColumn(field.sql, OSSIE_SQL);
+      if (c?.qualifier === undefined) lone = c?.name;
+    }
+  } else if (target === 'BIGQUERY') {
+    const sql = bigQueryTranslation(field, entityNames);
+    if (sql !== undefined) lone = loneColumn(sqlWithoutComments(sql));
+  }
   return lone !== undefined && lowerAscii(lone) === lowerAscii(col);
 }
 
@@ -272,6 +291,7 @@ function createOssie03Context(
   const stub: SemanticModel = {name: '', relationships: [], metrics: [], ...model, entities};
   const fieldNamesByEntity = declaredFieldNames(stub);
   const resolved = fieldsByEntity(stub);
+  const word = entityWord(model);
   const profileInfo = [...new Set([...(model.profiles ?? []), ...(extraProfiles ?? [])])]
       .map(p => ({p, ...profileTranspileTargets(p, model, sourceDialects)}));
   const bqProfiles = profileInfo.filter(x => x.targets.includes('BIGQUERY')).map(x => x.p);
@@ -286,6 +306,65 @@ function createOssie03Context(
     }
     return byEntity;
   };
+  const fieldBoundToColumnFor = (
+      owner: Entity, excludedMetrics: readonly string[], target: string) => {
+    const runsMetric = (p: ProfileSpec) =>
+        !excludedEntitiesOf(p, entityByName).has(owner.name) &&
+        p.metricsExclude !== '*' &&
+        !excludedMetrics.some(m => (p.metricsExclude ?? []).includes(m));
+    const activeKnown = target === 'SPANNER' ? spKnownProfiles.filter(runsMetric) :
+        target === 'BIGQUERY' ? bqProfiles.filter(runsMetric) : [];
+    const activeUnread = target === 'SPANNER' ? spUnreadProfiles.filter(runsMetric) : [];
+    const ownerResolved = resolved.get(owner.name);
+    const ancestors = ancestorsOf(owner.name, entityByName);
+    const optimistic = optimisticSpanner && target === 'SPANNER';
+    const ownerSrc = writtenSource(owner).trim();
+    const ownerKey = ownerSrc ? dialectLookupKey(ownerSrc) : undefined;
+    const ownerLookedUp = owner.sourceDialect ?? (ownerKey ? sourceDialects?.get(ownerKey) : undefined);
+    const ownerDialect = sourcesDialect({entities: [{...owner, sourceDialect: ownerLookedUp}]});
+    const ownerOnTarget = target === 'BIGQUERY' ?
+        ownerDialect === 'BIGQUERY' :
+        target === 'SPANNER' ?
+        ownerDialect === 'SPANNER' || (!optimistic && ownerDialect === null &&
+            spannerDatabaseOf(ownerSrc) !== undefined && ownerLookedUp === undefined) :
+        ownerDialect === target;
+    return (fieldName: string, col: string): boolean => {
+      const lower = lowerAscii(fieldName);
+      const matches = (p: ProfileSpec) => {
+        const pf = fieldsForProfile(p).get(owner.name)?.get(fieldName);
+        return Boolean(pf && isFieldBound(pf) && fieldMatchesColumn(pf, col, entityNames, target));
+      };
+      const hasActiveProfile = activeKnown.length > 0 || (optimistic && activeUnread.some(matches));
+      if (ownerOnTarget || !hasActiveProfile) {
+        if (owner.excludedFields?.some(n => lowerAscii(n) === lower)) return false;
+        const resolvedField = ownerResolved?.get(fieldName);
+        const modelFields = resolvedField ?
+            [resolvedField] :
+            [owner, ...ancestors].flatMap(x => (x.fields ?? []).filter(f => lowerAscii(f.name) === lower));
+        if (!modelFields.length ||
+            modelFields.some(f => !isFieldBound(f) || !fieldMatchesColumn(f, col, entityNames, target))) {
+          return false;
+        }
+      }
+      for (const p of optimistic ? activeKnown : [...activeKnown, ...activeUnread]) {
+        if (!matches(p)) return false;
+      }
+      return true;
+    };
+  };
+  const sourceColumnResolver = (
+      owner: Entity, fields: NameLookup, excludedMetrics: readonly string[],
+      target: string) => {
+    const boundTo = fieldBoundToColumnFor(owner, excludedMetrics, target);
+    return (col: string): string|undefined => {
+      const same = declaredName(col, false, fields, 'anyCase');
+      if (same !== undefined && boundTo(same, col)) return same;
+      for (const candidate of fields) {
+        if (candidate !== same && boundTo(candidate, col)) return candidate;
+      }
+      return undefined;
+    };
+  };
 
   return {
     entityMetricOpts(
@@ -294,17 +373,7 @@ function createOssie03Context(
       const known = fieldNamesByEntity.get(owner.name)?.names ??
           new NameLookup((owner.fields ?? []).map(f => f.name));
       const hasSourceField = declaredName('source', false, known, 'anyCase') !== undefined;
-      const qualifiedName = `${owner.name}.${metricName}`;
-      const runsMetric = (p: ProfileSpec) =>
-          !excludedEntitiesOf(p, entityByName).has(owner.name) &&
-          p.metricsExclude !== '*' &&
-          !(p.metricsExclude ?? []).includes(qualifiedName);
-      const activeKnown =
-          (target === 'SPANNER' ? spKnownProfiles : bqProfiles).filter(runsMetric);
-      const activeUnread =
-          target === 'SPANNER' ? spUnreadProfiles.filter(runsMetric) : [];
-      const ownerResolved = resolved.get(owner.name);
-      const ancestors = ancestorsOf(owner.name, entityByName);
+      const boundTo = fieldBoundToColumnFor(owner, [`${owner.name}.${metricName}`], target);
       return {
         sourceScope: {
           hasSourceField,
@@ -312,39 +381,14 @@ function createOssie03Context(
           shadowedField: (col: string) => {
             const fieldName = declaredName(col, false, known, 'anyCase');
             if (fieldName === undefined) return undefined;
-            const lower = lowerAscii(fieldName);
-            const matches = (p: ProfileSpec) => {
-              const pf = fieldsForProfile(p).get(owner.name)?.get(fieldName);
-              return Boolean(pf && isFieldBound(pf) && fieldMatchesColumn(pf, col, entityNames, target));
-            };
-            const optimistic = optimisticSpanner && target === 'SPANNER';
-            const ownerSrc = writtenSource(owner).trim();
-            const ownerKey = ownerSrc ? dialectLookupKey(ownerSrc) : undefined;
-            const ownerLookedUp = owner.sourceDialect ?? (ownerKey ? sourceDialects?.get(ownerKey) : undefined);
-            const ownerDialect = sourcesDialect({entities: [{...owner, sourceDialect: ownerLookedUp}]});
-            const ownerOnTarget = target === 'BIGQUERY' ?
-                ownerDialect === 'BIGQUERY' :
-                ownerDialect === 'SPANNER' || (!optimistic && ownerDialect === null &&
-                    spannerDatabaseOf(ownerSrc) !== undefined && ownerLookedUp === undefined);
-            const hasActiveProfile = activeKnown.length > 0 || (optimistic && activeUnread.some(matches));
-            if (ownerOnTarget || !hasActiveProfile) {
-              const resolvedField = ownerResolved?.get(fieldName);
-              const modelFields = resolvedField ?
-                  [resolvedField] :
-                  [owner, ...ancestors].flatMap(x => (x.fields ?? []).filter(f => lowerAscii(f.name) === lower));
-              if (modelFields.some(f => !isFieldBound(f) || !fieldMatchesColumn(f, col, entityNames, target))) {
-                return fieldName;
-              }
-            }
-            for (const p of optimistic ? activeKnown : [...activeKnown, ...activeUnread]) {
-              if (!matches(p)) return fieldName;
-            }
-            return undefined;
+            return boundTo(fieldName, col) ? undefined : fieldName;
           },
         },
       };
     },
-    modelMetricOpts(): OssieTranslateOptions {
+    modelMetricOpts(
+        metricName?: string,
+        target: OssieTarget = DEFAULT_TARGET): OssieTranslateOptions {
       return {
         modelScope: {
           entities: entityLookup,
@@ -359,16 +403,172 @@ function createOssie03Context(
           const entityName = declaredName(entityPart.name, entityPart.quoted, entityLookup, 'upper');
           const entity = entityName !== undefined ? entityByName.get(entityName) : undefined;
           const metrics = entity?.metrics ?? [];
-          const metricName = declaredName(metricPart.name, metricPart.quoted, metrics.map(m => m.name), 'upper');
-          const metric = metricName !== undefined ? metrics.find(m => m.name === metricName) : undefined;
-          if (!entity || metricName === undefined || metric?.sql === undefined) return undefined;
+          const emName = declaredName(metricPart.name, metricPart.quoted, metrics.map(m => m.name), 'upper');
+          const metric = emName !== undefined ? metrics.find(m => m.name === emName) : undefined;
+          if (!entity || emName === undefined || metric?.sql === undefined) return undefined;
           const fields = fieldNamesByEntity.get(entity.name)?.names ??
               new NameLookup((entity.fields ?? []).map(f => f.name));
-          return {entity: entity.name, metric: metricName, sql: metric.sql, fields};
+          const hasSourceField = declaredName('source', false, fields, 'anyCase') !== undefined;
+          const excluded = metricName !== undefined ?
+              [`${entity.name}.${emName}`, metricName] :
+              [`${entity.name}.${emName}`];
+          return {
+            entity: entity.name,
+            metric: emName,
+            sql: metric.sql,
+            fields,
+            hasSourceField,
+            word,
+            resolveSourceColumn: sourceColumnResolver(entity, fields, excluded, target),
+          };
         },
       };
     },
+    sourceColumnResolver,
+    entityByName,
+    fieldNamesByEntity,
   };
+}
+
+/**
+ * Returns the explanation and actionable fix when a model-level metric's `sql`
+ * calls `AGG(entity.metric)` whose referenced entity-scoped metric reads
+ * `source.<column>` and no dialect in `dialects` has a field on `entity` bound
+ * directly to `<column>` (or `entity` has a field named `source`), or undefined
+ * when every `source.<column>` resolves to a field.
+ */
+export function unboundAggSourceAdvice(
+    metric: Pick<Field, 'sql'>, model: Ossie03Model,
+    dialects: string|readonly string[], excludeChoice: string,
+    opts?: {
+      metricName?: string;
+      profiles?: readonly ProfileSpec[];
+      appliedModel?: Ossie03Model;
+      assumed?: boolean;
+      sourceDialects?: ReadonlyMap<string, string>;
+      entityMetrics?: EntityMetricsIndex;
+    }): string|undefined {
+  const targets = typeof dialects === 'string' ? [dialects] : dialects;
+  if (!metric.sql || !model.entities?.length || !targets.length) return undefined;
+  const refs = ossieAggMetricRefs(
+      metric.sql, opts?.entityMetrics ?? entityMetricsIndex(model.entities));
+  if (!refs.length) return undefined;
+  const baseEntities = model.entities;
+  const baseByName = new Map(baseEntities.map(e => [e.name, e]));
+  const baseFieldNames = declaredFieldNames({
+    name: '', relationships: [], metrics: [], ...model, entities: baseEntities,
+  });
+  const parsedRefs: Array<{
+    entity: Entity;
+    emName: string;
+    sourceCols: readonly {name: string}[];
+    hasSourceField: boolean;
+  }> = [];
+  for (const ref of refs) {
+    const entity = baseByName.get(ref.entity);
+    const em = entity?.metrics?.find(m => m.name === ref.metric);
+    const parsed = entity && em?.sql ? ossieColumns(em.sql, true) : undefined;
+    const sourceCols = parsed?.columns.filter(
+        c => c.qualifier !== undefined &&
+            ossieSourceQualifierMatches({name: c.qualifier, quoted: c.quotedQualifier}));
+    if (!entity || !em || !sourceCols?.length) continue;
+    const fields = baseFieldNames.get(entity.name)?.names ??
+        new NameLookup((entity.fields ?? []).map(f => f.name));
+    parsedRefs.push({
+      entity,
+      emName: em.name,
+      sourceCols,
+      hasSourceField: declaredName('source', false, fields, 'anyCase') !== undefined,
+    });
+  }
+  if (!parsedRefs.length) return undefined;
+  const word = entityWord(model);
+
+  const shadowed: Array<{entity: string; metric: string; col: string}> = [];
+  const seenShadow = new Set<string>();
+  for (const r of parsedRefs) {
+    if (!r.hasSourceField) continue;
+    const key = `${r.entity.name}\0${r.emName}`;
+    if (seenShadow.has(key)) continue;
+    seenShadow.add(key);
+    shadowed.push({entity: r.entity.name, metric: r.emName, col: r.sourceCols[0].name});
+  }
+  if (shadowed.length) {
+    const refsText = listed(shadowed.map(
+        s => `AGG(${s.entity}.${s.metric}) references 'source.${s.col}' on ${word} '${s.entity}'`));
+    const fixTargets = listed(shadowed.map(s => `'${s.entity}.${s.metric}'`));
+    return `${refsText}, where field 'source' takes precedence over the source qualifier, so fix ${fixTargets}`;
+  }
+
+  const useApplied = (t: string) =>
+      (t !== 'BIGQUERY' && t !== 'SPANNER') || targets.length > 1 || Boolean(opts?.assumed);
+  let baseCtx: ReturnType<typeof createOssie03Context>|undefined;
+  let appliedCtx: ReturnType<typeof createOssie03Context>|undefined;
+  const getBaseCtx = () =>
+      baseCtx ??= createOssie03Context(model, opts?.profiles, opts?.sourceDialects);
+  const getAppliedCtx = () =>
+      appliedCtx ??= createOssie03Context(
+          {...(opts?.appliedModel ?? model), profiles: undefined},
+          undefined, opts?.sourceDialects);
+
+  const groups = new Map<string, {entity: string; calls: string[]; cols: string[]; seenCols: Set<string>}>();
+  for (const r of parsedRefs) {
+    const excluded = opts?.metricName !== undefined ?
+        [`${r.entity.name}.${r.emName}`, opts.metricName] :
+        [`${r.entity.name}.${r.emName}`];
+    const resolvers = targets.map(t => {
+      const ctx = useApplied(t) ? getAppliedCtx() : getBaseCtx();
+      const targetEntity = ctx.entityByName.get(r.entity.name);
+      if (!targetEntity) return () => undefined;
+      const targetFields = ctx.fieldNamesByEntity.get(targetEntity.name)?.names ??
+          new NameLookup((targetEntity.fields ?? []).map(f => f.name));
+      return ctx.sourceColumnResolver(targetEntity, targetFields, excluded, t);
+    });
+    const missing: string[] = [];
+    const seen = new Set<string>();
+    for (const c of r.sourceCols) {
+      const key = lowerAscii(c.name);
+      if (!seen.has(key) && resolvers.every(resolve => resolve(c.name) === undefined)) {
+        seen.add(key);
+        missing.push(c.name);
+      }
+    }
+    if (!missing.length) continue;
+    let g = groups.get(r.entity.name);
+    if (!g) {
+      g = {entity: r.entity.name, calls: [], cols: [], seenCols: new Set()};
+      groups.set(r.entity.name, g);
+    }
+    const call = `AGG(${r.entity.name}.${r.emName})`;
+    if (!g.calls.includes(call)) g.calls.push(call);
+    for (const col of missing) {
+      const key = lowerAscii(col);
+      if (!g.seenCols.has(key)) {
+        g.seenCols.add(key);
+        g.cols.push(col);
+      }
+    }
+  }
+  if (!groups.size) return undefined;
+  const dialectList = targets.map(t => `'${t}'`).join(', ');
+  const expr = `${article(targets[0])} ${dialectList} or 'ANSI_SQL' expression`;
+  const groupList = [...groups.values()];
+  if (groupList.length === 1) {
+    const g = groupList[0];
+    const many = g.cols.length > 1;
+    const cols = listed(g.cols.map(c => `'${c}'`));
+    return `${listed(g.calls)} ${g.calls.length > 1 ? 'reference' : 'references'} source ${
+        many ? 'columns' : 'column'} ${cols} on ${word} '${g.entity}' without ${
+        many ? 'fields' : 'a field'} bound directly to ${many ? 'them' : 'it'}, so bind ${
+        many ? 'fields' : 'a field'} directly to ${cols} on '${g.entity}' ` +
+        `across active bindings and give this metric ${expr}, or ${excludeChoice}`;
+  }
+  const refsSummary = listed(groupList.map(g =>
+      `${listed(g.calls)} ${g.calls.length > 1 ? 'reference' : 'references'} source ${
+          g.cols.length > 1 ? 'columns' : 'column'} ${listed(g.cols.map(c => `'${c}'`))} on ${word} '${g.entity}'`));
+  const bindSummary = listed(groupList.map(g => `${listed(g.cols.map(c => `'${c}'`))} on '${g.entity}'`));
+  return `${refsSummary} without fields bound directly to them, so bind fields directly to ${
+      bindSummary} across active bindings and give this metric ${expr}, or ${excludeChoice}`;
 }
 
 /**
@@ -431,9 +631,10 @@ export async function transpileModel(
   }
   for (const {metric: m, owner, qualifiedName} of allMetrics(clone)) {
     for (const t of defaultTargets) {
+      const ossieTarget: OssieTarget = t === 'SPANNER' ? 'SPANNER' : DEFAULT_TARGET;
       add(m, `metric '${qualifiedName}'`, t,
-          owner ? ctx03.entityMetricOpts(owner, m.name, t === 'SPANNER' ? 'SPANNER' : DEFAULT_TARGET) :
-                  ctx03.modelMetricOpts());
+          owner ? ctx03.entityMetricOpts(owner, m.name, ossieTarget) :
+                  ctx03.modelMetricOpts(m.name, ossieTarget));
     }
   }
   for (const p of clone.profiles ?? []) {
@@ -550,7 +751,7 @@ function metricOssieOpts(
     const mCtx = createOssie03Context(
         ctx.model, ctx.profiles, ctx.sourceDialects, ctx.optimisticSpanner);
     return ctx.owner ? mCtx.entityMetricOpts(ctx.owner, ctx.metricName, target) :
-                       mCtx.modelMetricOpts();
+                       mCtx.modelMetricOpts(ctx.metricName, target);
   }
   return {};
 }

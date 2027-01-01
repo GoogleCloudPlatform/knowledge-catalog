@@ -24,7 +24,7 @@ import {GraphElement, resolveKeyFieldColumn} from './graph_ddl';
 import {Action, ActionParameter, allMetrics, CANONICAL_DATA_TYPES, checkedJoinSides, Constraint, coversKey, DATA_TYPES, Entity, Executor, expressionDialectFor, expressionForDialect, Field, FIELD_DEFINITION_KEYS, hasUsableKey, isFieldBound, matchesKey, Metric, ProfileSpec, referencedSide, SemanticModel, SQL_EXECUTOR_VERBS} from './ir';
 import {actionEntryId} from './kc_actions';
 import {constraintEntryId} from './kc_constraints';
-import {article, databaseOf, dialectLookupKey, entitiesWord, entityWord, FLAVOR_PLACEMENT, flavorOf, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, uncoveredJoinMessage, undefinedEndpointProblem, writtenSource} from './loader';
+import {article, databaseOf, dialectLookupKey, entitiesWord, entityWord, FLAVOR_PLACEMENT, flavorOf, HALF_BOUND_JOIN_PROBLEM, joinLengthProblem, listed, LoadedModel, plural, SemanticModelError, uncoveredJoinMessage, undefinedEndpointProblem, verifiedSourceDialects, writtenSource} from './loader';
 import {declaredName, lowerAscii, MAX_BIGQUERY_DESCRIPTION, MAX_BIGQUERY_EXTENSION_VALUE, MAX_BIGQUERY_SYNONYM_COUNT, MAX_BIGQUERY_SYNONYM_LENGTH, MAX_ENTRY_DESCRIPTION, NameKind, NameLookup, nameProblem, overlongFileNameError} from './names';
 import {bindScalar, followedBy, storeCodeFor, storeDefaultError, storeMessage} from './parameters';
 import {DeclaredConcept, declaredConceptFields, declaredFieldNames, EntityFieldNames, InheritanceError, resolveInheritance, survivingModel} from './resolve_inheritance';
@@ -110,7 +110,8 @@ export function validatePushRequirements(
     if (deployInfo.bigQuery.length > 0) {
       errors.push(...measurePlacementErrors(
           model, document, flaggedMetrics, opts.transpileOutcomes,
-          opts.load?.siblingProfiles?.get(document)));
+          opts.load?.siblingProfiles?.get(document),
+          verifiedSourceDialects(opts.load)));
     }
 
     // An action reaches Knowledge Catalog only, so most checks are
@@ -460,13 +461,14 @@ function measurePlacementErrors(
     model: SemanticModel, document: string,
     alreadyFlagged: ReadonlySet<string>,
     outcomes?: TranspileOutcomes,
-    profiles?: readonly ProfileSpec[]): string[] {
+    profiles?: readonly ProfileSpec[],
+    sourceDialects?: ReadonlyMap<string, string>): string[] {
   return placementProblems(model, document, alreadyFlagged, (metric, owner) => {
            const advice = transpileAdvice(
                model, document, metric, outcomes,
-               {owner, metricName: metric.name, profiles});
+               {owner, metricName: metric.name, profiles, sourceDialects});
            return advice ? `, or ${advice}` : '';
-         }).map(p => p.problem);
+         }, profiles, sourceDialects).map(p => p.problem);
 }
 
 // Checks that the model file's tables are all in one database, as a profile's
@@ -687,22 +689,36 @@ function unboundGraphFields(model: SemanticModel): string|undefined {
                         .map(f => ({entity: e.name, field: f.name})))
       .filter(i => !reported.has(`${i.entity}.${i.field}`));
   if (!items.length) return undefined;
+  const word = entityWord(model);
   const fields = items.map(i => `'${i.entity}.${i.field}'`);
   const many = fields.length > 1;
   const keyJoinRoles = keyAndJoinFieldRoles(
       model, declaredFieldNames(model), undefined, undefined,
       flavorOf(model.version) === 'ossie');
-  const excludable = items
-      .filter(i => !keyJoinRoles.get(i.entity)?.has(i.field))
-      .map(i => `'${i.entity}.${i.field}'`);
-  const excludeHint = excludable.length === items.length ?
-      `, or use a named profile that lists ${many ? 'them' : 'it'} in 'fields_exclude'` :
-      excludable.length ?
-      `, or use a named profile that lists ${listed(excludable)} in ` +
-          `'fields_exclude'; a profile cannot exclude a key or join field` : '';
+  const excludable = items.filter(i => !keyJoinRoles.get(i.entity)?.has(i.field));
+  let excludeHint = '';
+  if (excludable.length) {
+    const byEntity = new Map<string, string[]>();
+    for (const i of excludable) {
+      const list = byEntity.get(i.entity) ?? [];
+      list.push(`'${i.field}'`);
+      byEntity.set(i.entity, list);
+    }
+    const groups = [...byEntity].map(([entity, names]) =>
+        byEntity.size === 1 ?
+            `${listed(names)} in 'fields_exclude' on ${word} '${entity}'` :
+            `${listed(names)} on ${word} '${entity}'`);
+    const where = byEntity.size === 1 ?
+        groups[0] :
+        `${listed(groups)} in 'fields_exclude'`;
+    const keyNote = excludable.length < items.length ?
+        '; a profile cannot exclude a key or join field' :
+        '';
+    excludeHint = `, or use a named profile that lists ${where}${keyNote}`;
+  }
   return `which leave ${many ? 'fields' : 'field'} ${
              listed(fields)} without an expression; a graph deployment ` +
-      `needs every field of a concrete leaf entity bound. Give ${
+      `needs every field of a concrete leaf ${word} bound. Give ${
              many ? 'each field' : 'the field'} an expression${excludeHint}.`;
 }
 
