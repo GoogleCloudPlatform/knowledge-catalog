@@ -707,7 +707,11 @@ function transpileWith(
       const oddName = quotedNames(tree).some(n => /[`\\]/.test(n)) &&
           'a name that holds a backtick or a backslash';
       const unknown = misreadToken(engine, source, read) ?? (oddName ||
-          (tree ? named() : 'a text it cannot read as one expression'));
+          (tree ? named() ??
+              (hasDroppedIf(engine, text, read, tree) ?
+                   "an unquoted 'if' identifier in this position" :
+                   undefined) :
+                  'a text it cannot read as one expression'));
       if (unknown) return {id: r.id, error: `kcmd does not translate ${unknown}`};
       if (spanner) repaired = spannerForBigQuery(engine, tree);
     }
@@ -812,13 +816,43 @@ function engineTranslation(
 }
 
 // Whether the engine reads `code`, a text without comments in its dialect
-// `read`, alone as another kind of node than the expression it reads after
-// SELECT. A text that starts with a statement word reads alone as that
-// statement.
+// `read`, alone as another kind of node than the expression it reads inside
+// `SELECT (...)`. Wrapping in parentheses prevents SELECT modifiers (such as
+// ALL, DISTINCT, or MySQL HIGH_PRIORITY) from being stripped as query clauses.
 function readsAsStatement(engine: PolyglotEngine, code: string, read: string): boolean {
   const kind = (node: any) => Object.keys(node ?? {})[0];
-  const selected = kind((engine.parse(`SELECT ${code}`, read).ast?.[0] as any)?.select?.expressions?.[0]);
+  const sel = (engine.parse(`SELECT (\n${code}\n)`, read).ast?.[0] as any)?.select?.expressions?.[0];
+  const selected = sel?.paren ? kind(sel.paren.this) : undefined;
   return selected !== undefined && kind(engine.parse(code, read).ast?.[0]) !== selected;
+}
+
+// Counts unqualified, unquoted `if` column nodes in `node`.
+function bareIfColumns(node: unknown): number {
+  if (!node || typeof node !== 'object') return 0;
+  if (Array.isArray(node)) return node.reduce((n, v) => n + bareIfColumns(v), 0);
+  const obj = node as Record<string, any>;
+  if (obj.column) {
+    return !obj.column.table && !obj.column.name?.quoted &&
+        String(obj.column.name?.name).toLowerCase() === 'if' ? 1 : 0;
+  }
+  return Object.values(obj).reduce((n, v) => n + bareIfColumns(v), 0);
+}
+
+// Reports true when `text` (read in `read`) has an unquoted bare `if` token
+// that the parser dropped instead of keeping as a column reference.
+// For example, `if + 1`, `if - qty`, and `SUM(if + 1)` drop `if`.
+function hasDroppedIf(
+    engine: PolyglotEngine, text: string, read: string, tree: unknown): boolean {
+  const tokens = engine.tokenize(text, read).tokens ?? [];
+  let bareIfTokens = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i].token_type !== 'IF') continue;
+    const prev = tokens[i - 1]?.token_type;
+    const next = tokens[i + 1]?.token_type;
+    if (prev === 'DOT' || next === 'DOT' || next === 'L_PAREN') continue;
+    bareIfTokens++;
+  }
+  return bareIfTokens > 0 && bareIfColumns(tree) < bareIfTokens;
 }
 
 // The text after the comments that start `sql`, in the engine's dialect
@@ -842,11 +876,13 @@ function sqlComments(engine: PolyglotEngine, sql: string, read: string):
 // the source, and the engine reads it as the part. A function is read by the
 // dialect's table, so Databricks' dateadd(d, 7) has no part. A SPANNER text,
 // which the engine reads as BigQuery's SQL, names its date parts last.
-// MySQL runs the SQL in a /*! comment, which the engine keeps as a comment, and
-// reads a /*+ comment as an optimizer hint. MySQL and Databricks keep the
-// backslash of \% and \_ in a string, which LIKE reads as a literal % or _,
-// and the engine drops it. Databricks reads 'it''s' as two strings joined,
-// and the engine as one string with a quote.
+// MySQL runs the SQL in a /*! comment, which the engine keeps as a comment,
+// reads a /*+ comment as an optimizer hint, and reads unquoted 0b[01]+ as a
+// bit-value literal, which the engine reads as a column identifier. MySQL,
+// Databricks, and Snowflake regular strings refuse backslash escapes outside
+// COMMON_BACKSLASH_ESCAPES (such as \0, \Z, \q, \d, \x, \u, \f, \v, \a, \?,
+// \101, \%, \_, or a backslash before a line break). Databricks reads 'it''s'
+// as two strings joined, and the engine reads it as one string with a quote.
 function misreadToken(engine: PolyglotEngine, sql: string, read: string):
     string|undefined {
   const tokens = engine.tokenize(sql, read).tokens ?? [];
@@ -863,22 +899,49 @@ function misreadToken(engine: PolyglotEngine, sql: string, read: string):
   const quoted = read === 'bigquery' ? undefined :
       tokens.map((t, i) => t.token_type === 'QUOTED_IDENTIFIER' ? partFunction(i) : undefined).find(f => f);
   if (quoted) return `${quoted} with a quoted part`;
-  if (read !== 'mysql' && read !== 'databricks') return undefined;
+  if (read !== 'mysql' && read !== 'databricks' && read !== 'snowflake') return undefined;
   const chars = [...sql];
-  for (const t of tokens) {
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
     const comments = [...t.comments, ...t.trailing_comments];
     if (read === 'mysql' && comments.some(c => c.startsWith('/*!'))) {
       return 'a MySQL executable comment';
     }
     if (read === 'mysql' && t.token_type === 'HINT') return 'a MySQL optimizer hint';
     const written = chars.slice(t.span.start, t.span.end).join('');
-    if (t.token_type.endsWith('STRING') && /(^|[^\\])(\\\\)*\\[%_]/.test(written)) {
-      return `a string with ${/\\%/.test(written) ? '\\%' : '\\_'}`;
+    if (read === 'mysql' && t.token_type === 'IDENTIFIER' &&
+        tokens[i - 1]?.token_type !== 'DOT' && /^0b[01]+$/.test(written)) {
+      return 'a bit string literal';
+    }
+    if (t.token_type === 'STRING' && written.length >= 2) {
+      const bad = incompatibleBackslashEscape(written.slice(1, -1));
+      if (bad !== undefined) {
+        return /[\r\n]/.test(bad) ?
+            'a string with a backslash before a line break' :
+            `a string with \\${bad}`;
+      }
     }
     if (read === 'databricks' && t.token_type.endsWith('STRING') &&
         written.slice(1, -1).includes("''")) {
       return "a string with ''";
     }
+  }
+  return undefined;
+}
+
+// Backslash escapes with identical meaning in MySQL, Databricks, Snowflake,
+// and BigQuery.
+const COMMON_BACKSLASH_ESCAPES = new Set(['\\', "'", '"', 'b', 'n', 'r', 't']);
+
+// First backslash escape code point in regular string body `inner` outside
+// COMMON_BACKSLASH_ESCAPES.
+function incompatibleBackslashEscape(inner: string): string|undefined {
+  const chars = [...inner];
+  for (let i = 0; i < chars.length; i++) {
+    if (chars[i] !== '\\') continue;
+    if (i + 1 >= chars.length) return '\\';
+    const next = chars[++i];
+    if (!COMMON_BACKSLASH_ESCAPES.has(next)) return next;
   }
   return undefined;
 }
@@ -995,9 +1058,57 @@ const CAST_TYPES = lookup({
 // NUMERIC, which is exact as in the sources.
 const LITERALS = new Set(['string', 'number', 'date']);
 
-// A date as BigQuery reads it in a DATE literal or a cast to DATE. PostgreSQL
-// also reads other forms, such as 2024/03/15, and ignores a time of day.
-const PLAIN_DATE = /^\d{4}-\d\d?-\d\d?$/;
+// Reports true when `(year, month, day)` is a Gregorian date in 0001..9999.
+function isValidCalendarDate(year: number, month: number, day: number): boolean {
+  if (year < 1 || year > 9999 || month < 1 || month > 12 || day < 1) return false;
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  return day <= [0, 31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month];
+}
+
+// Reports true when `text` is a valid BigQuery DATE string (`YYYY-[M]M-[D]D`).
+function isValidPlainDate(text: string): boolean {
+  const m = /^(\d{4})-(\d\d?)-(\d\d?)$/.exec(text);
+  return !!m && isValidCalendarDate(Number(m[1]), Number(m[2]), Number(m[3]));
+}
+
+// Reports true when `text` matches BigQuery DATETIME string parsing
+// (`YYYY-[M]M-[D]D` with optional `[ Tt][H]H:[M]M:[S]S[.DDDDDD]`, no timezone,
+// seconds 0..59). Lowercase `t` is accepted only when `allowLowerT` is true.
+function isValidPlainDatetime(text: string, allowLowerT: boolean): boolean {
+  const m = /^(\d{4})-(\d\d?)-(\d\d?)(?:([ Tt])(\d\d?):(\d\d?):(\d\d?)(?:\.\d{1,6})?)?$/.exec(text);
+  if (!m || !isValidCalendarDate(Number(m[1]), Number(m[2]), Number(m[3]))) return false;
+  if (m[4] === undefined) return true;
+  if (m[4] === 't' && !allowLowerT) return false;
+  return Number(m[5]) <= 23 && Number(m[6]) <= 59 && Number(m[7]) <= 59;
+}
+
+// Reports true when PostgreSQL (under UTC) and BigQuery `CAST(... AS TIMESTAMP)`
+// read `text` as the same instant. Accepts a valid date with optional time
+// (seconds required, at most 6 fractional digits) and an optional UTC marker or
+// ISO-8601 numeric offset in `[-14:00, +14:00]` inside `0001-01-01..9999-12-31`
+// UTC. Refuses POSIX `UTC+/-` offsets, space-separated offsets, and named or
+// abbreviated time zones.
+function isValidPostgresTimestamp(text: string): boolean {
+  const m = /^(\d{4})-(\d\d?)-(\d\d?)(?:[ Tt](\d\d?):(\d\d?):(\d\d?)(?:\.\d{1,6})?(.*))?$/.exec(text);
+  if (!m) return false;
+  const [year, month, day] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (!isValidCalendarDate(year, month, day)) return false;
+  if (m[4] === undefined) return true;
+  const [h, min, sec] = [Number(m[4]), Number(m[5]), Number(m[6])];
+  if (h > 23 || min > 59 || sec > 59) return false;
+  const tz = m[7];
+  let offsetSec = 0;
+  if (tz !== '' && tz !== 'Z' && tz !== 'z' && tz !== ' UTC') {
+    const om = /^([+-])(\d{2})(?::?(\d{2}))?$/.exec(tz);
+    if (!om) return false;
+    const [oh, omin] = [Number(om[2]), om[3] ? Number(om[3]) : 0];
+    if (oh > 14 || omin > 59 || oh * 60 + omin > 840) return false;
+    offsetSec = (om[1] === '-' ? -1 : 1) * (oh * 3600 + omin * 60);
+  }
+  const utcSec = h * 3600 + min * 60 + sec - offsetSec;
+  return !(year === 1 && month === 1 && day === 1 && utcSec < 0) &&
+      !(year === 9999 && month === 12 && day === 31 && utcSec >= 86400);
+}
 
 // BigQuery's name for each date part import translates in EXTRACT, DATE_PART,
 // DATE_TRUNC, DATEDIFF and functions such as YEAR(d), which the source writes
@@ -1965,8 +2076,7 @@ function canonicalDate(node: any, datetime: boolean): boolean {
   const m = /^(\d{4})-(\d\d)-(\d\d)(?: (\d\d):(\d\d):(\d\d)(?:\.\d{1,6})?)?$/.exec(text ?? '');
   if (!m || (m[4] !== undefined && !datetime)) return false;
   const [y, mo, d, h = 0, mi = 0, se = 0] = m.slice(1, 7).filter(p => p !== undefined).map(Number);
-  const days = new Date(Date.UTC(y, mo, 0)).getUTCDate();
-  return y >= 1 && mo >= 1 && mo <= 12 && d >= 1 && d <= days && h <= 23 && mi <= 59 && se <= 59;
+  return isValidCalendarDate(y, mo, d) && h <= 23 && mi <= 59 && se <= 59;
 }
 
 // The type of `node`, a MySQL date or time, for a message: its visible type,
@@ -2156,8 +2266,7 @@ function dateText(node: any): boolean {
   const parts = /^(\d{4})-(\d\d?)-(\d\d?)(?:[ T](\d\d?):(\d\d?):(\d\d?))?$/.exec(text ?? '');
   if (!parts) return false;
   const [y, mo, d, h = 0, mi = 0, se = 0] = parts.slice(1).filter(p => p !== undefined).map(Number);
-  const days = new Date(Date.UTC(y, mo, 0)).getUTCDate();
-  return y >= 1000 && mo >= 1 && mo <= 12 && d >= 1 && d <= days && h <= 23 && mi <= 59 && se <= 59;
+  return y >= 1000 && isValidCalendarDate(y, mo, d) && h <= 23 && mi <= 59 && se <= 59;
 }
 
 // The row in `table` of `node`, a source value beside an INTERVAL, when it is
@@ -2610,11 +2719,16 @@ function nextNodes(kind: string, value: any, read: string):
     const spanner = spannerNodes(kind, value, prefix);
     if (spanner) return spanner;
   }
+  if (kind === 'boolean' && read === 'tsql') {
+    // SQL Server has no TRUE/FALSE boolean literals; unquoted `true` and
+    // `false` name columns in T-SQL, while the engine rewrites them to 1 and 0.
+    return value.value ? 'TRUE' : 'FALSE';
+  }
   if (kind === 'literal') {
     if (value.literal_type === 'number' && !numberFits(value.value)) {
       return `the number ${value.value}`;
     }
-    if (value.literal_type === 'date' && !PLAIN_DATE.test(value.value)) {
+    if (value.literal_type === 'date' && !isValidPlainDate(value.value)) {
       return `DATE '${value.value}'`;
     }
     const type = value.literal_type.replaceAll('_', ' ');
@@ -2690,12 +2804,22 @@ function castProblem(kind: string, value: any, read: string): string|undefined {
   if (kind === 'try_cast' && read === 'snowflake' && ['timestamp', 'TIMESTAMPNTZ'].includes(type)) {
     return `TRY_CAST to ${typeName(type, read)}`;
   }
-  if (type !== 'date') return undefined;
   const b = bare(value.this);
   const text = b?.literal?.literal_type === 'string' ? b.literal.value : undefined;
-  if (text !== undefined && !PLAIN_DATE.test(text)) return `${name} to DATE of '${text}'`;
-  return text === undefined && (kind !== 'cast' || read === 'databricks') ?
-      `${name} to DATE of ${valueName(b)}` : undefined;
+  if (type === 'date') {
+    if (text !== undefined && !isValidPlainDate(text)) return `${name} to DATE of '${text}'`;
+    return text === undefined && (kind !== 'cast' || read === 'databricks') ?
+        `${name} to DATE of ${valueName(b)}` : undefined;
+  }
+  if (read === 'spanner' || text === undefined) return undefined;
+  if ((type === 'timestamp' || type === 'TIMESTAMPNTZ') &&
+      !isValidPlainDatetime(text, read === 'postgresql')) {
+    return `${name} to ${typeName(type, read)} of '${text}'`;
+  }
+  if (type === 'timestamptz' && !isValidPostgresTimestamp(text)) {
+    return `${name} to ${typeName(type, read)} of '${text}'`;
+  }
+  return undefined;
 }
 
 // Whether BigQuery reads `text`, a number literal, as the source does: an
@@ -3722,7 +3846,7 @@ function withPlainDates(node: any): unknown {
   const date = (n: any) => {
     const cast = bare(n)?.cast;
     const text = castType(cast?.to) === 'date' ? cast.this?.literal : undefined;
-    return text?.literal_type === 'string' && PLAIN_DATE.test(text.value) ?
+    return text?.literal_type === 'string' && isValidPlainDate(text.value) ?
         {literal: text} : undefined;
   };
   if (!compared.some(date) || compared.every(n => date(n) || bare(n)?.literal)) {
