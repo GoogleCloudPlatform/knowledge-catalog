@@ -27,8 +27,9 @@ export class SemanticModelSource implements CatalogSource {
   readonly entryGroup: string;
 
   constructor(type: string, name: string) {
-    const [project, location, entryGroup] = name.split('.');
-    if (!project || !location || !entryGroup) {
+    const parts = name.split('.');
+    const [project, location, entryGroup] = parts;
+    if (!project || !location || !entryGroup || parts.length !== 3) {
       throw new Error(
           'Semantic model scope must be in format <projectId>.<locationId>.<entryGroupId>');
     }

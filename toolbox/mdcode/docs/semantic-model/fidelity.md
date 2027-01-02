@@ -638,9 +638,13 @@ bound directly to that same column still translates. `kcmd import --input
 first-party` currently rejects any named profile with non-empty
 `entities_exclude` and writes no files. On model-level metrics,
 `AGG(entity.metric)` expands to the entity-scoped metric's translated `sql` for
-the active target (failing with a warning when the referenced metric is missing,
-lacks top-level `sql`, references no field of its entity, or has untranslatable
-`sql`). A text that holds a construct with no direct form stays untranslated,
+the active target. Inside an expanded metric, `source.<column>` rewrites to
+`entity.<field>` when the entity declares or inherits a field bound directly to
+`<column>` across the active target bindings, unless the entity declares or
+inherits a field named `source`. Expansion fails with a warning when the
+referenced metric is missing, lacks top-level `sql`, references no field of its
+entity, reads an unmapped `source.<column>`, or has untranslatable `sql`. A text
+that holds a construct with no direct form stays untranslated,
 and the warning names the construct. On Spanner GoogleSQL, import uses explicit
 UTC semantics for date and timestamp constructs, casts string arguments in date
 functions, rewrites `LEFT` and `RIGHT` to `SUBSTRING` forms, propagates `DATE`,

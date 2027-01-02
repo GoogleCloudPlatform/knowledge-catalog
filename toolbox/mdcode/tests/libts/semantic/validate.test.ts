@@ -3077,17 +3077,16 @@ ${metric && `metrics:\n  - ${metric}\n`}`);
                            'through other fields'}; a deployment needs ` +
       'every field its metrics read bound.';
   // The error for deployment `engine` leaving `fields` without an expression.
-  // With several fields, `each` and `them` give the plural advice.
   const NO_EXPRESSION = (engine: Engine|Engine[], fields: string,
-                         each = 'the field', them = 'it') =>
+                         where: string, each = 'the field') =>
       `${OWN(engine)}which leave ${fields} without an expression; a graph ` +
       'deployment needs every field of a concrete leaf entity bound. Give ' +
-      `${each} an expression, or use a named profile that lists ${them} in ` +
-      "'fields_exclude'.";
+      `${each} an expression, or use a named profile that lists ${where}.`;
   // The error for fields c_name and note, which commerce leaves unbound.
   const NAME_AND_NOTE = (engine: Engine|Engine[]) => NO_EXPRESSION(
-      engine, "fields 'customer.c_name' and 'purchase.note'", 'each field',
-      'them');
+      engine, "fields 'customer.c_name' and 'purchase.note'",
+      "'c_name' on entity 'customer' and 'note' on entity 'purchase' in 'fields_exclude'",
+      'each field');
 
   // Every engine needs the bindings complete. A Spanner deployment of the
   // model file's own bindings deploys no metric, so only the others need the
@@ -3145,7 +3144,8 @@ ${abstract ? '    abstract: true\n' : `    source: ${BQ_TABLE('party')}
     primary_key: [id]
     fields: [{ name: id, expression: ${ansi('id')} }${vip}]
 `);
-    const LABEL = NO_EXPRESSION('bigquery', "field 'vip.label'");
+    const LABEL = NO_EXPRESSION(
+        'bigquery', "field 'vip.label'", "'label' in 'fields_exclude' on entity 'vip'");
     expect(check(parties(true))).toEqual([LABEL]);
     expect(check(parties(false))).toEqual([LABEL]);
     expect(check(parties(true, `, { name: label, expression: ${ansi('v_label')} }`)))
@@ -3181,7 +3181,8 @@ metrics:
     const [NOTE, C_ID] = ['COUNT(customer.note)', 'COUNT(customer.c_id)'];
     const noteInBigQuery = both(NOTE, C_ID);
     // The BigQuery deployment also needs field note bound.
-    const NO_NOTE = NO_EXPRESSION('bigquery', "field 'customer.note'");
+    const NO_NOTE = NO_EXPRESSION(
+        'bigquery', "field 'customer.note'", "'note' in 'fields_exclude' on entity 'customer'");
     expect(check(alloyDb(noteInBigQuery))).toEqual([NO_NOTE]);
     expect(check(alloyDb(noteInBigQuery, {shop: true})))
         .toEqual([NO_NOTE, READS('bigquery', 'm', 'customer.note')]);

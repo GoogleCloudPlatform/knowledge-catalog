@@ -74,6 +74,17 @@ afterEach(() => {
 
 
 describe('init --semantic-model: entry-group provisioning', () => {
+  test.each(['proj.us.sales.extra', 'proj.us.sales.', 'proj.us'])(
+      'rejects malformed scope %s before provisioning or writing files',
+      async (bad) => {
+        const group = spyOn(CatalogClient.prototype, 'createEntryGroup');
+        await expect(init({semanticModel: bad})).rejects.toThrow(
+            'Semantic model scope must be in format <projectId>.<locationId>.<entryGroupId>');
+        expect(group).not.toHaveBeenCalled();
+        expect(fs.existsSync('catalog.yaml')).toBe(false);
+        expect(fs.existsSync('catalog')).toBe(false);
+      });
+
   test(
       'creates the destination entry group and the local layout dir',
       async () => {

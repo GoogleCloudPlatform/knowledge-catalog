@@ -846,6 +846,44 @@ relationships:
     ]);
   });
 
+  test('header prints model name rather than file stem, falling back to stem on load error (b/602257600)', async () => {
+    const renamed = commerce().replace('name: commerce', 'name: m');
+    writeScope({'other.yaml': renamed});
+    expect(await profiles()).toBe(0);
+    expect(logs[0]).toBe("Model 'm' (commerce_eg):");
+
+    // Vanilla model with GOOGLE-block profile in a differently named file.
+    const vanilla = `version: "0.3.0.dev0"
+name: m
+datasets:
+  - name: customer
+    source: bigquery.googleapis.com/projects/acme/datasets/dev/tables/customer
+    primary_key: [c_id]
+    fields:
+      - { name: c_id, expression: ${ansi('c_id')} }
+nonportable_extensions:
+  - vendor_name: GOOGLE
+    data:
+      profiles:
+        - name: prod
+          entities:
+            - name: customer
+              source: bigquery.googleapis.com/projects/acme/datasets/prod/tables/customer
+              fields:
+                - { name: c_id, expression: ${ansi('c_id')} }
+`;
+    logs = [];
+    writeScope({'other.yaml': vanilla});
+    expect(await profiles()).toBe(0);
+    expect(logs[0]).toBe("Model 'm' (commerce_eg):");
+    expect(logs).toContain("  profile 'prod'");
+
+    logs = [];
+    writeScope({'other.yaml': 'version: "0.4.0"\nname: m\n'});
+    expect(await profiles()).toBe(1);
+    expect(logs).toContain("Model 'other' (commerce_eg):");
+  });
+
   // The model file's own bindings are reported as push prunes a deployment
   // that uses them, wherever the report shows them.
   test('reports what the model file\'s own bindings cannot answer', async () => {
@@ -2240,11 +2278,11 @@ relationships:
           'has no expression; a deployment needs every field its metrics ' +
           'read bound.';
       // The error for a graph deployment leaving `field` without one.
-      const unbound = (field: string) =>
-          `${OWN}which leave field '${field}' without an expression; a ` +
+      const unbound = (entity: string, field: string) =>
+          `${OWN}which leave field '${entity}.${field}' without an expression; a ` +
           'graph deployment needs every field of a concrete leaf entity ' +
           'bound. Give the field an expression, or use a named profile that ' +
-          "lists it in 'fields_exclude'.";
+          `lists '${field}' in 'fields_exclude' on entity '${entity}'.`;
       writeScope({
         'commerce.yaml': withMetric(
             `{ name: notes, expression: ${ansi('"COUNT(purchase.note)"')} }`,
@@ -2256,7 +2294,7 @@ relationships:
           .toEqual([]);
       expect(pushed).toEqual({
         code: 1,
-        errors: [unbound('purchase.note'), reads('notes', 'purchase.note')],
+        errors: [unbound('purchase', 'note'), reads('notes', 'purchase.note')],
       });
       expect(await profiles()).toBe(1);
       expect(rejects(section(NO_PROFILES))).toEqual(pushed.errors);

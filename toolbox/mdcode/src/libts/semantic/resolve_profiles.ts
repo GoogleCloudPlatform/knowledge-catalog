@@ -36,7 +36,7 @@ import {DeclaredNames, declaredName, isRegularOssieIdentifier, lowerAscii, NameL
 import {ancestorsOf, declaredFieldNames, EntityFieldNames, InheritanceError, keptAncestorNames, resolveInheritance, survivingModel} from './resolve_inheritance';
 import {columnReferences, columnsForSource, columnsWithoutDialect, entitiesReached, entryQuotedMatch, fieldsReadOn, qualifiedEntitiesIn} from './sql_expr_utils';
 import {EntityMetricsIndex, entityMetricsIndex, loadedSqlEngine, ossieAggMetricRefs, ossieColumns, ossieMetricSql, SqlColumn} from './sql_parser';
-import {bigQueryTranslation, spannerTranslation} from './transpile';
+import {bigQueryTranslation, spannerTranslation, unboundAggSourceAdvice} from './transpile';
 import {documentValue, yamlErrorMessage} from './yaml_options';
 
 // The implicit profile: the inline bindings already in the model document (the
@@ -3350,6 +3350,27 @@ export function validateProfileCompleteness(
               `${at}: metric '${qualifiedName}' has no expression for ${dialect} or ` +
               `ANSI_SQL, and this profile's sources are ${dialect}; ${
                   excludeChoice}, since Spanner has no measures`);
+          continue;
+        }
+        const aggAdvice = !owner ?
+            unboundAggSourceAdvice(m, baseModel, dialect, excludeChoice, {
+              metricName: m.name,
+              profiles: [
+                ...(baseModel.profiles ?? []),
+                ...(opts.siblingProfiles?.get(document) ?? []),
+                profile,
+              ],
+              appliedModel: survivingProfiled,
+              assumed: dialect === 'SPANNER' && !spannerVerified,
+              sourceDialects: verifiedSourceDialects(opts),
+              entityMetrics,
+            }) :
+            undefined;
+        if (aggAdvice) {
+          missingItems.push(metricLabel(qualifiedName));
+          missingDest.push(
+              `${at}: metric '${qualifiedName}' has no expression for ${dialect} or ` +
+              `ANSI_SQL, and this profile's sources are ${dialect}; ${aggAdvice}`);
           continue;
         }
         const advice = dialect === 'BIGQUERY' || spannerVerified ?

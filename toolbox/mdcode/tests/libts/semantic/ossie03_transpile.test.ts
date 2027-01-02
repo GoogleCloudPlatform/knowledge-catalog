@@ -9,6 +9,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as yaml from 'yaml';
 
+import {BigQueryClient} from '../../../src/libts/gcp/bigquery';
 import {ApiContext} from '../../../src/libts/gcp/context';
 import {SpannerClient} from '../../../src/libts/gcp/spanner';
 import {generatePropertyGraph} from '../../../src/libts/semantic/bigquery';
@@ -18,7 +19,7 @@ import {appliedProfileWarnings, applyProfile, applyProfileFile, loadProfileFile,
 import {createSemanticRuntimes} from '../../../src/libts/semantic/runtime/runtime';
 import {generateSpannerPropertyGraph} from '../../../src/libts/semantic/spanner';
 import {loadSqlEngine} from '../../../src/libts/semantic/sql_parser';
-import {bigQueryTranslation, spannerTranslation, transpileModel} from '../../../src/libts/semantic/transpile';
+import {bigQueryTranslation, spannerTranslation, transpileModel, unboundAggSourceAdvice} from '../../../src/libts/semantic/transpile';
 import {validateInlineDialects, validatePushRequirements} from '../../../src/libts/semantic/validate';
 import {importModel, profiles as runProfilesCmd, skillsGenerate} from '../../../src/tool/commands';
 import {CTX, runPush, writeScope} from '../../tool/two_phase/harness';
@@ -1581,5 +1582,429 @@ describe('0.3.0 Spanner --transpile, profiles, shadowing, advice, and CLI wiring
     expect(spannerTranslation(
         loadModels(fs.readFileSync(path.join(dir, 'catalog/EntryGroups/commerce_eg/retail.yaml'), 'utf8')).models[0].entities[0].fields[0],
         ['orders'])).toBeUndefined();
+  });
+
+  test('AGG(dataset.metric) resolves source.<col> via direct fields, respects target/profiles/source field, and gives actionable advice (b/602256795)', async () => {
+    const cases: Array<{
+      label: string;
+      entities: Array<Record<string, unknown>>;
+      profiles?: Array<Record<string, unknown>>;
+      dialects?: Map<string, string>;
+      wantBq?: string;
+      wantSp?: string;
+      warnSubstr?: string;
+    }> = [
+      {
+        label: 'same-named direct field resolves on BigQuery and Spanner',
+        entities: [{name: 'orders', source: BQ('orders'), primary_key: ['id'],
+          fields: [fld('id', {sql: 'o_id'}), fld('qty', {sql: 'qty'})],
+          metrics: [{name: 'q', expression: {sql: 'SUM(source.qty)'}}]}],
+        wantBq: '(SUM(orders.qty))', wantSp: '(SUM(orders.qty))',
+      },
+      {
+        label: 'renamed direct field inherited from concrete supertype resolves source.<col>',
+        entities: [
+          {name: 'base_orders', primary_key: ['id'],
+           fields: [fld('id', {sql: 'id'}), fld('ship_fee', {sql: 'shipping_fee'})]},
+          {name: 'orders', extends: ['base_orders'], primary_key: ['id'],
+           fields: [fld('id', {sql: 'o_id'}), fld('amount', {sql: 'amount'})],
+           metrics: [{name: 'q', expression: {sql: 'SUM(amount) + SUM(source.shipping_fee)'}}]},
+        ],
+        wantBq: '(SUM(orders.amount) + SUM(orders.ship_fee))',
+        wantSp: '(SUM(orders.amount) + SUM(orders.ship_fee))',
+      },
+      {
+        label: 'abstract supertype field bound directly on concrete subtype resolves source.<col>',
+        entities: [
+          {name: 'base', abstract: true, fields: [fld('ship_fee')]},
+          {name: 'orders', extends: ['base'], source: BQ('orders'), primary_key: ['id'],
+           fields: [fld('id', {sql: 'o_id'}), fld('amount', {sql: 'amount'}), fld('ship_fee', {sql: 'shipping_fee'})],
+           metrics: [{name: 'q', expression: {sql: 'SUM(amount) + SUM(source.shipping_fee)'}}]},
+        ],
+        wantBq: '(SUM(orders.amount) + SUM(orders.ship_fee))',
+        wantSp: '(SUM(orders.amount) + SUM(orders.ship_fee))',
+      },
+      {
+        label: 'target-specific field binding resolves only for matching target',
+        entities: [{name: 'orders', source: BQ('orders'), primary_key: ['id'],
+          fields: [fld('id', {sql: 'o_id'}),
+            fld('ship_fee', {nonportable_dialects: [
+              {dialect: 'BIGQUERY', expression: 'bq_ship'},
+              {dialect: 'SPANNER', expression: 'shipping_fee'},
+            ]})],
+          metrics: [{name: 'q', expression: {sql: 'SUM(source.shipping_fee)'}}]}],
+        wantSp: '(SUM(orders.ship_fee))',
+        warnSubstr: "has no field bound directly to column 'shipping_fee'",
+      },
+      {
+        label: 'logical entity bound directly in BQ profile resolves for BigQuery',
+        entities: [{name: 'orders', primary_key: ['id'], fields: [fld('id'), fld('ship_fee')],
+          metrics: [{name: 'q', expression: {sql: 'SUM(source.shipping_fee)'}}]}],
+        profiles: [{name: 'prod', entities: [{name: 'orders', source: BQ('o_p'),
+          fields: [fld('id', bq('o_id')), fld('ship_fee', bq('shipping_fee'))]}]}],
+        wantBq: '(SUM(orders.ship_fee))',
+      },
+      {
+        label: 'active BQ profile rebinding field to another column refuses BigQuery',
+        entities: [{name: 'orders', source: BQ('orders'), primary_key: ['id'],
+          fields: [fld('id', bq('o_id')), fld('ship_fee', bq('shipping_fee'))],
+          metrics: [{name: 'q', expression: {sql: 'SUM(source.shipping_fee)'}}]}],
+        profiles: [{name: 'prod', entities: [{name: 'orders', source: BQ('o_p'),
+          fields: [fld('id', bq('o_id')), fld('ship_fee', bq('prod_ship'))]}]}],
+        warnSubstr: "has no field bound directly to column 'shipping_fee'",
+      },
+      {
+        label: 'computed same-named field does not satisfy source.<col>',
+        entities: [{name: 'orders', source: BQ('orders'), primary_key: ['id'],
+          fields: [fld('id', {sql: 'o_id'}), fld('shipping_fee', {sql: 'shipping_fee * 2'})],
+          metrics: [{name: 'q', expression: {sql: 'SUM(source.shipping_fee)'}}]}],
+        warnSubstr: "has no field bound directly to column 'shipping_fee'",
+      },
+      {
+        label: 'field named source refuses source.<col> inside AGG',
+        entities: [{name: 'orders', source: BQ('orders'), primary_key: ['id'],
+          fields: [fld('id', {sql: 'o_id'}), fld('source', {sql: 'src'}), fld('qty', {sql: 'qty'})],
+          metrics: [{name: 'q', expression: {sql: 'SUM(source.qty)'}}]}],
+        warnSubstr: "field 'source' takes precedence over the source qualifier",
+      },
+    ];
+    for (const c of cases) {
+      const m = loadModels(toYaml(doc('google', {
+        entities: c.entities,
+        metrics: [{name: 't', expression: {sql: 'AGG(orders.q)'}}],
+      })), {bindingOptional: true}).models[0];
+      if (c.profiles) m.profiles = c.profiles.map(p => loadProfileFile(toYaml(p), String(p.name)));
+      const res = await transpileModel(m, {sourceDialects: c.dialects});
+      const mt = res.model.metrics[0];
+      expect([c.label, mt.dialects?.find(d => d.dialect === 'BIGQUERY')?.expression]).toEqual([c.label, c.wantBq]);
+      expect([c.label, mt.dialects?.find(d => d.dialect === 'SPANNER')?.expression]).toEqual([c.label, c.wantSp]);
+      if (c.warnSubstr) {
+        expect(res.warnings.some(w => w.includes("metric 't'") && w.includes(c.warnSubstr!))).toBe(true);
+      }
+    }
+
+    for (const entities of [cases[1].entities, cases[2].entities]) {
+      const imp = await importSemanticModelYaml(toYaml(doc('google', {
+        entities,
+        metrics: [{name: 't', expression: {sql: 'AGG(orders.q)'}}],
+      })), {flavor: 'google', strict: true, transpile: true});
+      expect(imp.errors).toEqual([]);
+      expect(validatePushRequirements([{
+        document: 'retail.yaml',
+        model: loadModels(imp.files[0].content, {bindingOptional: true}).models[0],
+      }])).toEqual([]);
+    }
+
+    // Repro + follow-the-advice: vanilla model with q_pure, q_mixed, q_same.
+    const reproObj = (withShippingField: boolean) => doc('ossie', {
+      nonportable_extensions: [{vendor_name: 'GOOGLE', data: {
+        deployments: [{name: 'g', target: BQ_GRAPH}],
+      }}],
+      datasets: [{
+        name: 'orders', source: BQ('orders'), primary_key: ['id'],
+        fields: [
+          fld('id', {sql: 'id'}), fld('amount', {sql: 'amount'}), fld('qty', {sql: 'qty'}),
+          ...(withShippingField ? [fld('shipping_fee', {sql: 'shipping_fee'})] : []),
+        ],
+        metrics: [
+          {name: 'q_pure', expression: {sql: 'SUM(source.shipping_fee)'}},
+          {name: 'q_mixed', expression: {sql: 'SUM(amount) + SUM(source.shipping_fee)'}},
+          {name: 'q_same', expression: {sql: 'SUM(source.qty)'}},
+        ],
+      }],
+      metrics: [
+        {name: 't_pure', expression: {sql: 'AGG(orders.q_pure)'}},
+        {name: 't_mixed', expression: {sql: 'AGG(orders.q_mixed)'}},
+        {name: 't_same', expression: {sql: 'AGG(orders.q_same)'}},
+      ],
+    });
+    const bqBindAdvice = "bind a field directly to 'shipping_fee' on 'orders' across active bindings and give this metric a 'BIGQUERY' or 'ANSI_SQL' expression";
+    const before = loadModels(toYaml(reproObj(false)));
+    for (const mName of ['t_pure', 't_mixed']) {
+      const w = before.warnings.find(x => x.startsWith(`metric '${mName}':`))!;
+      expect(w).toContain(`${bqBindAdvice}, or exclude '${mName}' in a profile's 'metrics_exclude'`);
+      expect(w).not.toContain('give it one');
+    }
+    expect(before.warnings.find(x => x.startsWith("metric 't_same':"))).toContain('--transpile');
+    const pushErrs = validatePushRequirements([{document: 'retail.yaml', model: before.models[0]}]);
+    for (const mName of ['t_pure', 't_mixed']) {
+      const e = pushErrs.find(x => x.startsWith(`metric '${mName}'`))!;
+      expect(e).toContain(`${bqBindAdvice}, or exclude '${mName}' in a profile's 'metrics_exclude'`);
+      expect(e).not.toContain("supply a 'BIGQUERY' or 'ANSI_SQL' expression");
+    }
+    expect(pushErrs.find(x => x.startsWith("metric 't_same'"))).toContain("supply a 'BIGQUERY' or 'ANSI_SQL' expression");
+
+    // Profile completeness, Spanner tableWarning, vendor+sql expressionWarning, multi-column, and source-field advice.
+    const profErrs = validateProfileCompleteness(
+        before.models[0],
+        loadProfileFile(toYaml({name: 'prod', entities: [{name: 'orders', source: BQ('o_p'),
+          fields: [fld('id', bq('id')), fld('amount', bq('amount')), fld('qty', bq('qty'))]}]}), 'prod'),
+        [], {document: 'retail.yaml'});
+    const tPureProfErr = profErrs.find(e => e.includes(": metric 't_pure' "));
+    expect(tPureProfErr).toContain(`${bqBindAdvice}, or add it to 'metrics_exclude'`);
+    expect(tPureProfErr).not.toContain('give it one');
+    const spLoaded = loadModels(toYaml({
+      ...reproObj(false), nonportable_extensions: undefined,
+      datasets: [{...(reproObj(false).datasets as any[])[0], source: SP('orders')}],
+    }), {sourceDialects: spDialects('SPANNER')});
+    expect(spLoaded.warnings.find(w => w.startsWith("metric 't_pure':")))
+        .toContain("bind a field directly to 'shipping_fee' on 'orders' across active bindings and give this metric a 'SPANNER' or 'ANSI_SQL' expression");
+    expect(spLoaded.warnings.find(w => w.startsWith("metric 't_pure':"))).not.toContain('give it one');
+
+    // Multi-dialect unread Spanner tableWarning lists every candidate dialect; split-target AGG returns undefined.
+    const spUnread = loadModels(toYaml({
+      ...reproObj(false), nonportable_extensions: undefined,
+      datasets: [{...(reproObj(false).datasets as any[])[0], source: SP('orders')}],
+    }));
+    const spUnreadWarn = spUnread.warnings.find(w => w.startsWith("metric 't_pure':"))!;
+    expect(spUnreadWarn).toContain(
+        "no 'SPANNER', 'POSTGRES' or 'ANSI_SQL' dialect");
+    expect(spUnreadWarn).toContain(
+        "give this metric a 'SPANNER', 'POSTGRES' or 'ANSI_SQL' expression");
+    const splitModel = loadModels(toYaml(doc('google', {
+      entities: [{
+        name: 'orders', source: SP('orders'), primary_key: ['id'],
+        fields: [
+          fld('id', {sql: 'id'}),
+          fld('f1', dExpr('POSTGRES', 'col1')),
+          fld('f2', dExpr('SPANNER', 'col2')),
+        ],
+        metrics: [
+          {name: 'q1', expression: {sql: 'SUM(source.col1)'}},
+          {name: 'q2', expression: {sql: 'SUM(source.col2)'}},
+        ],
+      }],
+      metrics: [{name: 't_split', expression: {sql: 'AGG(orders.q1) + AGG(orders.q2)'}}],
+    }))).models[0];
+    expect(unboundAggSourceAdvice(
+        splitModel.metrics[0], splitModel, ['SPANNER', 'POSTGRES'], "add it to 'metrics_exclude'",
+        {metricName: 't_split'})).toBeUndefined();
+
+    const extraAdvice = loadModels(toYaml(doc('google', {
+      entities: [
+        {name: 'orders', source: BQ('orders'), primary_key: ['id'], fields: [fld('id', {sql: 'id'})],
+         metrics: [
+           {name: 'q_two', expression: {sql: 'SUM(source.fee_a) + SUM(source.fee_b)'}},
+           {name: 'q_pure', expression: {sql: 'SUM(source.shipping_fee)'}},
+         ]},
+        {name: 'src_e', source: BQ('src_e'), primary_key: ['id'],
+         fields: [fld('id', {sql: 'id'}), fld('source', {sql: 'src'})],
+         metrics: [{name: 'q_src', expression: {sql: 'SUM(source.x)'}}]},
+      ],
+      metrics: [
+        {name: 't_two', expression: {sql: 'AGG(orders.q_two)'}},
+        {name: 't_vendor', expression: {sql: 'AGG(orders.q_pure)', ...dExpr('SNOWFLAKE', 'SUM(orders.shipping_fee)')}},
+        {name: 't_src', expression: {sql: 'AGG(src_e.q_src)'}},
+      ],
+    })));
+    expect(extraAdvice.warnings.find(w => w.startsWith("metric 't_two':")))
+        .toContain("bind fields directly to 'fee_a' and 'fee_b' on 'orders' across active bindings and give this metric a 'BIGQUERY' or 'ANSI_SQL' expression");
+    const vendorWarn = extraAdvice.warnings.find(w => w.startsWith("metric 't_vendor':"))!;
+    expect(vendorWarn).toContain(bqBindAdvice);
+    expect(vendorWarn).not.toContain('give it one');
+    const srcWarn = extraAdvice.warnings.find(w => w.startsWith("metric 't_src':"))!;
+    expect(srcWarn).toContain("where field 'source' takes precedence over the source qualifier, so fix 'src_e.q_src'");
+    expect(srcWarn).not.toContain('metrics_exclude');
+    const srcPush = validatePushRequirements([{
+      document: 'retail.yaml',
+      model: {...extraAdvice.models[0], deployments: [{name: 'g', target: BQ_GRAPH}]},
+    }]).find(e => e.startsWith("metric 't_src'"))!;
+    expect(srcPush).toContain("where field 'source' takes precedence over the source qualifier, so fix 'src_e.q_src'");
+    expect(srcPush).not.toContain('metrics_exclude');
+
+    // Follow-the-advice (a): BigQuery unmapped source.shipping_fee.
+    const fixedImp = await importSemanticModelYaml(toYaml(reproObj(true)), {
+      flavor: 'ossie', strict: true, transpile: true,
+    });
+    expect(fixedImp.errors).toEqual([]);
+    const out = yaml.parse(fixedImp.files[0].content);
+    expect(out.metrics.map((m: any) => [m.name, bqEntry(m), spEntry(m)])).toEqual([
+      ['t_pure', '(SUM(orders.shipping_fee))', '(SUM(orders.shipping_fee))'],
+      ['t_mixed', '(SUM(orders.amount) + SUM(orders.shipping_fee))', '(SUM(orders.amount) + SUM(orders.shipping_fee))'],
+      ['t_same', '(SUM(orders.qty))', '(SUM(orders.qty))'],
+    ]);
+    writeScope(dir, {noModel: true, files: {'retail.yaml': fixedImp.files[0].content}});
+    spyOn(BigQueryClient.prototype, 'query').mockResolvedValue({status: 200, result: {}});
+    const pushed = await runPush({}, {validateOnly: true});
+    expect(pushed.code).toBe(0);
+    expect(pushed.errors).toEqual([]);
+    expect(generatePropertyGraph(loadModels(fixedImp.files[0].content).models[0], {graphName: 'p.d.g'}).ddl)
+        .toContain('MEASURE((SUM(shipping_fee))) AS t_pure');
+
+    // Follow-the-advice (b): model declares ship_fee, BQ profile rebinds/excludes it, then aligns & transpiles.
+    const baseShip = loadModels(toYaml(doc('google', {
+      entities: [{name: 'orders', source: BQ('orders'), primary_key: ['id'],
+        fields: [fld('id', {sql: 'id'}), fld('ship_fee', {sql: 'shipping_fee'})],
+        metrics: [{name: 'q', expression: {sql: 'SUM(source.shipping_fee)'}}]}],
+      metrics: [{name: 't', expression: {sql: 'AGG(orders.q)'}}],
+    }))).models[0];
+    const mkBqProf = (fields: Array<Record<string, unknown>>, fieldsExclude?: string[]) =>
+        loadProfileFile(toYaml({name: 'prod', entities: [{name: 'orders', source: BQ('o_p'),
+          fields, ...(fieldsExclude ? {fields_exclude: fieldsExclude} : {})}]}), 'prod');
+    for (const badProf of [mkBqProf([fld('id', bq('id')), fld('ship_fee', bq('prod_ship'))]),
+                           mkBqProf([fld('id', bq('id'))], ['ship_fee'])]) {
+      const errs = validateProfileCompleteness(baseShip, badProf, [], {document: 'retail.yaml'});
+      expect(errs.find(e => e.includes(": metric 't' "))).toContain(`${bqBindAdvice}, or add it to 'metrics_exclude'`);
+    }
+    const alignedProf = mkBqProf([fld('id', bq('id')), fld('ship_fee', bq('shipping_fee'))]);
+    const alignedModel = (await transpileModel({...baseShip, profiles: [alignedProf]})).model;
+    expect(validateProfileCompleteness(alignedModel, alignedProf, [], {document: 'retail.yaml'})).toEqual([]);
+    expect(validatePushRequirements([{document: 'retail.yaml', model: alignedModel}])).toEqual([]);
+
+    // Non-Google ALLOYDB profile completeness and applyProfile parity.
+    const ad = (e: string) => dExpr('ALLOYDB', e);
+    const ansi = (e: string) => dExpr('ANSI_SQL', e);
+    const adModel = (withAd: boolean) => loadModels(toYaml(doc('google', {
+      entities: [
+        {name: 'base_orders', primary_key: ['id'],
+         fields: [fld('id', {sql: 'id'}), fld('ship_fee', {sql: 'shipping_fee'})]},
+        {name: 'vip_orders', extends: ['base_orders'], primary_key: ['id'],
+         fields: [fld('id', {sql: 'id'})],
+         metrics: [{name: 'qv', expression: {sql: 'SUM(source.shipping_fee)', ...(withAd ? ad('SUM(shipping_fee)') : {})}}]},
+        {name: 'std_orders', primary_key: ['id'],
+         fields: [fld('id', {sql: 'id'}), fld('ship_fee', {sql: 'shipping_fee'})],
+         metrics: [{name: 'qs', expression: {sql: 'SUM(source.shipping_fee)', ...(withAd ? ad('SUM(shipping_fee)') : {})}}]},
+      ],
+      metrics: [
+        {name: 'ts', expression: {sql: 'AGG(std_orders.qs)', ...(withAd ? ad('SUM(std_orders.ship_fee)') : {})}},
+        {name: 'tv', expression: {sql: 'AGG(vip_orders.qv)', ...(withAd ? ad('SUM(vip_orders.ship_fee)') : {})}},
+      ],
+    })), {bindingOptional: true}).models[0];
+    const adBase = adModel(false);
+    const adProf = (
+        baseEnt: Record<string, unknown>, vipEnt: Record<string, unknown>,
+        stdEnt: Record<string, unknown>) =>
+        loadProfileFile(toYaml({name: 'ad', entities: [
+          {name: 'base_orders', source: ALLOY('orders'), ...baseEnt},
+          {name: 'vip_orders', source: ALLOY('orders'), ...vipEnt},
+          {name: 'std_orders', source: ALLOY('orders'), ...stdEnt},
+        ]}), 'ad');
+    const adBoundFields = {fields: [fld('id', ad('id')), fld('ship_fee', ad('shipping_fee'))]};
+    const subExclProf = adProf(adBoundFields, {fields: [fld('id', ad('id'))], fields_exclude: ['ship_fee']}, adBoundFields);
+    const subExclErrs = validateProfileCompleteness(adBase, subExclProf, [], {document: 'retail.yaml'});
+    expect(subExclErrs.find(e => e.includes(": metric 'tv' "))).toContain(
+        "bind a field directly to 'shipping_fee' on 'vip_orders' across active bindings and give this metric an 'ALLOYDB' or 'ANSI_SQL' expression, or add it to 'metrics_exclude'");
+    const subApplyWarns: string[] = [];
+    applyProfile(adBase, subExclProf, {warnings: subApplyWarns});
+    expect(subApplyWarns.find(w => w.startsWith("metric 'tv':"))).toContain(
+        "give this metric an 'ALLOYDB' or 'ANSI_SQL' expression");
+    const ownExclProf = adProf(adBoundFields, adBoundFields, {fields: [fld('id', ad('id'))], fields_exclude: ['ship_fee']});
+    const ownExclErrs = validateProfileCompleteness(adBase, ownExclProf, [], {document: 'retail.yaml'});
+    expect(ownExclErrs.find(e => e.includes(": metric 'ts' "))).toContain(
+        "bind a field directly to 'shipping_fee' on 'std_orders' across active bindings and give this metric an 'ALLOYDB' or 'ANSI_SQL' expression, or add it to 'metrics_exclude'");
+    const quotedFields = {fields: [fld('id', ad('id')), fld('ship_fee', ad('"shipping_fee"'))]};
+    const quotedProf = adProf(quotedFields, quotedFields, quotedFields);
+    const quotedErrs = validateProfileCompleteness(adBase, quotedProf, [], {document: 'retail.yaml'});
+    expect(quotedErrs.find(e => e.includes(": metric 'tv' "))).toContain("; give it one, or add it to 'metrics_exclude'");
+    expect(quotedErrs.find(e => e.includes(": metric 'tv' "))).not.toContain('without a field bound directly');
+    for (const computed of ['shipping_fee # 1', "shipping_fee #> '{a}'"]) {
+      const compFields = {fields: [fld('id', ad('id')), fld('ship_fee', ad(computed))]};
+      const compErrs = validateProfileCompleteness(adBase, adProf(compFields, compFields, compFields), [], {document: 'retail.yaml'});
+      expect(compErrs.find(e => e.includes(": metric 'tv' "))).toContain(
+          "bind a field directly to 'shipping_fee' on 'vip_orders' across active bindings and give this metric an 'ALLOYDB' or 'ANSI_SQL' expression, or add it to 'metrics_exclude'");
+    }
+    const boundApplyWarns: string[] = [];
+    applyProfile(adBase, quotedProf, {warnings: boundApplyWarns});
+    const boundTvWarn = boundApplyWarns.find(w => w.startsWith("metric 'tv':"))!;
+    expect(boundTvWarn).toContain('cannot run it');
+    expect(boundTvWarn).not.toContain('without a field bound directly');
+    expect(validateProfileCompleteness(adModel(true), quotedProf, [], {document: 'retail.yaml'})).toEqual([]);
+    expect(validatePushRequirements([{document: 'retail.yaml', model: applyProfile(adModel(true), quotedProf)}])).toEqual([]);
+
+    // Offline import with unread Cloud SQL and Spanner profiles uses applied profile bindings.
+    const CSQL = 'cloudsql.googleapis.com/projects/p/locations/us-central1/instances/i/databases/db/schemas/public/tables/orders';
+    const logicalSrcYaml = toYaml(doc('google', {
+      entities: [{name: 'orders', primary_key: ['id'], fields: [fld('id'), fld('ship_fee')],
+        metrics: [{name: 'q', expression: {sql: 'SUM(source.shipping_fee)'}}]}],
+      metrics: [{name: 't', expression: {sql: 'AGG(orders.q)'}}],
+    }));
+    const bqSrcYaml = toYaml(doc('google', {
+      entities: [{name: 'orders', source: BQ('orders'), primary_key: ['id'],
+        fields: [fld('id', {sql: 'id'}), fld('ship_fee', {sql: 'shipping_fee'})],
+        metrics: [{name: 'q', expression: {sql: 'SUM(source.shipping_fee)'}}]}],
+      metrics: [{name: 't', expression: {sql: 'AGG(orders.q)'}}],
+    }));
+    const unreadProf = (name: string, source: string, fields: Array<Record<string, unknown>>, fieldsExclude?: string[]) => ({
+      fileName: `retail.profile.${name}.yaml`,
+      content: toYaml({name, entities: [{name: 'orders', source, fields, ...(fieldsExclude ? {fields_exclude: fieldsExclude} : {})}]}),
+    });
+    for (const pf of [
+      unreadProf('csql', CSQL, [fld('id', ansi('id')), fld('ship_fee', ansi('shipping_fee'))]),
+      unreadProf('sp_both', SP('orders'), [fld('id', ansi('id')), fld('ship_fee', {nonportable_dialects: [
+        {dialect: 'SPANNER', expression: 'shipping_fee'}, {dialect: 'POSTGRES', expression: 'shipping_fee'},
+      ]})]),
+      unreadProf('sp_ansi', SP('orders'), [fld('id', ansi('id')), fld('ship_fee', ansi('shipping_fee'))]),
+    ]) {
+      const r = await importSemanticModelYaml(logicalSrcYaml, {flavor: 'google', strict: true, profileFiles: [pf]});
+      expect(r.errors).toEqual([]);
+      expect(r.warnings.some(w => w.includes("metric 't':") && w.includes('cannot run it'))).toBe(true);
+      expect(r.warnings.join('\n')).not.toContain('without a field bound directly');
+    }
+    for (const [pf, wantDialects] of [
+      [unreadProf('csql_rebind', CSQL, [fld('id', ansi('id')), fld('ship_fee', ansi('other_col'))]), "'POSTGRES', 'SQLSERVER'"],
+      [unreadProf('sp_excl', SP('orders'), [fld('id', ansi('id'))], ['ship_fee']), "'SPANNER', 'POSTGRES'"],
+    ] as const) {
+      const r = await importSemanticModelYaml(bqSrcYaml, {flavor: 'google', strict: true, profileFiles: [pf]});
+      expect(r.errors).toEqual([]);
+      expect(r.warnings.some(w => w.includes("metric 't':") &&
+          w.includes(`give this metric a ${wantDialects} or 'ANSI_SQL' expression`))).toBe(true);
+    }
+    const twoInlineSp = await importSemanticModelYaml(toYaml(doc('ossie', {
+      datasets: [{name: 'orders', source: BQ('orders'), primary_key: ['id'],
+        fields: [fld('id', {sql: 'id'}), fld('ship_fee', {sql: 'shipping_fee'})],
+        metrics: [{name: 'q', expression: {sql: 'SUM(source.shipping_fee)'}}]}],
+      metrics: [{name: 't', expression: {sql: 'AGG(orders.q)'}}],
+      nonportable_extensions: [{vendor_name: 'GOOGLE', data: {profiles: [
+        {name: 'sp_ok', entities: [{name: 'orders', source: SP('orders'),
+          fields: [fld('id', sp('id')), fld('ship_fee', sp('shipping_fee'))]}]},
+        {name: 'sp_other', entities: [{name: 'orders', source: SP('orders'),
+          fields: [fld('id', sp('id')), fld('ship_fee', sp('other_col'))]}]},
+      ]}}],
+    })), {flavor: 'ossie', strict: true});
+    expect(twoInlineSp.errors).toEqual([]);
+    const spOkWarn = twoInlineSp.warnings.find(w => w.includes("profile 'sp_ok'") && w.includes("metric 't':"))!;
+    expect(spOkWarn).toContain('cannot run it');
+    expect(spOkWarn).not.toContain('without a field bound directly');
+    expect(twoInlineSp.warnings.find(w => w.includes("profile 'sp_other'") && w.includes("metric 't':")))
+        .toContain("give this metric a 'SPANNER', 'POSTGRES' or 'ANSI_SQL' expression");
+
+    // Multi-AGG advice: same entity, two entities, and unmapped ref before source-shadowed ref.
+    const multiAgg = (withFields: boolean) => doc('google', {
+      entities: [
+        {name: 'orders', source: BQ('orders'), primary_key: ['id'],
+         fields: [fld('id', {sql: 'id'}), ...(withFields ? [fld('fee_a', {sql: 'fee_a'}), fld('fee_b', {sql: 'fee_b'})] : [])],
+         metrics: [
+           {name: 'q1', expression: {sql: 'SUM(source.fee_a)'}},
+           {name: 'q2', expression: {sql: 'SUM(source.fee_b)'}},
+         ]},
+        ...(withFields ? [] : [
+          {name: 'items', source: BQ('items'), primary_key: ['id'], fields: [fld('id', {sql: 'id'})],
+           metrics: [{name: 'q2', expression: {sql: 'SUM(source.tax_b)'}}]},
+          {name: 'src_e', source: BQ('src_e'), primary_key: ['id'],
+           fields: [fld('id', {sql: 'id'}), fld('source', {sql: 'src'})],
+           metrics: [{name: 'q_src', expression: {sql: 'SUM(source.x)'}}]},
+        ]),
+      ],
+      metrics: [
+        {name: 't_same_ent', expression: {sql: 'AGG(orders.q1) + AGG(orders.q2)'}},
+        ...(withFields ? [] : [
+          {name: 't_two_ent', expression: {sql: 'AGG(orders.q1) + AGG(items.q2)'}},
+          {name: 't_then_src', expression: {sql: 'AGG(orders.q1) + AGG(src_e.q_src)'}},
+        ]),
+      ],
+    });
+    const multiLoaded = loadModels(toYaml(multiAgg(false)));
+    expect(multiLoaded.warnings.find(w => w.startsWith("metric 't_same_ent':"))).toContain(
+        "AGG(orders.q1) and AGG(orders.q2) reference source columns 'fee_a' and 'fee_b' on entity 'orders' without fields bound directly to them, so bind fields directly to 'fee_a' and 'fee_b' on 'orders' across active bindings and give this metric a 'BIGQUERY' or 'ANSI_SQL' expression, or exclude 't_same_ent' in a profile's 'metrics_exclude'");
+    expect(multiLoaded.warnings.find(w => w.startsWith("metric 't_two_ent':"))).toContain(
+        "AGG(orders.q1) references source column 'fee_a' on entity 'orders' and AGG(items.q2) references source column 'tax_b' on entity 'items' without fields bound directly to them, so bind fields directly to 'fee_a' on 'orders' and 'tax_b' on 'items' across active bindings and give this metric a 'BIGQUERY' or 'ANSI_SQL' expression, or exclude 't_two_ent' in a profile's 'metrics_exclude'");
+    const thenSrcWarn = multiLoaded.warnings.find(w => w.startsWith("metric 't_then_src':"))!;
+    expect(thenSrcWarn).toContain("where field 'source' takes precedence over the source qualifier, so fix 'src_e.q_src'");
+    expect(thenSrcWarn).not.toContain('metrics_exclude');
+    const multiFixed = await importSemanticModelYaml(toYaml(multiAgg(true)), {
+      flavor: 'google', strict: true, transpile: true,
+    });
+    expect(multiFixed.errors).toEqual([]);
+    expect(validatePushRequirements([{document: 'retail.yaml', model: loadModels(multiFixed.files[0].content).models[0]}])).toEqual([]);
   });
 });

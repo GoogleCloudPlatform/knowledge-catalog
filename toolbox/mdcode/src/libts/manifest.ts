@@ -169,8 +169,10 @@ export function serviceScopeType(path: string): string | undefined {
   const names = scopes.map(s => s.slice(s.indexOf('.') + 1));
   // Each part a name needs, as createSource reads it before it calls a
   // service.
-  const hasParts = (name: string, count: number) =>
-    name.split('.').slice(0, count).filter(p => p).length === count;
+  const hasParts = (name: string, count: number) => {
+    const parts = name.split('.');
+    return parts.length === count && parts.every(p => p);
+  };
   if (Array.isArray(scope) &&
       scopes.some(s => !s.startsWith(`${Sources.BIGQUERY_DATASET}.`))) {
     return undefined;
